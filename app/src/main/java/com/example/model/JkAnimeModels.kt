@@ -84,6 +84,17 @@ data class EpisodePageRange(
     val label: String
 )
 
+data class AnimeRelation(
+    val slug: String,
+    val title: String,
+    val coverUrl: String = "",
+    val relationType: String = "Relacionado",
+    val chronologyOrder: Int = 0,
+    val yearHint: Int? = null,
+    val isCurrent: Boolean = false,
+    val provider: AnimeProvider = AnimeProvider.JKANIME
+)
+
 data class AnimeDetail(
     val slug: String,
     val animeId: String,
@@ -98,6 +109,7 @@ data class AnimeDetail(
     val genres: List<String> = emptyList(),
     val episodes: List<EpisodeItem> = emptyList(),
     val pageRanges: List<EpisodePageRange> = emptyList(),
+    val relations: List<AnimeRelation> = emptyList(),
     val provider: AnimeProvider = AnimeProvider.JKANIME
 )
 
@@ -121,7 +133,8 @@ data class ResolvedVideo(
     val isDirectStream: Boolean,
     val headers: Map<String, String> = emptyMap(),
     val usedWebSniff: Boolean = false,
-    val isHls: Boolean = false
+    val isHls: Boolean = false,
+    val offlineCacheKey: String? = null
 )
 
 data class DirectoryPage(
@@ -310,12 +323,48 @@ data class CloudSyncState(
 )
 
 @Serializable
+enum class DownloadStatus {
+    QUEUED,
+    RESOLVING,
+    DOWNLOADING,
+    COMPLETED,
+    FAILED,
+    PAUSED
+}
+
+@Serializable
+data class OfflineEpisodeDownload(
+    val id: String,
+    val animeSlug: String,
+    val animeTitle: String,
+    val coverUrl: String = "",
+    val episodeNumber: Int,
+    val episodeUrl: String = "",
+    val providerId: String = AnimeProvider.JKANIME.id,
+    val streamUrl: String = "",
+    val isHls: Boolean = false,
+    val headers: Map<String, String> = emptyMap(),
+    val status: DownloadStatus = DownloadStatus.QUEUED,
+    val progressPercent: Int = 0,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val errorMessage: String? = null,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+) {
+    companion object {
+        fun buildId(providerId: String, animeSlug: String, episodeNumber: Int): String =
+            "${providerId.lowercase()}:${animeSlug.lowercase()}:$episodeNumber"
+    }
+}
+
+@Serializable
 data class UserPreferences(
     val autoPlayNext: Boolean = true,
     val autoSkipOpening: Boolean = false,
     val recentSearches: List<String> = emptyList(),
     val deviceMode: DeviceMode = DeviceMode.PHONE,
     val hasSelectedDeviceMode: Boolean = false,
+    val hasCompletedOnboarding: Boolean = false,
     val premiereAlertsEnabled: Boolean = false,
     val notifiedPremiereKeys: List<String> = emptyList(),
     val colorTheme: AppColorTheme = AppColorTheme.KITSUNE_RED,

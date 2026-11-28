@@ -24,6 +24,7 @@ class UserPreferencesStore(private val context: Context) {
     private val recentSearchesKey = stringPreferencesKey("recent_searches")
     private val deviceModeKey = stringPreferencesKey("device_mode")
     private val hasSelectedDeviceModeKey = booleanPreferencesKey("has_selected_device_mode")
+    private val hasCompletedOnboardingKey = booleanPreferencesKey("has_completed_onboarding")
     private val premiereAlertsEnabledKey = booleanPreferencesKey("premiere_alerts_enabled")
     private val notifiedPremiereKeysKey = stringPreferencesKey("notified_premiere_keys")
     private val colorThemeKey = stringPreferencesKey("color_theme")
@@ -42,12 +43,19 @@ class UserPreferencesStore(private val context: Context) {
             recentSearches = decodeStringList(prefs[recentSearchesKey]),
             deviceMode = parsedMode,
             hasSelectedDeviceMode = prefs[hasSelectedDeviceModeKey] ?: false,
+            hasCompletedOnboarding = prefs[hasCompletedOnboardingKey] ?: false,
             premiereAlertsEnabled = prefs[premiereAlertsEnabledKey] ?: false,
             notifiedPremiereKeys = decodeStringList(prefs[notifiedPremiereKeysKey]),
             colorTheme = parsedTheme,
             amoledBlack = prefs[amoledBlackKey] ?: false,
             episodesWatchedForAds = prefs[episodesWatchedForAdsKey] ?: 0
         )
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean = true) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[hasCompletedOnboardingKey] = completed
+        }
     }
 
     suspend fun setDeviceMode(mode: DeviceMode, markSelected: Boolean = true) {
