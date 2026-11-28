@@ -22,6 +22,8 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("KitsuneStream", appName)
+    assertEquals("ca-app-pub-8561997306978289~5020872201", context.getString(R.string.admob_app_id))
+    assertEquals("ca-app-pub-8561997306978289/6205749337", context.getString(R.string.admob_interstitial_unit_id))
   }
 
   @Test
@@ -99,5 +101,59 @@ class ExampleRobolectricTest {
     val loaded = com.example.widget.WidgetSnapshotStore.load(context)
     assertEquals(com.example.model.AppColorTheme.CYBER_CYAN, loaded.resolvedColorTheme())
     assertTrue(loaded.amoledBlack)
+  }
+
+  @Test
+  fun `user preferences store triggers ad on first episode and every 3 episodes thereafter`() = kotlinx.coroutines.test.runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = com.example.data.UserPreferencesStore(context)
+
+    val c1 = com.example.ads.EpisodeAdCadence.evaluate(store.resetEpisodesWatchedForAdsToFirst())
+    val c2 = com.example.ads.EpisodeAdCadence.evaluate(store.incrementEpisodesWatchedForAds())
+    val c3 = com.example.ads.EpisodeAdCadence.evaluate(store.incrementEpisodesWatchedForAds())
+    val c4 = com.example.ads.EpisodeAdCadence.evaluate(store.incrementEpisodesWatchedForAds())
+
+    assertEquals(true, c1.shouldShowAd)
+    assertEquals(false, c2.shouldShowAd)
+    assertEquals(false, c3.shouldShowAd)
+    assertEquals(true, c4.shouldShowAd)
+  }
+
+  @Test
+  fun `repository triggers ad on first episode of session even if previous runs saved higher count`() = kotlinx.coroutines.test.runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = com.example.data.UserPreferencesStore(context)
+    // Simulate a previous app session that ended on episode 2
+    store.incrementEpisodesWatchedForAds()
+    store.incrementEpisodesWatchedForAds()
+
+    val repository = com.example.data.JkAnimeRepository(context)
+    val ep1 = repository.recordEpisodeStartedForAdCadence()
+    val ep2 = repository.recordEpisodeStartedForAdCadence()
+    val ep3 = repository.recordEpisodeStartedForAdCadence()
+    val ep4 = repository.recordEpisodeStartedForAdCadence()
+
+    assertEquals(true, ep1.shouldShowAd)
+    assertEquals(1, ep1.totalEpisodesCount)
+    assertEquals(false, ep2.shouldShowAd)
+    assertEquals(false, ep3.shouldShowAd)
+    assertEquals(true, ep4.shouldShowAd)
+  }
+
+  @Test
+  fun `interstitial ad manager activates and dismisses fallback overlay when AdMob is unavailable`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val manager = com.example.ads.InterstitialAdManager(context)
+
+    assertEquals(false, manager.isAdShowing.value)
+    assertEquals(false, manager.showFallbackAd.value)
+
+    assertTrue(manager.showFallbackNow())
+    assertEquals(true, manager.isAdShowing.value)
+    assertEquals(true, manager.showFallbackAd.value)
+
+    manager.dismissFallbackAd()
+    assertEquals(false, manager.isAdShowing.value)
+    assertEquals(false, manager.showFallbackAd.value)
   }
 }

@@ -126,6 +126,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -156,6 +157,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -176,6 +178,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlin.math.roundToInt
 import com.example.R
+import com.example.ads.InterstitialAdStatus
+import com.example.ads.LocalInterstitialAdManager
 import com.example.data.JkAnimeHttpClient
 import com.example.model.AnimeProvider
 import com.example.model.DeviceMode
@@ -211,6 +215,7 @@ fun PlayerScreen(
     val haptics = LocalHapticFeedback.current
     val activity = remember(context) { context.findActivity() }
     val pipController = LocalPipController.current
+    val adManager = LocalInterstitialAdManager.current
     val isInPipMode by (pipController?.isInPictureInPictureMode ?: remember { MutableStateFlow(false) })
         .collectAsStateWithLifecycle()
     var isFullscreen by remember { mutableStateOf(true) }
@@ -218,6 +223,44 @@ fun PlayerScreen(
     var showServersSheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
     var showTvShortcutsDialog by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
+    val isAdReady by (adManager?.isAdReady ?: remember { MutableStateFlow(false) })
+        .collectAsStateWithLifecycle()
+    val isAdShowing by (adManager?.isAdShowing ?: remember { MutableStateFlow(false) })
+        .collectAsStateWithLifecycle()
+    val adStatus by (adManager?.adStatus ?: remember { MutableStateFlow<InterstitialAdStatus>(InterstitialAdStatus.Idle) })
+        .collectAsStateWithLifecycle()
+    var pendingAdSeq by rememberSaveable { mutableIntStateOf(0) }
+    var consumedAdSeq by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(state.adTriggerSeq) {
+        if (state.adTriggerSeq > pendingAdSeq) {
+            pendingAdSeq = state.adTriggerSeq
+            adManager?.preload(preferredContext = activity, forceResetRetries = true)
+        }
+    }
+
+    LaunchedEffect(pendingAdSeq, consumedAdSeq, isAdReady, adStatus, isInPipMode, lifecycleState, activity) {
+        if (pendingAdSeq > consumedAdSeq &&
+            !isInPipMode &&
+            lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+        ) {
+            val shown = adManager?.showIfReadyOrFallback(activity) ?: false
+            if (shown) {
+                consumedAdSeq = pendingAdSeq
+            } else if (adManager != null) {
+                // If AdMob stays loading/stalled without callback on restricted emulators, show fallback after 3.5s
+                delay(3_500L)
+                if (pendingAdSeq > consumedAdSeq && !isInPipMode) {
+                    val retried = adManager.showIfReadyOrFallback(activity) || adManager.showFallbackNow()
+                    if (retried) {
+                        consumedAdSeq = pendingAdSeq
+                    }
+                }
+            }
+        }
+    }
 
     val shareEpisode: () -> Unit = {
         val shareText = DeepLinkIntentHelper.buildEpisodeShareText(
@@ -308,6 +351,17 @@ fun PlayerScreen(
         }
     }
 
+    // Re-hide system bars cleanly after returning from fullscreen AdActivity
+    LaunchedEffect(isFullscreen, isInPipMode, isAdShowing) {
+        if (isFullscreen && !isInPipMode && !isAdShowing) {
+            val window = activity?.window ?: return@LaunchedEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background
@@ -362,6 +416,11 @@ fun PlayerScreen(
                     }
 
                     resolved != null && !resolved.streamUrl.isNullOrBlank() -> {
+                        val hasPrevEp = state.episodeNumber > 1 ||
+                            state.episodes.any { it.number < state.episodeNumber }
+                        val nextEpNumber = state.episodes
+                            .firstOrNull { it.number > state.episodeNumber }?.number
+                            ?: (state.episodeNumber + 1)
                         NativeExoPlayerBox(
                             streamUrl = resolved.streamUrl,
                             isHls = resolved.isHls,
@@ -376,9 +435,9 @@ fun PlayerScreen(
                             isFullscreen = isFullscreen,
                             isInPipMode = isInPipMode,
                             isTvMode = isTvMode,
-                            hasPrevEpisode = state.episodeNumber > 1,
+                            hasPrevEpisode = hasPrevEp,
                             hasNextEpisode = state.hasNextEpisode,
-                            nextEpisodeNumber = state.episodeNumber + 1,
+                            nextEpisodeNumber = nextEpNumber,
                             autoPlayNext = userPreferences.autoPlayNext,
                             autoSkipOpening = userPreferences.autoSkipOpening,
                             hasEpisodesList = state.episodes.isNotEmpty() || state.isLoadingEpisodesList,
@@ -390,13 +449,7 @@ fun PlayerScreen(
                             onToggleFullscreen = { isFullscreen = !isFullscreen },
                             onShowTvShortcuts = { showTvShortcutsDialog = true },
                             onBack = onBack,
-                            onPrevEpisode = {
-                                if (state.episodeNumber > 1) {
-                                    val prevNum = state.episodeNumber - 1
-                                    val prevUrl = state.episodes.firstOrNull { it.number == prevNum }?.url.orEmpty()
-                                    viewModel.loadEpisode(prevNum, prevUrl)
-                                }
-                            },
+                            onPrevEpisode = viewModel::skipToPreviousEpisodeIfAvailable,
                             onNextEpisode = viewModel::skipToNextEpisodeIfAvailable,
                             onPlaybackError = viewModel::onNativePlaybackFailed,
                             onSaveProgress = viewModel::saveWatchProgress
@@ -563,14 +616,14 @@ fun PlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val hasPrevPortrait = state.episodeNumber > 1 ||
+                            state.episodes.any { it.number < state.episodeNumber }
                         OutlinedButton(
                             onClick = {
-                                val prevNum = state.episodeNumber - 1
-                                val prevUrl = state.episodes.firstOrNull { it.number == prevNum }?.url.orEmpty()
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.loadEpisode(prevNum, prevUrl)
+                                viewModel.skipToPreviousEpisodeIfAvailable()
                             },
-                            enabled = state.episodeNumber > 1,
+                            enabled = hasPrevPortrait,
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp),
                             modifier = Modifier
@@ -880,6 +933,10 @@ private fun NativeExoPlayerBox(
         }
     }
 
+    val adManager = LocalInterstitialAdManager.current
+    val isAdShowing by (adManager?.isAdShowing ?: remember { MutableStateFlow(false) })
+        .collectAsStateWithLifecycle()
+
     val exoPlayer = remember(streamUrl, isHls) {
         val safeHeaders = headers.filterKeys { k ->
             k.equals("User-Agent", true) ||
@@ -913,6 +970,7 @@ private fun NativeExoPlayerBox(
         ) {
             mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
+        val blockedByAd = adManager?.isAdShowing?.value == true
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
@@ -926,7 +984,7 @@ private fun NativeExoPlayerBox(
                 if (resumePositionMs > 3_000L) {
                     seekTo(resumePositionMs)
                 }
-                playWhenReady = true
+                playWhenReady = !blockedByAd
             }
     }
 
@@ -1111,9 +1169,28 @@ private fun NativeExoPlayerBox(
         }
     }
 
+    var wasAdShowing by remember(exoPlayer) { mutableStateOf(isAdShowing) }
+
+    LaunchedEffect(isAdShowing, exoPlayer) {
+        if (isAdShowing) {
+            wasAdShowing = true
+            exoPlayer.playWhenReady = false
+            if (exoPlayer.isPlaying) {
+                exoPlayer.pause()
+            }
+        } else if (wasAdShowing) {
+            wasAdShowing = false
+            exoPlayer.playWhenReady = true
+            exoPlayer.play()
+        }
+    }
+
     // Picture-in-Picture eligibility & background lifecycle pause
-    LaunchedEffect(pipController, isPlaying) {
-        pipController?.setPlayerPipEligibility(canEnter = true, isPlaying = isPlaying)
+    LaunchedEffect(pipController, isPlaying, isAdShowing) {
+        pipController?.setPlayerPipEligibility(
+            canEnter = !isAdShowing,
+            isPlaying = isPlaying && !isAdShowing
+        )
     }
 
     DisposableEffect(pipController) {
@@ -1253,9 +1330,9 @@ private fun NativeExoPlayerBox(
         }
     }
 
-    // Auto-next episode countdown when video ends
-    LaunchedEffect(isEnded, hasNextEpisode, autoPlayNext, autoNextCancelled) {
-        if (isEnded && hasNextEpisode && autoPlayNext && !autoNextCancelled) {
+    // Auto-next episode countdown when video ends (paused while an ad is showing)
+    LaunchedEffect(isEnded, hasNextEpisode, autoPlayNext, autoNextCancelled, isAdShowing) {
+        if (isEnded && hasNextEpisode && autoPlayNext && !autoNextCancelled && !isAdShowing) {
             for (sec in 5 downTo 1) {
                 nextCountdownSec = sec
                 delay(1_000L)

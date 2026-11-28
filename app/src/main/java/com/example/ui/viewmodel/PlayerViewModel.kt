@@ -49,7 +49,8 @@ data class PlayerUiState(
     val episodes: List<EpisodeItem> = emptyList(),
     val isLoadingEpisodesList: Boolean = false,
     val errorMessage: String? = null,
-    val blockedUrl: String? = null
+    val blockedUrl: String? = null,
+    val adTriggerSeq: Int = 0
 )
 
 class PlayerViewModel(
@@ -93,6 +94,7 @@ class PlayerViewModel(
     private val resolvedCache = mutableMapOf<String, ResolvedVideo>()
     private val sniffAttemptedServers = mutableSetOf<String>()
     private val failedServers = mutableSetOf<String>()
+    private var lastCountedAdEpisodeKey: String? = null
 
     init {
         loadEpisode(initialEpisodeNumber, initialEpisodeUrl)
@@ -172,6 +174,14 @@ class PlayerViewModel(
         loadJob = viewModelScope.launch {
             val slug = _uiState.value.slug
             val provider = _uiState.value.provider
+            val episodeAdKey = "${provider.id}:$slug:$episodeNumber"
+            if (episodeAdKey != lastCountedAdEpisodeKey) {
+                val cadence = repository.recordEpisodeStartedForAdCadence()
+                lastCountedAdEpisodeKey = episodeAdKey
+                if (cadence.shouldShowAd) {
+                    _uiState.update { it.copy(adTriggerSeq = it.adTriggerSeq + 1) }
+                }
+            }
             val resolvedEpUrl = repository.resolveEpisodeUrl(slug, episodeNumber, provider, explicitEpisodeUrl)
 
             val savedEntry = repository.watchHistory?.firstOrNull()
@@ -251,10 +261,23 @@ class PlayerViewModel(
 
     fun skipToNextEpisodeIfAvailable() {
         val state = _uiState.value
-        if (state.hasNextEpisode) {
-            val nextNum = state.episodeNumber + 1
-            val nextUrl = state.episodes.firstOrNull { it.number == nextNum }?.url.orEmpty()
+        val nextEpisode = state.episodes.firstOrNull { it.number > state.episodeNumber }
+        if (nextEpisode != null || state.hasNextEpisode) {
+            val nextNum = nextEpisode?.number ?: (state.episodeNumber + 1)
+            val nextUrl = nextEpisode?.url.orEmpty()
             loadEpisode(nextNum, nextUrl)
+        }
+    }
+
+    fun skipToPreviousEpisodeIfAvailable() {
+        val state = _uiState.value
+        val prevEpisode = state.episodes.lastOrNull { it.number < state.episodeNumber }
+        if (prevEpisode != null) {
+            loadEpisode(prevEpisode.number, prevEpisode.url)
+        } else if (state.episodeNumber > 1) {
+            val prevNum = state.episodeNumber - 1
+            val prevUrl = state.episodes.firstOrNull { it.number == prevNum }?.url.orEmpty()
+            loadEpisode(prevNum, prevUrl)
         }
     }
 

@@ -456,8 +456,15 @@ object JkAnimeParser {
         // 1. Parse embedded JSON in <script> tags (used by JKAnime Vue/Laravel /directorio & /buscar)
         val embeddedMeta = parseEmbeddedDirectoryJson(html, items)
 
+        val docTitleLower = doc.title().lowercase()
         val bodyTextLower = doc.body()?.text()?.lowercase().orEmpty()
-        val explicitEmpty = bodyTextLower.contains("no se encontraron") ||
+        val is404Page = docTitleLower.contains("404") ||
+            docTitleLower.contains("no encontrada") ||
+            bodyTextLower.contains("error 404") ||
+            bodyTextLower.contains("página no encontrada") ||
+            bodyTextLower.contains("pagina no encontrada")
+        val explicitEmpty = is404Page ||
+            bodyTextLower.contains("no se encontraron") ||
             bodyTextLower.contains("sin resultados") ||
             bodyTextLower.contains("no hay animes")
 
@@ -467,13 +474,21 @@ object JkAnimeParser {
             doc.select(
                 "div.anime__page__content div.anime__item, " +
                     "div.anime__page__content div.custom_item2, " +
+                    "div.anime__page__content div.custom_item, " +
                     "div.anime__page__content div.dir__item, " +
                     "div.anime__page__content div.card, " +
+                    "div.anime__page__content div.bitem, " +
+                    "div.anime__page__content article.anime, " +
                     "div.results div.anime__item, " +
                     "div.results div.custom_item2, " +
+                    "div.results div.dir__item, " +
+                    "div.results div.card, " +
                     "div.dir__page div.anime__item, " +
                     "div.dir__page div.custom_item2, " +
-                    "div.dir__page div.dir__item"
+                    "div.dir__page div.custom_item, " +
+                    "div.dir__page div.dir__item, " +
+                    "div.dir__page div.card, " +
+                    "div.dir__page div.bitem"
             )
         } else if (!explicitEmpty) {
             doc.select(
@@ -591,19 +606,20 @@ object JkAnimeParser {
             sel.select("option").forEach { opt ->
                 val value = opt.attr("value").trim()
                 val label = norm(opt.text())
-                if (value.isBlank() || label == "todos" || label == "all" || value == "0") return@forEach
+                if (value.isBlank() || label == "todos" || label == "all" || label == "seleccionar") return@forEach
                 when {
                     "estado" in selName || "status" in selName -> {
                         when {
                             "emision" in label || "curso" in label -> statusOpts.putIfAbsent("emision", value)
-                            "finaliz" in label -> statusOpts.putIfAbsent("finalizado", value)
+                            "finaliz" in label || "concl" in label || "termin" in label || "complet" in label ->
+                                statusOpts.putIfAbsent("finalizado", value)
                             "estren" in label || "proxim" in label -> statusOpts.putIfAbsent("estreno", value)
                         }
                     }
                     "tipo" in selName || "type" in selName -> {
                         when {
                             "pelicula" in label || "movie" in label -> typeOpts.putIfAbsent("peliculas", value)
-                            "ova" in label -> typeOpts.putIfAbsent("ovas", value)
+                            "ova" in label || "especial" in label -> typeOpts.putIfAbsent("ovas", value)
                             "anime" in label || "serie" in label || label == "tv" -> typeOpts.putIfAbsent("animes", value)
                         }
                     }
@@ -713,6 +729,7 @@ object JkAnimeParser {
                 ?: obj["name"]?.jsonPrimitive?.contentOrNull?.trim()
                 ?: continue
             val rawImg = obj["image"]?.jsonPrimitive?.contentOrNull
+                ?: obj["imagen"]?.jsonPrimitive?.contentOrNull
                 ?: obj["cover"]?.jsonPrimitive?.contentOrNull
                 ?: obj["thumbnail"]?.jsonPrimitive?.contentOrNull
                 ?: ""
@@ -721,8 +738,14 @@ object JkAnimeParser {
                 rawImg.startsWith("http") || rawImg.startsWith("/") || rawImg.startsWith("//") -> normalizeUrl(rawImg)
                 else -> "https://cdn.jkdesa.com/assets/images/animes/image/$rawImg"
             }
-            val type = obj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val status = obj["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val type = obj["type"]?.jsonPrimitive?.contentOrNull
+                ?: obj["tipo"]?.jsonPrimitive?.contentOrNull
+                ?: obj["type_name"]?.jsonPrimitive?.contentOrNull
+                ?: ""
+            val status = obj["status"]?.jsonPrimitive?.contentOrNull
+                ?: obj["estado"]?.jsonPrimitive?.contentOrNull
+                ?: obj["status_name"]?.jsonPrimitive?.contentOrNull
+                ?: ""
             if (title.isNotBlank() && out.none { it.slug == slug }) {
                 out.add(
                     AnimeSummary(
@@ -1170,9 +1193,9 @@ object JkAnimeParser {
         val coverUrl = extractImageUrl(el).ifBlank {
             enclosingCard?.let { extractImageUrl(it) }.orEmpty()
         }
-        val rawBadges = scope.select("ul li, .ep, .comment, .view, .badge, .type, .card-txt, .status")
+        val rawBadges = scope.select("ul li, .ep, .comment, .view, .badge, .type, .card-txt, .card-text, .status, .label, .estado, small, span")
             .map { it.text().trim() }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && it.length <= 45 }
 
         var parsedType = ""
         var parsedStatus = ""
@@ -1183,6 +1206,7 @@ object JkAnimeParser {
             when {
                 lower.contains("emisi") || lower.contains("curso") ||
                     lower.contains("finaliz") || lower.contains("concl") ||
+                    lower.contains("termin") || lower.contains("complet") ||
                     lower.contains("estren") || lower.contains("proxim") || lower.contains("próxim") -> {
                     if (parsedStatus.isBlank()) parsedStatus = b
                 }

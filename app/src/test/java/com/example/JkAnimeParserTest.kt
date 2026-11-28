@@ -739,4 +739,152 @@ class JkAnimeParserTest {
         assertEquals("jkanime_solo-leveling_2_ep14", key)
         assertTrue(key.matches(Regex("^[a-zA-Z0-9_\\-]+$")))
     }
+
+    @Test
+    fun parseDirectoryOrSearch_returnsEmptyOn404PageWithoutLeakingSidebarLinks() {
+        val html404 = """
+            <html><head><title>404 - Página no encontrada</title></head>
+            <body>
+              <nav><a href="https://jkanime.net/one-piece/">One Piece</a></nav>
+              <main><h1>Error 404</h1><p>La página no encontrada.</p></main>
+            </body></html>
+        """.trimIndent()
+
+        val page = JkAnimeParser.parseDirectoryOrSearch(html404, 1)
+        assertTrue(page.items.isEmpty())
+    }
+
+    @Test
+    fun parseDirectoryFilterOptions_extractsCompletedOvaAndMoviesOptions() {
+        val dirHtml = """
+            <html><body>
+              <select name="estado">
+                <option value="">Todos</option>
+                <option value="1">En Emisión</option>
+                <option value="2">Concluido</option>
+              </select>
+              <select name="tipo">
+                <option value="">Todos</option>
+                <option value="animes">Anime</option>
+                <option value="peliculas">Películas</option>
+                <option value="ovas">OVA / Especial</option>
+              </select>
+            </body></html>
+        """.trimIndent()
+
+        val opts = JkAnimeParser.parseDirectoryFilterOptions(dirHtml)
+        assertEquals("1", opts.statusOptions["emision"])
+        assertEquals("2", opts.statusOptions["finalizado"])
+        assertEquals("peliculas", opts.typeOptions["peliculas"])
+        assertEquals("ovas", opts.typeOptions["ovas"])
+    }
+
+    @Test
+    fun episodeAdCadence_triggersOnFirstAndEveryThreeEpisodes() {
+        val c0 = com.example.ads.EpisodeAdCadence.evaluate(0)
+        val c1 = com.example.ads.EpisodeAdCadence.evaluate(1)
+        val c2 = com.example.ads.EpisodeAdCadence.evaluate(2)
+        val c3 = com.example.ads.EpisodeAdCadence.evaluate(3)
+        val c4 = com.example.ads.EpisodeAdCadence.evaluate(4)
+        val c7 = com.example.ads.EpisodeAdCadence.evaluate(7)
+
+        assertEquals(false, c0.shouldShowAd)
+        assertEquals(1, c0.episodesUntilNextAd)
+
+        assertEquals(true, c1.shouldShowAd)
+        assertEquals(0, c1.episodesInCycle)
+        assertEquals(3, c1.episodesUntilNextAd)
+
+        assertEquals(false, c2.shouldShowAd)
+        assertEquals(1, c2.episodesInCycle)
+        assertEquals(2, c2.episodesUntilNextAd)
+
+        assertEquals(false, c3.shouldShowAd)
+        assertEquals(2, c3.episodesInCycle)
+        assertEquals(1, c3.episodesUntilNextAd)
+
+        assertEquals(true, c4.shouldShowAd)
+        assertEquals(0, c4.episodesInCycle)
+        assertEquals(3, c4.episodesUntilNextAd)
+
+        assertEquals(true, c7.shouldShowAd)
+    }
+
+    @Test
+    fun parseDirectoryOrSearch_recognizesTerminadoAndCompletadoBadgesAndZeroStatusOption() {
+        val html = """
+            <html><body>
+              <select name="estado">
+                <option value="">Todos</option>
+                <option value="0">Finalizado</option>
+                <option value="1">En emisión</option>
+              </select>
+              <div class="custom_item2">
+                <a href="https://jkanime.net/fullmetal-alchemist-brotherhood/">
+                  <img src="https://cdn.jkdesu.com/fmab.jpg">
+                </a>
+                <h5>Fullmetal Alchemist: Brotherhood</h5>
+                <ul>
+                  <li class="type">Anime</li>
+                  <li class="status">Terminado</li>
+                </ul>
+              </div>
+              <div class="custom_item2">
+                <a href="https://jkanime.net/steins-gate/">
+                  <img src="https://cdn.jkdesu.com/sg.jpg">
+                </a>
+                <h5>Steins;Gate</h5>
+                <ul>
+                  <li class="type">Serie</li>
+                  <li class="estado">Completado</li>
+                </ul>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val opts = JkAnimeParser.parseDirectoryFilterOptions(html)
+        assertEquals("0", opts.statusOptions["finalizado"])
+        assertEquals("1", opts.statusOptions["emision"])
+
+        val page = JkAnimeParser.parseDirectoryOrSearch(html, 1)
+        assertEquals(2, page.items.size)
+        assertEquals("Terminado", page.items[0].status)
+        assertEquals("Completado", page.items[1].status)
+    }
+
+    @Test
+    fun parseDirectoryOrSearch_handlesDirPageCardAndSpanishEmbeddedJsonKeys() {
+        val dirCardHtml = """
+            <html><body>
+              <div class="dir__page">
+                <div class="card">
+                  <a href="https://jkanime.net/cowboy-bebop/">
+                    <img src="https://cdn.jkdesu.com/bebop.jpg">
+                    <h5>Cowboy Bebop</h5>
+                  </a>
+                  <span class="badge">Serie · Concluido</span>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val cardPage = JkAnimeParser.parseDirectoryOrSearch(dirCardHtml, 1)
+        assertEquals(1, cardPage.items.size)
+        assertEquals("cowboy-bebop", cardPage.items.first().slug)
+        assertEquals("Serie · Concluido", cardPage.items.first().status)
+
+        val spanishJsonHtml = """
+            <html><body>
+              <script>
+                var animes = [
+                  {"slug":"mob-psycho-100","title":"Mob Psycho 100","imagen":"mob.jpg","tipo":"Anime","estado":"Concluido"}
+                ];
+              </script>
+            </body></html>
+        """.trimIndent()
+        val jsonPage = JkAnimeParser.parseDirectoryOrSearch(spanishJsonHtml, 1)
+        assertEquals(1, jsonPage.items.size)
+        assertEquals("mob-psycho-100", jsonPage.items.first().slug)
+        assertEquals("Anime", jsonPage.items.first().type)
+        assertEquals("Concluido", jsonPage.items.first().status)
+    }
 }

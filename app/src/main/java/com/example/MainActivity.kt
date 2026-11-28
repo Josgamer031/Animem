@@ -8,16 +8,23 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.ImageLoader
+import com.example.ads.InterstitialAdManager
+import com.example.ads.InterstitialAdStatus
+import com.example.ads.LocalInterstitialAdManager
 import com.example.data.JkAnimeRepository
 import com.example.model.LaunchDeepLink
 import com.example.model.UserPreferences
 import com.example.notifications.DeepLinkIntentHelper
+import com.example.ui.components.FallbackInterstitialAdOverlay
 import com.example.ui.components.LocalPipController
 import com.example.ui.components.PipController
 import com.example.ui.navigation.KitsuneApp
@@ -28,11 +35,15 @@ import kotlinx.coroutines.flow.flowOf
 class MainActivity : ComponentActivity() {
 
     private lateinit var pipController: PipController
+    private lateinit var interstitialAdManager: InterstitialAdManager
     private val pendingDeepLink = MutableStateFlow<LaunchDeepLink?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pipController = PipController(this)
+        interstitialAdManager = InterstitialAdManager(applicationContext).apply {
+            initializeAndPreload()
+        }
         DeepLinkIntentHelper.parse(intent)?.let { link ->
             pendingDeepLink.value = link
         }
@@ -71,17 +82,32 @@ class MainActivity : ComponentActivity() {
             val userPrefs by prefsFlow.collectAsStateWithLifecycle(
                 initialValue = UserPreferences()
             )
-            CompositionLocalProvider(LocalPipController provides pipController) {
+            CompositionLocalProvider(
+                LocalPipController provides pipController,
+                LocalInterstitialAdManager provides interstitialAdManager
+            ) {
                 KitsuneStreamTheme(
                     darkTheme = true,
                     colorTheme = userPrefs.colorTheme,
                     amoledBlack = userPrefs.amoledBlack
                 ) {
-                    KitsuneApp(
-                        repository = repository,
-                        deepLinkState = pendingDeepLink,
-                        onConsumeDeepLink = { pendingDeepLink.value = null }
-                    )
+                    val showFallbackAd by interstitialAdManager.showFallbackAd.collectAsStateWithLifecycle()
+                    val adStatus by interstitialAdManager.adStatus.collectAsStateWithLifecycle()
+                    val fallbackReason = (adStatus as? InterstitialAdStatus.Failed)?.let { err ->
+                        "AdMob no disponible en este emulador/dispositivo (código ${err.code})."
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        KitsuneApp(
+                            repository = repository,
+                            deepLinkState = pendingDeepLink,
+                            onConsumeDeepLink = { pendingDeepLink.value = null }
+                        )
+                        FallbackInterstitialAdOverlay(
+                            visible = showFallbackAd,
+                            adErrorDetail = fallbackReason,
+                            onDismiss = { interstitialAdManager.dismissFallbackAd() }
+                        )
+                    }
                 }
             }
         }
@@ -97,7 +123,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (::pipController.isInitialized) {
+        if (::pipController.isInitialized &&
+            !(::interstitialAdManager.isInitialized && interstitialAdManager.isAdShowing.value)
+        ) {
             pipController.onUserLeaveHint()
         }
     }

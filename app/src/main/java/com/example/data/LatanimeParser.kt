@@ -217,6 +217,64 @@ object LatanimeParser {
         )
     }
 
+    data class DirectoryFilterOptions(
+        val categoryOptions: Map<String, String> = emptyMap(),
+        val genreOptions: Map<String, String> = emptyMap(),
+        val yearOptions: List<String> = emptyList()
+    )
+
+    fun parseDirectoryFilterOptions(html: String): DirectoryFilterOptions {
+        val doc = Jsoup.parse(html, BASE_URL)
+        val categories = linkedMapOf<String, String>()
+        val genres = linkedMapOf<String, String>()
+        val years = mutableListOf<String>()
+
+        fun norm(s: String): String = s.lowercase()
+            .replace("á", "a").replace("é", "e").replace("í", "i")
+            .replace("ó", "o").replace("ú", "u").replace("ñ", "n")
+            .trim()
+
+        doc.select("select").forEach { sel ->
+            val selName = norm(sel.attr("name") + " " + sel.id())
+            sel.select("option").forEach { opt ->
+                val value = opt.attr("value").trim()
+                val label = norm(opt.text())
+                if (value.isBlank() || value.equals("false", true) ||
+                    label == "seleccionar" || label == "todos" || label == "all"
+                ) {
+                    return@forEach
+                }
+                when {
+                    "categoria" in selName || "tipo" in selName || "type" in selName -> {
+                        when {
+                            label == "pelicula" || label.startsWith("pelicula ") || "movie" in label ->
+                                categories.putIfAbsent("peliculas", value)
+                            label == "ova" || label == "ovas" ->
+                                categories.putIfAbsent("ovas", value)
+                            label == "especial" ->
+                                categories.putIfAbsent("especial", value)
+                            label == "anime" ->
+                                categories.putIfAbsent("animes", value)
+                        }
+                        categories.putIfAbsent(label, value)
+                    }
+                    "genero" in selName || "genre" in selName -> {
+                        genres.putIfAbsent(label, value)
+                    }
+                    "fecha" in selName || "year" in selName || "anio" in selName -> {
+                        if (value.matches(Regex("""^\d{4}$"""))) years.add(value)
+                    }
+                }
+            }
+        }
+
+        return DirectoryFilterOptions(
+            categoryOptions = categories,
+            genreOptions = genres,
+            yearOptions = years.distinct()
+        )
+    }
+
     fun parseAnimeDetail(slug: String, html: String): AnimeDetail {
         val doc = Jsoup.parse(html, BASE_URL)
 
@@ -410,22 +468,35 @@ object LatanimeParser {
             ?: return null
 
         val coverUrl = extractImageUrl(card).ifBlank { extractImageUrl(anchor) }
-        val badges = card.select("span.badge, .tipo, .badge, .estado, .status")
+        val badgeCandidates = card.select(
+            "span.badge, .tipo, .badge, .estado, .status, " +
+                "div.seriedetails span.opacity-75, div.seriedetails > div span, div.series span.opacity-75"
+        )
             .map { it.text().trim() }
             .filter { it.isNotBlank() }
-        val badgeText = badges.firstOrNull() ?: "Latino"
-        val statusText = badges.firstOrNull {
+            .distinct()
+
+        val yearBadge = badgeCandidates.firstOrNull { it.matches(Regex("""^\d{4}$""")) }.orEmpty()
+        val nonYearBadges = badgeCandidates.filterNot { it.matches(Regex("""^\d{4}$""")) }
+
+        val statusText = nonYearBadges.firstOrNull {
             val l = it.lowercase()
             "emision" in l || "emisión" in l || "finalizado" in l || "estreno" in l
         }.orEmpty()
+
+        val typeBadge = nonYearBadges.firstOrNull {
+            val l = it.lowercase()
+            !("emision" in l || "emisión" in l || "finalizado" in l || "estreno" in l)
+        } ?: "Latino"
 
         return AnimeSummary(
             slug = slug,
             title = title,
             url = "$BASE_URL/anime/$slug",
             coverUrl = coverUrl,
-            type = badgeText,
+            type = typeBadge,
             status = statusText,
+            episodeBadge = yearBadge,
             provider = AnimeProvider.LATANIME
         )
     }

@@ -100,7 +100,8 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
     fun selectProvider(provider: AnimeProvider) {
         if (repository.selectedProvider.value == provider) return
         _uiState.value = HomeUiState.Loading
-        _supplementarySections.value = HomeSupplementarySections(provider = provider)
+        _supplementarySections.value = repository.getCachedHomeSupplementarySections(provider)
+            ?: HomeSupplementarySections(provider = provider)
         repository.setSelectedProvider(provider)
     }
 
@@ -247,6 +248,16 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
     }
 
     private fun loadSupplementarySections(provider: AnimeProvider) {
+        repository.getCachedHomeSupplementarySections(provider)?.let { cached ->
+            val current = _supplementarySections.value
+            val cachedHasContent = cached.movies.isNotEmpty() || cached.ovas.isNotEmpty() ||
+                cached.completed.isNotEmpty() || cached.todaySchedule.isNotEmpty()
+            if (current.provider != provider ||
+                ((current.movies.isEmpty() || current.completed.isEmpty()) && cachedHasContent)
+            ) {
+                _supplementarySections.value = cached
+            }
+        }
         supplementaryJob?.cancel()
         supplementaryJob = viewModelScope.launch {
             val sections = repository.getHomeSupplementarySections(provider)

@@ -193,4 +193,70 @@ class LatanimeParserTest {
         assertEquals(1, friday.items.size)
         assertEquals("dandadan-latino", friday.items.first().slug)
     }
+
+    @Test
+    fun parseDirectoryFilterOptions_and_serieDetailsCards_extractCategoriaAndYear() {
+        val html = """
+            <html><body>
+              <select id="selectCategoria" name="categoria">
+                <option value="false">Seleccionar</option>
+                <option value="anime">Anime</option>
+                <option value="ova">Ova</option>
+                <option value="Película">Película</option>
+                <option value="especial">Especial</option>
+              </select>
+              <select id="selectGenero" name="genero">
+                <option value="false">Seleccionar</option>
+                <option value="ciencia-ficcion">Ciencia Ficción</option>
+              </select>
+              <div class="row">
+                <div class="col-md-4">
+                  <article>
+                    <a href="https://latanime.org/anime/seishun-buta-yarou-peliculas">
+                      <div class="series">
+                        <div class="serieimg"><img src="https://latanime.org/thumbs/imagen/buta.jpg" /></div>
+                        <div class="seriedetails">
+                          <h2 class="my-1">Seishun Buta Yarou Películas</h2>
+                          <div>
+                            <span class="opacity-75">Película</span>
+                            <span>2019</span>
+                          </div>
+                        </div>
+                      </div>
+                    </a>
+                  </article>
+                </div>
+                <div class="col-md-4">
+                  <article>
+                    <a href="https://latanime.org/anime/urusei-yatsura-ova">
+                      <div class="series">
+                        <div class="serieimg"><img src="https://latanime.org/thumbs/imagen/urusei.jpg" /></div>
+                        <div class="seriedetails">
+                          <h2 class="my-1">Urusei Yatsura OVA</h2>
+                          <div>
+                            <span class="opacity-75">Ova</span>
+                            <span>1985</span>
+                          </div>
+                        </div>
+                      </div>
+                    </a>
+                  </article>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val opts = LatanimeParser.parseDirectoryFilterOptions(html)
+        assertEquals("Película", opts.categoryOptions["peliculas"])
+        assertEquals("ova", opts.categoryOptions["ovas"])
+        assertEquals("anime", opts.categoryOptions["animes"])
+        assertEquals("ciencia-ficcion", opts.genreOptions["ciencia ficcion"])
+
+        val page = LatanimeParser.parseDirectoryOrSearch(html, 1)
+        assertEquals(2, page.items.size)
+        assertEquals("Película", page.items[0].type)
+        assertEquals("2019", page.items[0].episodeBadge)
+        assertEquals("Ova", page.items[1].type)
+        assertEquals("1985", page.items[1].episodeBadge)
+    }
 }

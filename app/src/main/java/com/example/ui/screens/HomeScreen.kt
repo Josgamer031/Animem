@@ -134,6 +134,9 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.ads.EpisodeAdCadence
+import com.example.ads.InterstitialAdStatus
+import com.example.ads.LocalInterstitialAdManager
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.model.AnimeProvider
 import com.example.model.AnimeSummary
@@ -1094,8 +1097,8 @@ private fun HomeFeedContent(
             }
         }
 
-        // Section: Completed Series for Binge-Watching
-        if (distinctCompleted.isNotEmpty()) {
+        // Section: Completed Series for Binge-Watching (Latanime only)
+        if (feed.provider != AnimeProvider.JKANIME && distinctCompleted.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
@@ -2396,6 +2399,123 @@ private fun PlaybackSettingsBottomSheet(
                                 maxLines = 1
                             )
                         }
+                    }
+                }
+            }
+
+            // Ads cadence status card
+            val adManager = LocalInterstitialAdManager.current
+            val adStatus by (adManager?.adStatus ?: remember { kotlinx.coroutines.flow.MutableStateFlow<InterstitialAdStatus>(InterstitialAdStatus.Idle) })
+                .collectAsStateWithLifecycle()
+            val cadenceInfo = remember(preferences.episodesWatchedForAds) {
+                EpisodeAdCadence.evaluate(preferences.episodesWatchedForAds)
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.testTag("settings_ads_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_ads_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = if (cadenceInfo.totalEpisodesCount == 0) {
+                                    "1er ep."
+                                } else {
+                                    "${cadenceInfo.episodesInCycle}/${EpisodeAdCadence.EPISODES_PER_AD}"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_ads_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LinearProgressIndicator(
+                        progress = {
+                            if (cadenceInfo.totalEpisodesCount == 0) {
+                                0f
+                            } else {
+                                cadenceInfo.episodesInCycle / EpisodeAdCadence.EPISODES_PER_AD.toFloat()
+                            }
+                        },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                    Text(
+                        text = if (cadenceInfo.totalEpisodesCount == 0) {
+                            stringResource(R.string.settings_ads_progress_first)
+                        } else {
+                            stringResource(R.string.settings_ads_progress, cadenceInfo.episodesInCycle)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    val adStatusText = when (val s = adStatus) {
+                        InterstitialAdStatus.Idle -> stringResource(R.string.settings_ads_status_idle)
+                        InterstitialAdStatus.Loading -> stringResource(R.string.settings_ads_status_loading)
+                        InterstitialAdStatus.Ready -> stringResource(R.string.settings_ads_status_ready)
+                        is InterstitialAdStatus.Failed -> stringResource(R.string.settings_ads_status_failed, s.code, s.message)
+                    }
+                    Text(
+                        text = adStatusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (adStatus is InterstitialAdStatus.Failed) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    val activity = context as? android.app.Activity
+                    OutlinedButton(
+                        onClick = {
+                            adManager?.preload(preferredContext = activity ?: context, forceResetRetries = true)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_ads_reload_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_ads_reload),
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
             }

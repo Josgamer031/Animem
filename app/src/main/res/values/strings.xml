@@ -171,4 +171,20 @@
     <string name="cloud_sync_synced_counts">Sincronizado: %1$d favoritos · %2$d historial</string>
     <string name="section_similar_animes">Recomendados · Animes similares</string>
     <string name="player_floating_next_ep">Siguiente · Ep. %1$d</string>
+    <string name="admob_app_id" translatable="false">ca-app-pub-8561997306978289~5020872201</string>
+    <string name="admob_interstitial_unit_id" translatable="false">ca-app-pub-8561997306978289/6205749337</string>
+    <string name="settings_ads_title">Anuncios y soporte</string>
+    <string name="settings_ads_desc">Se muestra un anuncio intersticial en el primer episodio y luego cada 3 episodios para mantener el proyecto.</string>
+    <string name="settings_ads_progress">Progreso actual: %1$d de 3 episodios para el próximo anuncio</string>
+    <string name="settings_ads_progress_first">El próximo anuncio se mostrará al iniciar tu primer episodio.</string>
+    <string name="settings_ads_status_idle">Estado de AdMob: Esperando carga…</string>
+    <string name="settings_ads_status_loading">Estado de AdMob: Cargando anuncio…</string>
+    <string name="settings_ads_status_ready">Estado de AdMob: Anuncio listo</string>
+    <string name="settings_ads_status_failed">Estado de AdMob: No disponible (%1$d: %2$s) · Se mostrará anuncio de respaldo</string>
+    <string name="settings_ads_reload">Recargar</string>
+    <string name="fallback_ad_badge">Anuncio de respaldo</string>
+    <string name="fallback_ad_countdown">Espera %1$d s…</string>
+    <string name="fallback_ad_continue">Saltar</string>
+    <string name="fallback_ad_continue_episode">Continuar al episodio</string>
+    <string name="fallback_ad_reason_default">Espacio de respaldo local · AdMob no está disponible en este dispositivo o emulador.</string>
 </resources>

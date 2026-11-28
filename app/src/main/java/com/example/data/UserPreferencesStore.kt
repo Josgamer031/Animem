@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppColorTheme
@@ -27,6 +28,8 @@ class UserPreferencesStore(private val context: Context) {
     private val notifiedPremiereKeysKey = stringPreferencesKey("notified_premiere_keys")
     private val colorThemeKey = stringPreferencesKey("color_theme")
     private val amoledBlackKey = booleanPreferencesKey("amoled_black")
+    private val episodesWatchedForAdsKey = intPreferencesKey("episodes_watched_for_ads")
+    private val adCadenceV2MigratedKey = booleanPreferencesKey("ad_cadence_v2_migrated")
 
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
         val rawMode = prefs[deviceModeKey]
@@ -42,7 +45,8 @@ class UserPreferencesStore(private val context: Context) {
             premiereAlertsEnabled = prefs[premiereAlertsEnabledKey] ?: false,
             notifiedPremiereKeys = decodeStringList(prefs[notifiedPremiereKeysKey]),
             colorTheme = parsedTheme,
-            amoledBlack = prefs[amoledBlackKey] ?: false
+            amoledBlack = prefs[amoledBlackKey] ?: false,
+            episodesWatchedForAds = prefs[episodesWatchedForAdsKey] ?: 0
         )
     }
 
@@ -65,6 +69,29 @@ class UserPreferencesStore(private val context: Context) {
         context.userPrefsDataStore.edit { prefs ->
             prefs[amoledBlackKey] = enabled
         }
+    }
+
+    suspend fun resetEpisodesWatchedForAdsToFirst(): Int {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[adCadenceV2MigratedKey] = true
+            prefs[episodesWatchedForAdsKey] = 1
+        }
+        return 1
+    }
+
+    suspend fun incrementEpisodesWatchedForAds(): Int {
+        var newCount = 0
+        context.userPrefsDataStore.edit { prefs ->
+            val migrated = prefs[adCadenceV2MigratedKey] ?: false
+            if (!migrated) {
+                prefs[adCadenceV2MigratedKey] = true
+                newCount = 1
+            } else {
+                newCount = (prefs[episodesWatchedForAdsKey] ?: 0) + 1
+            }
+            prefs[episodesWatchedForAdsKey] = newCount
+        }
+        return newCount
     }
 
     suspend fun setPremiereAlertsEnabled(enabled: Boolean) {

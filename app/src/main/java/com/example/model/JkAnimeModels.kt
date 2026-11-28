@@ -319,7 +319,8 @@ data class UserPreferences(
     val premiereAlertsEnabled: Boolean = false,
     val notifiedPremiereKeys: List<String> = emptyList(),
     val colorTheme: AppColorTheme = AppColorTheme.KITSUNE_RED,
-    val amoledBlack: Boolean = false
+    val amoledBlack: Boolean = false,
+    val episodesWatchedForAds: Int = 0
 )
 
 
