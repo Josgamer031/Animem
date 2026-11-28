@@ -70,6 +70,36 @@ class JkAnimeRepository(context: Context? = null) {
     private val favoritesStore = appContext?.let { FavoritesStore(it) }
     private val profileStore = appContext?.let { ProfileStore(it) }
     private val preferencesStore = appContext?.let { UserPreferencesStore(it) }
+    private val episodeDownloadStore = appContext?.let { com.example.downloads.EpisodeDownloadStore(it) }
+    val offlineDownloadManager = appContext?.let { ctx ->
+        episodeDownloadStore?.let { store ->
+            com.example.downloads.OfflineDownloadManager(
+                context = ctx,
+                okHttpClient = httpClient.okHttpClient,
+                store = store,
+                streamResolver = { slug, episodeNum, provider, epUrl ->
+                    resolveEpisodeStream(slug, episodeNum, provider, epUrl)
+                }
+            )
+        }
+    }
+
+    suspend fun resolveEpisodeStream(
+        slug: String,
+        episodeNumber: Int,
+        provider: AnimeProvider,
+        episodeUrl: String = ""
+    ): Result<ResolvedVideo> = runCatching {
+        val infoRes = getEpisodePlaybackInfo(slug, episodeNumber, provider, episodeUrl)
+        val info = infoRes.getOrThrow()
+        val server = info.servers.firstOrNull { it.decodedEmbedUrl.isNotBlank() }
+            ?: throw IllegalStateException("No hay servidores disponibles para este episodio.")
+        val resolved = streamResolver.resolve(server.decodedEmbedUrl, server.isInternalJkPlayer, info.resolvedEpisodeUrl)
+        if (!resolved.isDirectStream || resolved.streamUrl.isNullOrBlank()) {
+            throw IllegalStateException("El servidor seleccionado no ofrece enlace directo descargable.")
+        }
+        resolved
+    }
     private val cloudSyncRepo: CloudSyncRepository? = appContext?.let { ctx ->
         runCatching {
             if (FirebaseApp.getApps(ctx).isNotEmpty() || FirebaseApp.initializeApp(ctx) != null) {
@@ -232,6 +262,10 @@ class JkAnimeRepository(context: Context? = null) {
 
     suspend fun setDeviceMode(mode: DeviceMode, markSelected: Boolean = true) {
         preferencesStore?.setDeviceMode(mode, markSelected)
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean = true) {
+        preferencesStore?.setOnboardingCompleted(completed)
     }
 
     suspend fun setColorTheme(theme: AppColorTheme) {

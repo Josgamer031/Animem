@@ -328,4 +328,16 @@ class AnimeDetailViewModel(
         }
         _uiState.value = current.copy(displayedEpisodes = sorted, sortDescending = nextDesc)
     }
+
+    fun downloadEpisode(episodeNumber: Int, episodeUrl: String) {
+        val current = _uiState.value as? AnimeDetailUiState.Success ?: return
+        repository.offlineDownloadManager?.enqueueDownload(
+            animeSlug = current.detail.slug,
+            animeTitle = current.detail.title,
+            coverUrl = current.detail.coverUrl,
+            episodeNumber = episodeNumber,
+            episodeUrl = episodeUrl,
+            provider = provider
+        )
+    }
 }

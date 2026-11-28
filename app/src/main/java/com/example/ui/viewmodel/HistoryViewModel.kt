@@ -79,6 +79,22 @@ class HistoryViewModel(private val repository: JkAnimeRepository) : ViewModel() 
         }
     }
 
+    val offlineDownloads: StateFlow<List<com.example.model.OfflineEpisodeDownload>> =
+        (repository.offlineDownloadManager?.downloadsFlow ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun removeDownload(id: String) {
+        repository.offlineDownloadManager?.removeDownload(id)
+    }
+
+    fun retryDownload(id: String) {
+        repository.offlineDownloadManager?.retryDownload(id)
+    }
+
+    fun clearAllDownloads() {
+        repository.offlineDownloadManager?.clearAllDownloads()
+    }
+
     fun syncCloudNow() {
         viewModelScope.launch {
             repository.syncWithCloudNow()

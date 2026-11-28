@@ -372,6 +372,22 @@ data class UserPreferences(
     val episodesWatchedForAds: Int = 0
 )
 
+@Serializable
+data class CommunityPost(
+    val id: String = "",
+    val userId: String = "",
+    val userName: String = "Otaku",
+    val userEmail: String = "",
+    val userAvatarKey: String = "kitsune",
+    val content: String = "",
+    val animeSlug: String = "",
+    val animeTitle: String = "",
+    val likesCount: Int = 0,
+    val likedUserIds: List<String> = emptyList(),
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+
 
 
 

@@ -23,11 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.SettingsRemote
@@ -84,12 +86,14 @@ import com.example.ui.components.CloudflareUnlockDialog
 import com.example.ui.components.LocalPipController
 import com.example.ui.components.TvRemoteShortcutsDialog
 import com.example.ui.screens.AnimeDetailScreen
+import com.example.ui.screens.CommunityScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.viewmodel.AnimeDetailViewModel
+import com.example.ui.viewmodel.CommunityViewModel
 import com.example.ui.viewmodel.ExploreViewModel
 import com.example.ui.viewmodel.HistoryViewModel
 import com.example.ui.viewmodel.HomeViewModel
@@ -141,6 +145,9 @@ object ScheduleRoute
 object HistoryRoute
 
 @Serializable
+object CommunityRoute
+
+@Serializable
 data class AnimeDetailRoute(
     val slug: String,
     val providerId: String = AnimeProvider.JKANIME.id
@@ -185,6 +192,13 @@ private val TOP_DESTINATIONS = listOf(
         selectedIcon = Icons.Rounded.CalendarMonth,
         unselectedIcon = Icons.Outlined.CalendarMonth,
         testTag = "nav_schedule"
+    ),
+    TopLevelDestination(
+        route = CommunityRoute,
+        labelRes = R.string.nav_community,
+        selectedIcon = Icons.Rounded.Forum,
+        unselectedIcon = Icons.Outlined.Forum,
+        testTag = "nav_community"
     ),
     TopLevelDestination(
         route = HistoryRoute,
@@ -253,6 +267,7 @@ fun KitsuneApp(
                 profiles = profiles,
                 activeProfile = activeProfile,
                 hasSelectedDeviceMode = prefs.hasSelectedDeviceMode,
+                hasCompletedOnboarding = prefs.hasCompletedOnboarding,
                 preferencesReady = preferencesReady,
                 onSelectDeviceMode = { mode ->
                     scope.launch {
@@ -277,6 +292,17 @@ fun KitsuneApp(
                 onDeleteProfile = { profileId ->
                     scope.launch {
                         repository.deleteProfile(profileId)
+                    }
+                },
+                onCompleteOnboarding = {
+                    scope.launch {
+                        repository.setOnboardingCompleted(true)
+                    }
+                },
+                onSignInWithGoogle = {
+                    scope.launch {
+                        val cm = androidx.credentials.CredentialManager.create(appContext)
+                        com.example.ui.components.GoogleAuthUiHelper.signInInteractive(appContext, cm)
                     }
                 },
                 onEnterApp = {
@@ -407,6 +433,7 @@ private fun KitsuneMainShell(
         dest.hasRoute<HomeRoute>() ||
             dest.hasRoute<ExploreRoute>() ||
             dest.hasRoute<ScheduleRoute>() ||
+            dest.hasRoute<CommunityRoute>() ||
             dest.hasRoute<HistoryRoute>()
     } ?: true
 
@@ -667,6 +694,19 @@ private fun KitsuneMainShell(
                                                 navController.navigate(AnimeDetailRoute(slug, providerId))
                                             },
                                             onUnlockCloudflare = openCloudflareUnlock,
+                                            modifier = Modifier.statusBarsPadding()
+                                        )
+                                    }
+                                }
+
+                                composable<CommunityRoute> {
+                                    CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                        val vm: CommunityViewModel = viewModel()
+                                        CommunityScreen(
+                                            viewModel = vm,
+                                            onOpenAnimeDetail = { slug, providerId ->
+                                                navController.navigate(AnimeDetailRoute(slug, providerId))
+                                            },
                                             modifier = Modifier.statusBarsPadding()
                                         )
                                     }

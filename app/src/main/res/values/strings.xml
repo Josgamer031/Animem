@@ -211,5 +211,12 @@
     <string name="onboarding_google_signin">Iniciar sesión con Google</string>
     <string name="onboarding_google_later">Ahora no, hacerlo después</string>
     <string name="onboarding_google_continue">Continuar</string>
+    <string name="nav_community">Comunidad</string>
+    <string name="community_title">Comunidad Otaku</string>
+    <string name="community_subtitle">Comparte recomendaciones, debate sobre tus animes favoritos y habla con otros fans.</string>
+    <string name="community_post_placeholder">¿Qué anime recomiendas hoy? Escribe tu mensaje...</string>
+    <string name="community_post_btn">Publicar</string>
+    <string name="community_empty">Aún no hay publicaciones en la comunidad. ¡Sé el primero en escribir!</string>
     <string name="settings_view_feature_guide">Ver guía de funciones</string>
 </resources>
+

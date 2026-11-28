@@ -53,11 +53,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SettingsRemote
@@ -122,6 +125,8 @@ private enum class LaunchPhase {
     INTRO,
     DEVICE_MODE,
     TV_GUIDE,
+    ONBOARDING_TOUR,
+    GOOGLE_SIGN_IN_PROMPT,
     PROFILES
 }
 
@@ -130,12 +135,15 @@ fun LaunchProfileGateScreen(
     profiles: List<UserProfile>,
     activeProfile: UserProfile,
     hasSelectedDeviceMode: Boolean,
+    hasCompletedOnboarding: Boolean,
     preferencesReady: Boolean,
     onSelectDeviceMode: (DeviceMode) -> Unit,
     onSelectProfile: (String) -> Unit,
     onCreateProfile: (name: String, avatarKey: String) -> Unit,
     onUpdateProfile: (profileId: String, name: String, avatarKey: String) -> Unit,
     onDeleteProfile: (String) -> Unit,
+    onCompleteOnboarding: () -> Unit,
+    onSignInWithGoogle: () -> Unit,
     onEnterApp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -145,13 +153,13 @@ fun LaunchProfileGateScreen(
     var editingProfile by remember { mutableStateOf<UserProfile?>(null) }
     val haptics = LocalHapticFeedback.current
 
-    LaunchedEffect(phase, preferencesReady, hasSelectedDeviceMode) {
+    LaunchedEffect(phase, preferencesReady, hasSelectedDeviceMode, hasCompletedOnboarding) {
         if (phase == LaunchPhase.INTRO && preferencesReady) {
             delay(2_000L)
-            phase = if (hasSelectedDeviceMode) {
-                LaunchPhase.PROFILES
-            } else {
-                LaunchPhase.DEVICE_MODE
+            phase = when {
+                !hasSelectedDeviceMode -> LaunchPhase.DEVICE_MODE
+                !hasCompletedOnboarding -> LaunchPhase.ONBOARDING_TOUR
+                else -> LaunchPhase.PROFILES
             }
         }
     }
@@ -214,10 +222,10 @@ fun LaunchProfileGateScreen(
                         tertiaryColor = tertiaryColor,
                         onSkipIntro = {
                             if (preferencesReady) {
-                                phase = if (hasSelectedDeviceMode) {
-                                    LaunchPhase.PROFILES
-                                } else {
-                                    LaunchPhase.DEVICE_MODE
+                                phase = when {
+                                    !hasSelectedDeviceMode -> LaunchPhase.DEVICE_MODE
+                                    !hasCompletedOnboarding -> LaunchPhase.ONBOARDING_TOUR
+                                    else -> LaunchPhase.PROFILES
                                 }
                             }
                         }
@@ -229,7 +237,7 @@ fun LaunchProfileGateScreen(
                         onPickPhone = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectDeviceMode(DeviceMode.PHONE)
-                            phase = LaunchPhase.PROFILES
+                            phase = if (!hasCompletedOnboarding) LaunchPhase.ONBOARDING_TOUR else LaunchPhase.PROFILES
                         },
                         onPickSmartTv = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -243,6 +251,28 @@ fun LaunchProfileGateScreen(
                     TvOnboardingGuideStep(
                         onContinue = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            phase = if (!hasCompletedOnboarding) LaunchPhase.ONBOARDING_TOUR else LaunchPhase.PROFILES
+                        }
+                    )
+                }
+
+                LaunchPhase.ONBOARDING_TOUR -> {
+                    OnboardingTourStep(
+                        onFinishTour = {
+                            phase = LaunchPhase.GOOGLE_SIGN_IN_PROMPT
+                        }
+                    )
+                }
+
+                LaunchPhase.GOOGLE_SIGN_IN_PROMPT -> {
+                    GoogleSignInPromptStep(
+                        onSignInClicked = {
+                            onSignInWithGoogle()
+                            onCompleteOnboarding()
+                            phase = LaunchPhase.PROFILES
+                        },
+                        onSkipClicked = {
+                            onCompleteOnboarding()
                             phase = LaunchPhase.PROFILES
                         }
                     )
@@ -1481,3 +1511,241 @@ private fun TvOnboardingGuideStep(
         }
     }
 }
+
+@Composable
+private fun OnboardingTourStep(
+    onFinishTour: () -> Unit
+) {
+    var slideIndex by rememberSaveable { mutableStateOf(0) }
+    val slides = listOf(
+        Triple(
+            "Catálogo Dual · Sub & Latino",
+            "Disfruta de miles de animes en Sub Español (JKAnime) y Español Latino (Latanime) con reproductores optimizados y servidores directos.",
+            Icons.Rounded.LiveTv
+        ),
+        Triple(
+            "Descargas Offline & Historial",
+            "Guarda episodios para verlos sin conexión en cualquier lugar y sincroniza tu progreso y Mi Lista entre dispositivos.",
+            Icons.Rounded.Download
+        ),
+        Triple(
+            "Comunidad Otaku & Recomendaciones",
+            "Comparte recomendaciones, debate sobre tus animes favoritos y habla con otros fans en la nueva sección de comunidad.",
+            Icons.Rounded.Forum
+        )
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 20.dp)
+            .testTag("onboarding_tour_screen"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Guía de funciones (${slideIndex + 1}/${slides.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            androidx.compose.material3.TextButton(onClick = onFinishTour) {
+                Text(stringResource(R.string.onboarding_skip))
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .widthIn(max = 600.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            val (title, desc, icon) = slides[slideIndex]
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                modifier = Modifier.size(96.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(32.dp))
+
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 500.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (slideIndex > 0) {
+                OutlinedButton(
+                    onClick = { slideIndex-- },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Text(stringResource(R.string.onboarding_back))
+                }
+            }
+            Button(
+                onClick = {
+                    if (slideIndex < slides.size - 1) {
+                        slideIndex++
+                    } else {
+                        onFinishTour()
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+            ) {
+                Text(
+                    text = if (slideIndex < slides.size - 1) stringResource(R.string.onboarding_next) else stringResource(R.string.onboarding_google_continue),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoogleSignInPromptStep(
+    onSignInClicked: () -> Unit,
+    onSkipClicked: () -> Unit
+) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 24.dp)
+            .testTag("google_signin_prompt_screen"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .widthIn(max = 560.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = primaryColor.copy(alpha = 0.2f),
+                modifier = Modifier.size(104.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.AccountCircle,
+                        contentDescription = null,
+                        tint = primaryColor,
+                        modifier = Modifier.size(60.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            Text(
+                text = stringResource(R.string.onboarding_google_ask_title),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = stringResource(R.string.onboarding_google_ask_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 440.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Button(
+                onClick = onSignInClicked,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.onboarding_google_signin),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            OutlinedButton(
+                onClick = onSkipClicked,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.onboarding_google_later),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
