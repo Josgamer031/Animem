@@ -579,16 +579,14 @@ class JkAnimeParserTest {
         val defaults = com.example.model.UserPreferences()
         assertEquals(true, defaults.autoPlayNext)
         assertEquals(false, defaults.autoSkipOpening)
-        assertEquals(com.example.model.DeviceMode.PHONE, defaults.deviceMode)
-        assertEquals(false, defaults.hasSelectedDeviceMode)
+        assertEquals(false, defaults.hasCompletedOnboarding)
         assertTrue(defaults.recentSearches.isEmpty())
 
         val prefs = com.example.model.UserPreferences(
             autoPlayNext = false,
             autoSkipOpening = true,
             recentSearches = listOf("Frieren", "Dandadan"),
-            deviceMode = com.example.model.DeviceMode.SMART_TV,
-            hasSelectedDeviceMode = true
+            hasCompletedOnboarding = true
         )
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
         val encoded = json.encodeToString(com.example.model.UserPreferences.serializer(), prefs)

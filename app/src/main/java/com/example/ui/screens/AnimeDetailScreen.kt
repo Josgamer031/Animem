@@ -165,7 +165,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun AnimeDetailScreen(
     viewModel: AnimeDetailViewModel,
-    isTvMode: Boolean = false,
     onBack: () -> Unit,
     onPlayEpisode: (slug: String, episode: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String) -> Unit,
     onOpenAnime: (slug: String, providerId: String) -> Unit,
@@ -385,7 +384,6 @@ fun AnimeDetailScreen(
                         detail = state.detail,
                         coverPalette = coverPalette,
                         listState = listState,
-                        isTvMode = isTvMode,
                         episodes = state.displayedEpisodes,
                         selectedPage = state.selectedPage,
                         episodeQuery = episodeQuery,
@@ -601,7 +599,6 @@ private fun AnimeDetailContent(
     detail: AnimeDetail,
     coverPalette: CoverPalette,
     listState: LazyListState,
-    isTvMode: Boolean,
     episodes: List<EpisodeItem>,
     selectedPage: Int,
     episodeQuery: String,
@@ -635,16 +632,9 @@ private fun AnimeDetailContent(
 ) {
     var synopsisExpanded by remember { mutableStateOf(false) }
     var isGridView by rememberSaveable { mutableStateOf(false) }
-    var showTvEpisodeFilterInput by rememberSaveable { mutableStateOf(false) }
     var showBatchDownloadDialog by rememberSaveable { mutableStateOf(false) }
     val primaryWatchFocusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-
-    LaunchedEffect(detail.slug, isTvMode) {
-        if (isTvMode) {
-            runCatching { primaryWatchFocusRequester.requestFocus() }
-        }
-    }
 
     val latestWatched = watchedMap.values.maxByOrNull { it.updatedAtMillis }
     val primaryEpisode = latestWatched?.episodeNumber
@@ -739,7 +729,7 @@ private fun AnimeDetailContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (isTvMode) 256.dp else 340.dp)
+                    .height(340.dp)
                     .clipToBounds()
             ) {
                 Box(
@@ -803,7 +793,7 @@ private fun AnimeDetailContent(
                         shape = MaterialTheme.shapes.medium,
                         tonalElevation = 8.dp,
                         modifier = Modifier
-                            .width(if (isTvMode) 104.dp else 122.dp)
+                            .width(122.dp)
                             .aspectRatio(0.70f)
                             .kitsuneSharedPoster(posterSharedKey(detail.provider.id, detail.slug))
                             .border(
@@ -1319,118 +1309,62 @@ private fun AnimeDetailContent(
             }
 
             if (detail.episodes.size > 6 || episodeQuery.isNotBlank()) {
-                if (isTvMode && !showTvEpisodeFilterInput) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { showTvEpisodeFilterInput = true },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .tvFocusHighlight(shape = RoundedCornerShape(12.dp), focusedScale = 1.03f)
-                                .testTag("detail_episode_filter_tv_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (episodeQuery.isBlank()) {
-                                    "Filtrar episodio por número"
-                                } else {
-                                    "Filtro activo: Ep. $episodeQuery"
-                                }
-                            )
-                        }
+                OutlinedTextField(
+                    value = episodeQuery,
+                    onValueChange = onEpisodeQueryChange,
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.detail_episode_filter_placeholder),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    trailingIcon = {
                         if (episodeQuery.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = { onEpisodeQueryChange("") },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .tvFocusHighlight(shape = RoundedCornerShape(12.dp), focusedScale = 1.03f)
+                            IconButton(
+                                onClick = { onEpisodeQueryChange("") }
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Clear,
-                                    contentDescription = "Limpiar filtro de episodio",
-                                    modifier = Modifier.size(18.dp)
+                                    contentDescription = "Limpiar filtro de episodio"
                                 )
                             }
                         }
-                    }
-                } else {
-                    OutlinedTextField(
-                        value = episodeQuery,
-                        onValueChange = onEpisodeQueryChange,
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.detail_episode_filter_placeholder),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        },
-                        singleLine = true,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        },
-                        trailingIcon = {
-                            if (episodeQuery.isNotBlank() || isTvMode) {
-                                IconButton(
-                                    onClick = {
-                                        if (episodeQuery.isNotBlank()) {
-                                            onEpisodeQueryChange("")
-                                        } else {
-                                            showTvEpisodeFilterInput = false
-                                        }
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Clear,
-                                        contentDescription = "Limpiar filtro de episodio"
-                                    )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (keyEvent.key) {
+                                Key.DirectionDown -> {
+                                    focusManager.moveFocus(FocusDirection.Down)
+                                    true
                                 }
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                            .onPreviewKeyEvent { keyEvent ->
-                                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                when (keyEvent.key) {
-                                    Key.DirectionDown -> {
-                                        if (isTvMode) showTvEpisodeFilterInput = false
-                                        focusManager.moveFocus(FocusDirection.Down)
-                                        true
-                                    }
-                                    Key.DirectionUp -> {
-                                        if (isTvMode) showTvEpisodeFilterInput = false
-                                        focusManager.moveFocus(FocusDirection.Up)
-                                        true
-                                    }
-                                    else -> false
+                                Key.DirectionUp -> {
+                                    focusManager.moveFocus(FocusDirection.Up)
+                                    true
                                 }
+                                else -> false
                             }
-                            .testTag("detail_episode_filter_input")
-                    )
-                }
+                        }
+                        .testTag("detail_episode_filter_input")
+                )
             }
 
             if (detail.pageRanges.size > 1) {

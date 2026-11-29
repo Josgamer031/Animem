@@ -10,7 +10,6 @@ import com.example.model.AnimeSummary
 import com.example.model.AppColorTheme
 import com.example.model.CloudSyncState
 import com.example.model.CustomAnimeCollection
-import com.example.model.DeviceMode
 import com.example.model.DirectoryFilter
 import com.example.model.DirectoryPage
 import com.example.model.EpisodeItem
@@ -347,10 +346,6 @@ class JkAnimeRepository(context: Context? = null) {
 
     val userPreferences: Flow<UserPreferences>?
         get() = preferencesStore?.preferencesFlow
-
-    suspend fun setDeviceMode(mode: DeviceMode, markSelected: Boolean = true) {
-        preferencesStore?.setDeviceMode(mode, markSelected)
-    }
 
     suspend fun setOnboardingCompleted(completed: Boolean = true) {
         preferencesStore?.setOnboardingCompleted(completed)

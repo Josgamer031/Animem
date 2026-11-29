@@ -8,7 +8,6 @@ import com.example.model.AnimeProvider
 import com.example.model.AnimeSummary
 import com.example.model.AppColorTheme
 import com.example.model.CloudSyncState
-import com.example.model.DeviceMode
 import com.example.model.FavoriteAnime
 import com.example.model.HomeFeed
 import com.example.model.HomeSupplementarySections
@@ -126,12 +125,6 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
     fun setAutoSkipOpening(enabled: Boolean) {
         viewModelScope.launch {
             repository.setAutoSkipOpening(enabled)
-        }
-    }
-
-    fun setDeviceMode(mode: DeviceMode) {
-        viewModelScope.launch {
-            repository.setDeviceMode(mode, markSelected = true)
         }
     }
 

@@ -55,6 +55,8 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
@@ -75,9 +77,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SportsBasketball
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TheaterComedy
@@ -118,8 +118,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -149,7 +147,6 @@ import com.example.model.AnimeProvider
 import com.example.model.AnimeSummary
 import com.example.model.AppColorTheme
 import com.example.model.CloudSyncState
-import com.example.model.DeviceMode
 import com.example.model.FavoriteAnime
 import com.example.model.HomeFeed
 import com.example.model.HomeSupplementarySections
@@ -157,6 +154,8 @@ import com.example.model.UserPreferences
 import com.example.model.UserProfile
 import com.example.model.WatchHistoryEntry
 import com.example.notifications.PremiereAlertScheduler
+import com.example.tvcast.LocalTvCastController
+import com.example.tvcast.TvCastUiState
 import com.example.ui.components.AnimatedProviderSwitcher
 import com.example.ui.components.AnimePosterCard
 import com.example.ui.components.CoverPalette
@@ -168,6 +167,8 @@ import com.example.ui.components.LatestEpisodeCard
 import com.example.ui.components.ProfileSwitcherDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StaggeredReveal
+import com.example.ui.components.TvCastBottomSheet
+import com.example.ui.components.TvCastIconButton
 import com.example.ui.components.kitsuneSharedPoster
 import com.example.ui.components.posterSharedKey
 import com.example.ui.components.profileAvatarDrawable
@@ -178,6 +179,7 @@ import com.example.ui.viewmodel.HomeViewModel
 import com.example.widget.KitsuneHomeWidgetProvider
 import com.example.widget.WidgetSnapshotStore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
@@ -194,7 +196,6 @@ fun HomeScreen(
     onOpenGenre: (genreSlug: String) -> Unit,
     onOpenCategory: (status: String, type: String) -> Unit,
     onUnlockCloudflare: (targetUrl: String, onUnlocked: () -> Unit) -> Unit,
-    onShowTvShortcuts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -207,11 +208,15 @@ fun HomeScreen(
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val userPreferences by viewModel.userPreferences.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
-    val isTvMode = userPreferences.deviceMode == DeviceMode.SMART_TV
     val haptics = LocalHapticFeedback.current
 
     var showProfileDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showTvCastSheet by remember { mutableStateOf(false) }
+
+    if (showTvCastSheet) {
+        TvCastBottomSheet(onDismiss = { showTvCastSheet = false })
+    }
 
     if (showProfileDialog) {
         ProfileSwitcherDialog(
@@ -241,13 +246,12 @@ fun HomeScreen(
             onToggleAutoSkipOpening = viewModel::setAutoSkipOpening,
             onTogglePremiereAlerts = viewModel::setPremiereAlertsEnabled,
             onToggleDownloadsWifiOnly = viewModel::setDownloadsWifiOnly,
-            onSelectDeviceMode = viewModel::setDeviceMode,
             onSelectColorTheme = viewModel::setColorTheme,
             onToggleAmoledBlack = viewModel::setAmoledBlack,
             onSyncCloudNow = viewModel::syncCloudNow,
-            onOpenTvShortcuts = {
+            onOpenTvCast = {
                 showSettingsSheet = false
-                onShowTvShortcuts()
+                showTvCastSheet = true
             },
             onOpenProfileSwitcher = {
                 showSettingsSheet = false
@@ -361,7 +365,6 @@ fun HomeScreen(
                             onActiveHeroChanged = { cover -> activeHeroCoverUrl = cover },
                             continueWatching = continueWatching,
                             favorites = favorites,
-                            isTvMode = isTvMode,
                             onOpenAnime = onOpenAnime,
                             onPlayEpisode = onPlayEpisode,
                             onOpenExplore = onOpenExplore,
@@ -390,8 +393,7 @@ fun HomeScreen(
             HomeTopHeader(
                 selectedProvider = selectedProvider,
                 activeProfile = activeProfile,
-                isTvMode = isTvMode,
-                onShowTvShortcuts = onShowTvShortcuts,
+                onCastTvClick = { showTvCastSheet = true },
                 onAvatarClick = { showProfileDialog = true },
                 onSearchClick = onOpenSearch,
                 onSettingsClick = { showSettingsSheet = true },
@@ -420,8 +422,7 @@ fun HomeScreen(
 private fun HomeTopHeader(
     selectedProvider: AnimeProvider,
     activeProfile: UserProfile,
-    isTvMode: Boolean,
-    onShowTvShortcuts: () -> Unit,
+    onCastTvClick: () -> Unit,
     onAvatarClick: () -> Unit,
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -497,37 +498,10 @@ private fun HomeTopHeader(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isTvMode) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onShowTvShortcuts)
-                        .testTag("home_tv_mode_badge")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tv,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.tv_mode_badge),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-            }
+            TvCastIconButton(
+                onClick = onCastTvClick,
+                testTagName = "home_cast_tv_button"
+            )
             Surface(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
                 shape = CircleShape
@@ -612,7 +586,6 @@ private fun HomeFeedContent(
     onActiveHeroChanged: (String?) -> Unit,
     continueWatching: List<WatchHistoryEntry>,
     favorites: List<FavoriteAnime>,
-    isTvMode: Boolean,
     onOpenAnime: (slug: String, providerId: String) -> Unit,
     onPlayEpisode: (slug: String, episode: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String) -> Unit,
     onOpenExplore: () -> Unit,
@@ -621,8 +594,8 @@ private fun HomeFeedContent(
     onOpenCategory: (status: String, type: String) -> Unit,
     onSurpriseMe: () -> Unit
 ) {
-    val posterWidth = if (isTvMode) 166.dp else 142.dp
-    val latestWidth = if (isTvMode) 216.dp else 188.dp
+    val posterWidth = 142.dp
+    val latestWidth = 188.dp
 
     val distinctTodaySchedule = remember(supplementary.todaySchedule) {
         supplementary.todaySchedule.distinctBy { "${it.provider.id}_${it.slug}" }
@@ -689,7 +662,6 @@ private fun HomeFeedContent(
                 FeaturedHeroCarousel(
                     items = feed.featured,
                     heroPalette = heroPalette,
-                    isTvMode = isTvMode,
                     onActiveHeroChanged = onActiveHeroChanged,
                     onOpenAnime = { slug, providerId -> onOpenAnime(slug, providerId) }
                 )
@@ -802,7 +774,6 @@ private fun HomeFeedContent(
                             StaggeredReveal(index = index, maxStaggerItems = 5) {
                                 ContinueWatchingCard(
                                     entry = entry,
-                                    isTvMode = isTvMode,
                                     onClick = {
                                         onPlayEpisode(
                                             entry.animeSlug,
@@ -1195,7 +1166,6 @@ private fun HomeFeedContent(
 private fun FeaturedHeroCarousel(
     items: List<AnimeSummary>,
     heroPalette: CoverPalette,
-    isTvMode: Boolean,
     onActiveHeroChanged: (String?) -> Unit,
     onOpenAnime: (slug: String, providerId: String) -> Unit
 ) {
@@ -1206,7 +1176,6 @@ private fun FeaturedHeroCarousel(
 
     val pagerState = rememberPagerState(pageCount = { uniqueItems.size })
     val lifecycleOwner = LocalLifecycleOwner.current
-    var isCarouselFocused by remember { mutableStateOf(false) }
     var lastClickAtMs by remember { mutableLongStateOf(0L) }
 
     val triggerOpen: (AnimeSummary) -> Unit = remember(onOpenAnime) {
@@ -1225,8 +1194,8 @@ private fun FeaturedHeroCarousel(
             .collect { url -> onActiveHeroChanged(url) }
     }
 
-    LaunchedEffect(lifecycleOwner, pagerState, uniqueItems.size, isCarouselFocused) {
-        if (uniqueItems.size <= 1 || isCarouselFocused) return@LaunchedEffect
+    LaunchedEffect(lifecycleOwner, pagerState, uniqueItems.size) {
+        if (uniqueItems.size <= 1) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 delay(5_500L)
@@ -1259,9 +1228,7 @@ private fun FeaturedHeroCarousel(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (isTvMode) 324.dp else 296.dp)
-                    .onFocusChanged { isCarouselFocused = it.hasFocus }
-                    .tvFocusHighlight(shape = MaterialTheme.shapes.large, focusedScale = 1.02f)
+                    .height(296.dp)
                     .graphicsLayer {
                         scaleX = cardScale
                         scaleY = cardScale
@@ -1424,7 +1391,6 @@ private fun FeaturedHeroCarousel(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .height(48.dp)
-                                .focusProperties { canFocus = !isTvMode }
                                 .border(
                                     width = 1.2.dp,
                                     color = heroPalette.vibrant.copy(alpha = 0.8f),
@@ -1454,7 +1420,6 @@ private fun FeaturedHeroCarousel(
                             ),
                             modifier = Modifier
                                 .height(48.dp)
-                                .focusProperties { canFocus = !isTvMode }
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Info,
@@ -1516,11 +1481,10 @@ private fun PlaybackSettingsBottomSheet(
     onToggleAutoSkipOpening: (Boolean) -> Unit,
     onTogglePremiereAlerts: (Boolean) -> Unit,
     onToggleDownloadsWifiOnly: (Boolean) -> Unit,
-    onSelectDeviceMode: (DeviceMode) -> Unit,
     onSelectColorTheme: (AppColorTheme) -> Unit,
     onToggleAmoledBlack: (Boolean) -> Unit,
     onSyncCloudNow: () -> Unit,
-    onOpenTvShortcuts: () -> Unit,
+    onOpenTvCast: () -> Unit,
     onOpenProfileSwitcher: () -> Unit,
     onOpenConnectionConfig: () -> Unit,
     onDismiss: () -> Unit
@@ -1530,6 +1494,9 @@ private fun PlaybackSettingsBottomSheet(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val tvCastController = LocalTvCastController.current
+    val tvCastState by (tvCastController?.uiState ?: remember { MutableStateFlow(TvCastUiState()) })
+        .collectAsStateWithLifecycle()
     var authBusy by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
 
@@ -1572,90 +1539,87 @@ private fun PlaybackSettingsBottomSheet(
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = BorderStroke(
+                    1.dp,
+                    if (tvCastState.isPresentationShowing) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                )
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(R.string.settings_interface_mode_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val isPhone = preferences.deviceMode == DeviceMode.PHONE
-                        FilterChip(
-                            selected = isPhone,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectDeviceMode(DeviceMode.PHONE)
+                        Icon(
+                            imageVector = if (tvCastState.isPresentationShowing) {
+                                Icons.Rounded.CastConnected
+                            } else {
+                                Icons.Rounded.Cast
                             },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Smartphone, contentDescription = null, modifier = Modifier.size(18.dp))
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.device_mode_phone_title),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = Color.White,
-                                selectedLeadingIconColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 42.dp)
-                                .testTag("settings_mode_phone")
+                            contentDescription = null,
+                            tint = if (tvCastState.isPresentationShowing) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
                         )
-
-                        FilterChip(
-                            selected = !isPhone,
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectDeviceMode(DeviceMode.SMART_TV)
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(18.dp))
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.device_mode_tv_title),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 42.dp)
-                                .testTag("settings_mode_tv")
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.cast_tv_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (tvCastState.isPresentationShowing) {
+                                    stringResource(R.string.cast_tv_connected_logo)
+                                } else {
+                                    stringResource(R.string.cast_tv_not_connected_title)
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (tvCastState.isPresentationShowing) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        if (tvCastState.activeDisplay != null && tvCastController != null) {
+                            Switch(
+                                checked = tvCastState.isSharingEnabled,
+                                onCheckedChange = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    tvCastController.setSharingEnabled(it)
+                                },
+                                modifier = Modifier.testTag("settings_tv_cast_switch")
+                            )
+                        }
                     }
+                    Text(
+                        text = stringResource(R.string.cast_tv_toggle_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedButton(
-                        onClick = onOpenTvShortcuts,
+                        onClick = onOpenTvCast,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 46.dp)
-                            .testTag("settings_tv_shortcuts_button")
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_tv_cast_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.SettingsRemote,
+                            imageVector = Icons.Rounded.Tv,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = stringResource(R.string.tv_shortcuts_title))
+                        Text(text = stringResource(R.string.cast_tv_connect_button))
                     }
                 }
             }
@@ -2627,7 +2591,6 @@ private fun PlaybackSettingsBottomSheet(
 @Composable
 private fun ContinueWatchingCard(
     entry: WatchHistoryEntry,
-    isTvMode: Boolean,
     onClick: () -> Unit
 ) {
     val progress = if (entry.durationMs > 0L) {
@@ -2637,7 +2600,7 @@ private fun ContinueWatchingCard(
 
     Surface(
         modifier = Modifier
-            .width(if (isTvMode) 214.dp else 190.dp)
+            .width(190.dp)
             .tvFocusHighlight(shape = MaterialTheme.shapes.medium)
             .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onClick)

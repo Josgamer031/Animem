@@ -11,9 +11,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.ImageLoader
@@ -26,6 +29,8 @@ import com.example.data.JkAnimeRepository
 import com.example.model.LaunchDeepLink
 import com.example.model.UserPreferences
 import com.example.notifications.DeepLinkIntentHelper
+import com.example.tvcast.LocalTvCastController
+import com.example.tvcast.TvScreenCastController
 import com.example.ui.components.FallbackInterstitialAdOverlay
 import com.example.ui.components.LocalPipController
 import com.example.ui.components.PipController
@@ -37,12 +42,24 @@ import kotlinx.coroutines.flow.flowOf
 class MainActivity : ComponentActivity() {
 
     private lateinit var pipController: PipController
+    private lateinit var tvCastController: TvScreenCastController
     private lateinit var interstitialAdManager: InterstitialAdManager
     private val pendingDeepLink = MutableStateFlow<LaunchDeepLink?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pipController = PipController(this)
+        tvCastController = TvScreenCastController(applicationContext)
+        lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> tvCastController.onHostStarted(this)
+                    Lifecycle.Event.ON_STOP -> tvCastController.onHostStopped()
+                    Lifecycle.Event.ON_DESTROY -> tvCastController.release()
+                    else -> Unit
+                }
+            }
+        )
         interstitialAdManager = InterstitialAdManager(applicationContext).apply {
             initializeAndPreload()
         }
@@ -98,8 +115,12 @@ class MainActivity : ComponentActivity() {
             val userPrefs by prefsFlow.collectAsStateWithLifecycle(
                 initialValue = UserPreferences()
             )
+            LaunchedEffect(userPrefs.colorTheme, userPrefs.amoledBlack) {
+                tvCastController.updateTheme(userPrefs.colorTheme, userPrefs.amoledBlack)
+            }
             CompositionLocalProvider(
                 LocalPipController provides pipController,
+                LocalTvCastController provides tvCastController,
                 LocalInterstitialAdManager provides interstitialAdManager
             ) {
                 KitsuneStreamTheme(

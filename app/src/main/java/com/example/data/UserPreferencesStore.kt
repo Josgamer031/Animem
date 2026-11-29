@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppColorTheme
-import com.example.model.DeviceMode
 import com.example.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -22,8 +21,6 @@ class UserPreferencesStore(private val context: Context) {
     private val autoPlayNextKey = booleanPreferencesKey("auto_play_next")
     private val autoSkipOpeningKey = booleanPreferencesKey("auto_skip_opening")
     private val recentSearchesKey = stringPreferencesKey("recent_searches")
-    private val deviceModeKey = stringPreferencesKey("device_mode")
-    private val hasSelectedDeviceModeKey = booleanPreferencesKey("has_selected_device_mode")
     private val hasCompletedOnboardingKey = booleanPreferencesKey("has_completed_onboarding")
     private val premiereAlertsEnabledKey = booleanPreferencesKey("premiere_alerts_enabled")
     private val notifiedPremiereKeysKey = stringPreferencesKey("notified_premiere_keys")
@@ -36,16 +33,12 @@ class UserPreferencesStore(private val context: Context) {
     private val seenCommunityPostRepliesKey = stringPreferencesKey("seen_community_post_replies")
 
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
-        val rawMode = prefs[deviceModeKey]
-        val parsedMode = DeviceMode.entries.firstOrNull { it.name == rawMode } ?: DeviceMode.PHONE
         val rawTheme = prefs[colorThemeKey]
         val parsedTheme = AppColorTheme.entries.firstOrNull { it.name == rawTheme } ?: AppColorTheme.KITSUNE_RED
         UserPreferences(
             autoPlayNext = prefs[autoPlayNextKey] ?: true,
             autoSkipOpening = prefs[autoSkipOpeningKey] ?: false,
             recentSearches = decodeStringList(prefs[recentSearchesKey]),
-            deviceMode = parsedMode,
-            hasSelectedDeviceMode = prefs[hasSelectedDeviceModeKey] ?: false,
             hasCompletedOnboarding = prefs[hasCompletedOnboardingKey] ?: false,
             premiereAlertsEnabled = prefs[premiereAlertsEnabledKey] ?: false,
             notifiedPremiereKeys = decodeStringList(prefs[notifiedPremiereKeysKey]),
@@ -101,15 +94,6 @@ class UserPreferencesStore(private val context: Context) {
     suspend fun setOnboardingCompleted(completed: Boolean = true) {
         context.userPrefsDataStore.edit { prefs ->
             prefs[hasCompletedOnboardingKey] = completed
-        }
-    }
-
-    suspend fun setDeviceMode(mode: DeviceMode, markSelected: Boolean = true) {
-        context.userPrefsDataStore.edit { prefs ->
-            prefs[deviceModeKey] = mode.name
-            if (markSelected) {
-                prefs[hasSelectedDeviceModeKey] = true
-            }
         }
     }
 

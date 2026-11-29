@@ -74,6 +74,8 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.BrightnessMedium
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FastForward
@@ -85,16 +87,17 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -187,21 +190,23 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlin.math.roundToInt
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.ads.InterstitialAdStatus
 import com.example.ads.LocalInterstitialAdManager
 import com.example.data.JkAnimeHttpClient
 import com.example.downloads.OfflineMediaEngine
 import com.example.model.AnimeProvider
-import com.example.model.DeviceMode
 import com.example.model.DownloadStatus
 import com.example.model.EpisodeItem
 import com.example.notifications.DeepLinkIntentHelper
 import com.example.player.EpisodeMediaSessionManager
+import com.example.tvcast.LocalTvCastController
+import com.example.tvcast.TvCastUiState
 import com.example.ui.components.EpisodeCommentsSheet
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.LocalPipController
-import com.example.ui.components.TvRemoteShortcutsDialog
+import com.example.ui.components.TvCastBottomSheet
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.ServerPlaybackSupport
@@ -215,8 +220,6 @@ import java.util.Locale
 fun PlayerScreen(
     viewModel: PlayerViewModel,
     okHttpClient: OkHttpClient,
-    isTvMode: Boolean = false,
-    onSwitchDeviceMode: (DeviceMode) -> Unit = {},
     onBack: () -> Unit,
     onUnlockCloudflare: (targetUrl: String, onUnlocked: () -> Unit) -> Unit
 ) {
@@ -253,6 +256,9 @@ fun PlayerScreen(
         }
     }
     val pipController = LocalPipController.current
+    val tvCastController = LocalTvCastController.current
+    val tvCastState by (tvCastController?.uiState ?: remember { MutableStateFlow(TvCastUiState()) })
+        .collectAsStateWithLifecycle()
     val adManager = LocalInterstitialAdManager.current
     val isInPipMode by (pipController?.isInPictureInPictureMode ?: remember { MutableStateFlow(false) })
         .collectAsStateWithLifecycle()
@@ -260,7 +266,7 @@ fun PlayerScreen(
     var showEpisodesSheet by remember { mutableStateOf(false) }
     var showServersSheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
-    var showTvShortcutsDialog by remember { mutableStateOf(false) }
+    var showTvCastSheet by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
     val isAdReady by (adManager?.isAdReady ?: remember { MutableStateFlow(false) })
@@ -327,11 +333,9 @@ fun PlayerScreen(
         )
     }
 
-    if (showTvShortcutsDialog && !isInPipMode) {
-        TvRemoteShortcutsDialog(
-            currentMode = if (isTvMode) DeviceMode.SMART_TV else DeviceMode.PHONE,
-            onSwitchMode = onSwitchDeviceMode,
-            onDismiss = { showTvShortcutsDialog = false }
+    if (showTvCastSheet && !isInPipMode) {
+        TvCastBottomSheet(
+            onDismiss = { showTvCastSheet = false }
         )
     }
 
@@ -473,7 +477,6 @@ fun PlayerScreen(
                             resumePositionMs = state.resumePositionMs,
                             isFullscreen = isFullscreen,
                             isInPipMode = isInPipMode,
-                            isTvMode = isTvMode,
                             hasPrevEpisode = hasPrevEp,
                             hasNextEpisode = state.hasNextEpisode,
                             nextEpisodeNumber = nextEpNumber,
@@ -484,9 +487,9 @@ fun PlayerScreen(
                             onOpenEpisodes = { showEpisodesSheet = true },
                             onOpenServers = { showServersSheet = true },
                             onOpenComments = { showCommentsSheet = true },
+                            onOpenTvCast = { showTvCastSheet = true },
                             onShareEpisode = shareEpisode,
                             onToggleFullscreen = { isFullscreen = !isFullscreen },
-                            onShowTvShortcuts = { showTvShortcutsDialog = true },
                             onBack = onBack,
                             onPrevEpisode = viewModel::skipToPreviousEpisodeIfAvailable,
                             onNextEpisode = viewModel::skipToNextEpisodeIfAvailable,
@@ -681,6 +684,26 @@ fun PlayerScreen(
                             )
                         }
                         IconButton(
+                            onClick = { showTvCastSheet = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("player_cast_tv_button")
+                        ) {
+                            Icon(
+                                imageVector = if (tvCastState.isPresentationShowing) {
+                                    Icons.Rounded.CastConnected
+                                } else {
+                                    Icons.Rounded.Cast
+                                },
+                                contentDescription = stringResource(R.string.cast_tv_cd),
+                                tint = if (tvCastState.isPresentationShowing) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground
+                                }
+                            )
+                        }
+                        IconButton(
                             onClick = shareEpisode,
                             modifier = Modifier
                                 .size(48.dp)
@@ -795,6 +818,9 @@ fun PlayerScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
+                                    val castingNow = tvCastState.isPresentationShowing &&
+                                        tvCastState.isSharingEnabled &&
+                                        tvCastState.isVideoRoutedToTv
                                     Text(
                                         text = "${activeServer.name} · Nativo",
                                         style = MaterialTheme.typography.titleSmall,
@@ -802,8 +828,11 @@ fun PlayerScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = if (isTvMode) {
-                                            "Reproducción nativa · Control TV: Rojo/S omitir, ◀/▶ ±10s, Menú/M atajos"
+                                        text = if (castingNow) {
+                                            stringResource(
+                                                R.string.cast_tv_connected_playing,
+                                                tvCastState.activeDisplay?.name ?: "TV"
+                                            ) + " · " + stringResource(R.string.cast_tv_controls_hint)
                                         } else {
                                             "Reproducción nativa en ExoPlayer · Doble toque para adelantar o retroceder 10s"
                                         },
@@ -811,24 +840,33 @@ fun PlayerScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (isTvMode) {
+                                if (tvCastState.isPresentationShowing && tvCastState.isSharingEnabled && tvCastController != null) {
                                     OutlinedButton(
-                                        onClick = { showTvShortcutsDialog = true },
+                                        onClick = {
+                                            tvCastController.setVideoRoutedToTv(!tvCastState.isVideoRoutedToTv)
+                                        },
                                         shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier
-                                            .heightIn(min = 40.dp)
-                                            .tvFocusHighlight(shape = RoundedCornerShape(10.dp))
-                                            .testTag("player_tv_shortcuts_button")
+                                            .heightIn(min = 42.dp)
+                                            .testTag("player_banner_cast_route_toggle")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.SettingsRemote,
+                                            imageVector = if (tvCastState.isVideoRoutedToTv) {
+                                                Icons.Rounded.PhoneAndroid
+                                            } else {
+                                                Icons.Rounded.Tv
+                                            },
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "Atajos TV",
+                                            text = if (tvCastState.isVideoRoutedToTv) {
+                                                stringResource(R.string.cast_tv_watch_on_phone)
+                                            } else {
+                                                stringResource(R.string.cast_tv_send_to_tv)
+                                            },
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                     }
@@ -981,7 +1019,6 @@ private fun NativeExoPlayerBox(
     resumePositionMs: Long,
     isFullscreen: Boolean,
     isInPipMode: Boolean,
-    isTvMode: Boolean,
     hasPrevEpisode: Boolean,
     hasNextEpisode: Boolean,
     nextEpisodeNumber: Int,
@@ -992,9 +1029,9 @@ private fun NativeExoPlayerBox(
     onOpenEpisodes: () -> Unit,
     onOpenServers: () -> Unit,
     onOpenComments: () -> Unit,
+    onOpenTvCast: () -> Unit,
     onShareEpisode: () -> Unit,
     onToggleFullscreen: () -> Unit,
-    onShowTvShortcuts: () -> Unit,
     onBack: () -> Unit,
     onPrevEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
@@ -1005,6 +1042,12 @@ private fun NativeExoPlayerBox(
     val haptics = LocalHapticFeedback.current
     val focusRequester = remember { FocusRequester() }
     val pipController = LocalPipController.current
+    val tvCastController = LocalTvCastController.current
+    val tvCastState by (tvCastController?.uiState ?: remember { MutableStateFlow(TvCastUiState()) })
+        .collectAsStateWithLifecycle()
+    val isCastingVideoToTv = tvCastState.isPresentationShowing &&
+        tvCastState.isSharingEnabled &&
+        tvCastState.isVideoRoutedToTv
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnPrev by rememberUpdatedState(onPrevEpisode)
     val currentOnNext by rememberUpdatedState(onNextEpisode)
@@ -1012,12 +1055,6 @@ private fun NativeExoPlayerBox(
     val currentAutoSkipOpening by rememberUpdatedState(autoSkipOpening)
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    }
-
-    LaunchedEffect(isTvMode) {
-        if (isTvMode) {
-            focusRequester.requestFocus()
-        }
     }
 
     val adManager = LocalInterstitialAdManager.current
@@ -1377,11 +1414,40 @@ private fun NativeExoPlayerBox(
         }
     }
 
+    DisposableEffect(tvCastController, exoPlayer, isCastingVideoToTv, animeTitle, episodeNumber) {
+        if (isCastingVideoToTv) {
+            tvCastController?.attachVideoPlayer(
+                player = exoPlayer,
+                animeTitle = animeTitle,
+                episodeNumber = episodeNumber,
+                resizeMode = resizeMode
+            )
+        } else {
+            tvCastController?.detachVideoPlayer(exoPlayer)
+        }
+        onDispose {
+            tvCastController?.detachVideoPlayer(exoPlayer)
+        }
+    }
+
+    LaunchedEffect(tvCastController, resizeMode, isCastingVideoToTv) {
+        if (isCastingVideoToTv) {
+            tvCastController?.updateVideoResizeMode(resizeMode)
+        }
+    }
+
+    LaunchedEffect(isCastingVideoToTv, isControlsLocked) {
+        if (isCastingVideoToTv && !isControlsLocked) {
+            controlsVisible = true
+        }
+    }
+
     // Auto-hide ExoPlayer controls (and Skip Opening/Ending inside it) after 3.5s
-    LaunchedEffect(controlsVisible, isPlaying, isControlsLocked, isScrubbing, speedMenuExpanded, qualityMenuExpanded) {
+    // When casting to TV, keep phone controls permanently visible so user can press any button.
+    LaunchedEffect(controlsVisible, isPlaying, isControlsLocked, isScrubbing, speedMenuExpanded, qualityMenuExpanded, isCastingVideoToTv) {
         if (isControlsLocked) {
             controlsVisible = false
-        } else if (controlsVisible && isPlaying && !isScrubbing && !speedMenuExpanded && !qualityMenuExpanded) {
+        } else if (!isCastingVideoToTv && controlsVisible && isPlaying && !isScrubbing && !speedMenuExpanded && !qualityMenuExpanded) {
             delay(3_500L)
             controlsVisible = false
         }
@@ -1430,13 +1496,6 @@ private fun NativeExoPlayerBox(
         }
     }
 
-    LaunchedEffect(showEndNextCard, isTvMode) {
-        if (showEndNextCard && isTvMode) {
-            delay(80L)
-            runCatching { endNextFocusRequester.requestFocus() }
-        }
-    }
-
     BackHandler(enabled = isControlsLocked && !isInPipMode) {
         lockedHintVisible = true
     }
@@ -1449,13 +1508,6 @@ private fun NativeExoPlayerBox(
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val code = keyEvent.nativeKeyEvent.keyCode
-                if (code == AndroidKeyEvent.KEYCODE_INFO ||
-                    code == AndroidKeyEvent.KEYCODE_MENU ||
-                    code == AndroidKeyEvent.KEYCODE_M
-                ) {
-                    onShowTvShortcuts()
-                    return@onPreviewKeyEvent true
-                }
                 if (isControlsLocked) return@onPreviewKeyEvent false
 
                 when (code) {
@@ -1592,6 +1644,8 @@ private fun NativeExoPlayerBox(
                     onTap = {
                         if (isControlsLocked) {
                             lockedHintVisible = !lockedHintVisible
+                        } else if (isCastingVideoToTv) {
+                            controlsVisible = true
                         } else {
                             controlsVisible = !controlsVisible
                         }
@@ -1698,7 +1752,7 @@ private fun NativeExoPlayerBox(
                     null,
                     false
                 ) as PlayerView).apply {
-                    player = exoPlayer
+                    player = if (isCastingVideoToTv) null else exoPlayer
                     useController = false
                     this.resizeMode = resizeMode
                     layoutParams = FrameLayout.LayoutParams(
@@ -1708,8 +1762,9 @@ private fun NativeExoPlayerBox(
                 }
             },
             update = { view ->
-                if (view.player !== exoPlayer) {
-                    view.player = exoPlayer
+                val desiredPlayer = if (isCastingVideoToTv) null else exoPlayer
+                if (view.player !== desiredPlayer) {
+                    view.player = desiredPlayer
                 }
                 if (view.resizeMode != resizeMode) {
                     view.resizeMode = resizeMode
@@ -1717,6 +1772,31 @@ private fun NativeExoPlayerBox(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        if (isCastingVideoToTv) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF070A12)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (coverUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = coverUrl,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xC805070E))
+                )
+            }
+        }
 
         if (isBuffering) {
             CircularProgressIndicator(
@@ -2242,6 +2322,48 @@ private fun NativeExoPlayerBox(
                             }
                         )
 
+                        // Cast to TV button
+                        Surface(
+                            color = if (tvCastState.isPresentationShowing) {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)
+                            } else {
+                                glassPillColor
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (tvCastState.isPresentationShowing) {
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f)
+                                } else {
+                                    glassPillBorder
+                                }
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    if (!isCastingVideoToTv) controlsVisible = false
+                                    onOpenTvCast()
+                                }
+                                .testTag("exo_cast_tv_button")
+                        ) {
+                            Icon(
+                                imageVector = if (tvCastState.isPresentationShowing) {
+                                    Icons.Rounded.CastConnected
+                                } else {
+                                    Icons.Rounded.Cast
+                                },
+                                contentDescription = stringResource(R.string.cast_tv_cd),
+                                tint = if (tvCastState.isPresentationShowing) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    Color.White
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 9.dp, vertical = 7.dp)
+                                    .size(18.dp)
+                            )
+                        }
+
                         if (hasServers) {
                             Surface(
                                 color = glassPillColor,
@@ -2250,7 +2372,7 @@ private fun NativeExoPlayerBox(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
-                                        controlsVisible = false
+                                        if (!isCastingVideoToTv) controlsVisible = false
                                         onOpenServers()
                                     }
                                     .testTag("exo_servers_button")
@@ -2274,7 +2396,7 @@ private fun NativeExoPlayerBox(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
-                                        controlsVisible = false
+                                        if (!isCastingVideoToTv) controlsVisible = false
                                         onOpenEpisodes()
                                     }
                                     .testTag("exo_episodes_button")
@@ -2298,7 +2420,7 @@ private fun NativeExoPlayerBox(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
-                                    controlsVisible = false
+                                    if (!isCastingVideoToTv) controlsVisible = false
                                     onOpenComments()
                                 }
                                 .testTag("exo_comments_button")
@@ -2321,7 +2443,7 @@ private fun NativeExoPlayerBox(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable {
-                                    controlsVisible = false
+                                    if (!isCastingVideoToTv) controlsVisible = false
                                     onShareEpisode()
                                 }
                                 .testTag("exo_share_button")
@@ -2337,7 +2459,7 @@ private fun NativeExoPlayerBox(
                         }
 
                         // Picture-in-Picture button
-                        if (pipController?.isPipSupported == true) {
+                        if (pipController?.isPipSupported == true && !isCastingVideoToTv) {
                             Surface(
                                 color = glassPillColor,
                                 shape = RoundedCornerShape(10.dp),
@@ -2672,23 +2794,105 @@ private fun NativeExoPlayerBox(
                     }
                 }
 
-                // Bottom Scrub Bar, Fullscreen & TV Shortcut Hint (isolated from AndroidView recompositions)
-                PlaybackScrubSection(
-                    clockState = clockState,
-                    exoPlayer = exoPlayer,
-                    isFullscreen = isFullscreen,
-                    isTvMode = isTvMode,
-                    isScrubbing = isScrubbing,
-                    scrubTargetFraction = scrubTargetFraction,
-                    onScrubTargetFractionChange = { scrubTargetFraction = it },
-                    scrubInteractionSource = scrubInteractionSource,
-                    showRemainingTime = showRemainingTime,
-                    onToggleRemainingTime = { showRemainingTime = !showRemainingTime },
-                    onToggleFullscreen = onToggleFullscreen,
+                // Bottom Scrub Bar, TV Cast indicator & Fullscreen
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                )
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (isCastingVideoToTv) {
+                        Surface(
+                            color = Color(0xCC090D16),
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)
+                            ),
+                            modifier = Modifier.testTag("exo_casting_tv_status_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CastConnected,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.cast_tv_connected_playing,
+                                        tvCastState.activeDisplay?.name ?: "TV"
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Surface(
+                                    onClick = { tvCastController?.setVideoRoutedToTv(false) },
+                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
+                                    shape = CircleShape,
+                                    modifier = Modifier.testTag("exo_watch_on_phone_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.cast_tv_watch_on_phone),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else if (tvCastState.isPresentationShowing && tvCastState.isSharingEnabled && tvCastController != null) {
+                        Surface(
+                            onClick = { tvCastController.setVideoRoutedToTv(true) },
+                            color = Color(0xCC090D16),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                            modifier = Modifier.testTag("exo_send_to_tv_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tv,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.cast_tv_send_to_tv),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+                    }
+
+                    PlaybackScrubSection(
+                        clockState = clockState,
+                        exoPlayer = exoPlayer,
+                        isFullscreen = isFullscreen,
+                        isScrubbing = isScrubbing,
+                        scrubTargetFraction = scrubTargetFraction,
+                        onScrubTargetFractionChange = { scrubTargetFraction = it },
+                        scrubInteractionSource = scrubInteractionSource,
+                        showRemainingTime = showRemainingTime,
+                        onToggleRemainingTime = { showRemainingTime = !showRemainingTime },
+                        onToggleFullscreen = onToggleFullscreen,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -2815,7 +3019,6 @@ private fun PlaybackScrubSection(
     clockState: PlaybackClockState,
     exoPlayer: ExoPlayer,
     isFullscreen: Boolean,
-    isTvMode: Boolean,
     isScrubbing: Boolean,
     scrubTargetFraction: Float?,
     onScrubTargetFractionChange: (Float?) -> Unit,
@@ -2882,16 +3085,6 @@ private fun PlaybackScrubSection(
             }
         }
 
-        if (isTvMode) {
-            Text(
-                text = "Control TV: OK Pausa · ◀/▶ ±10s · ▲ Episodios · Rojo/S Omitir OP · CH± Ep · Azul/F Cine · Menú Atajos",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.78f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-        }
         Surface(
             color = Color(0xC2090D16),
             shape = RoundedCornerShape(18.dp),

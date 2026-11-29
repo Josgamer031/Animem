@@ -1,7 +1,19 @@
 package com.example.ui.navigation
 
-import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +33,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,18 +47,11 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LocalMovies
-import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.DoneAll
-import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
@@ -57,11 +61,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,9 +78,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -94,16 +100,19 @@ import com.example.R
 import com.example.data.JkAnimeRepository
 import com.example.model.AnimeProvider
 import com.example.model.LaunchDeepLink
+import com.example.model.UserPreferences
+import com.example.model.UserProfile
 import com.example.notifications.PremiereAlertScheduler
 import com.example.ui.components.CloudflareUnlockDialog
+import com.example.ui.components.LocalAnimatedVisibilityScope
 import com.example.ui.components.LocalPipController
-import com.example.ui.components.TvRemoteShortcutsDialog
-import com.example.ui.components.tvFocusHighlight
+import com.example.ui.components.LocalSharedTransitionScope
 import com.example.ui.screens.AnimeDetailScreen
 import com.example.ui.screens.CommunityScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LaunchProfileGateScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.viewmodel.AnimeDetailViewModel
@@ -114,31 +123,6 @@ import com.example.ui.viewmodel.HomeViewModel
 import com.example.ui.viewmodel.JkAnimeViewModelFactory
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.ScheduleViewModel
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalContext
-import com.example.model.DeviceMode
-import com.example.model.UserPreferences
-import com.example.model.UserProfile
-import com.example.ui.components.LocalAnimatedVisibilityScope
-import com.example.ui.components.LocalSharedTransitionScope
-import com.example.ui.screens.LaunchProfileGateScreen
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -240,7 +224,6 @@ fun KitsuneApp(
     val userPreferencesOrNull by prefsFlow.collectAsStateWithLifecycle(initialValue = null)
     val preferencesReady = userPreferencesOrNull != null
     val prefs = userPreferencesOrNull ?: UserPreferences()
-    val selectedProvider by repository.selectedProvider.collectAsStateWithLifecycle()
     val pendingDeepLink by deepLinkState.collectAsStateWithLifecycle()
     val appContext = LocalContext.current.applicationContext
 
@@ -280,14 +263,8 @@ fun KitsuneApp(
             LaunchProfileGateScreen(
                 profiles = profiles,
                 activeProfile = activeProfile,
-                hasSelectedDeviceMode = prefs.hasSelectedDeviceMode,
                 hasCompletedOnboarding = prefs.hasCompletedOnboarding,
                 preferencesReady = preferencesReady,
-                onSelectDeviceMode = { mode ->
-                    scope.launch {
-                        repository.setDeviceMode(mode, markSelected = true)
-                    }
-                },
                 onSelectProfile = { profileId ->
                     scope.launch {
                         repository.switchProfile(profileId)
@@ -326,14 +303,6 @@ fun KitsuneApp(
         } else {
             KitsuneMainShell(
                 repository = repository,
-                isTvMode = prefs.deviceMode == DeviceMode.SMART_TV,
-                selectedProvider = selectedProvider,
-                onSelectProvider = repository::setSelectedProvider,
-                onSwitchDeviceMode = { mode ->
-                    scope.launch {
-                        repository.setDeviceMode(mode, markSelected = true)
-                    }
-                },
                 deepLinkState = deepLinkState,
                 onConsumeDeepLink = onConsumeDeepLink
             )
@@ -344,10 +313,6 @@ fun KitsuneApp(
 @Composable
 private fun KitsuneMainShell(
     repository: JkAnimeRepository,
-    isTvMode: Boolean,
-    selectedProvider: AnimeProvider,
-    onSelectProvider: (AnimeProvider) -> Unit,
-    onSwitchDeviceMode: (DeviceMode) -> Unit,
     deepLinkState: StateFlow<LaunchDeepLink?>,
     onConsumeDeepLink: () -> Unit
 ) {
@@ -360,8 +325,6 @@ private fun KitsuneMainShell(
         .collectAsStateWithLifecycle()
 
     var unlockRequest by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
-    var showTvShortcutsDialog by remember { mutableStateOf(false) }
-    var tvToastMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pendingDeepLink) {
         val link = pendingDeepLink ?: return@LaunchedEffect
@@ -407,21 +370,6 @@ private fun KitsuneMainShell(
                 }
             }
         }
-    }
-
-    LaunchedEffect(tvToastMessage) {
-        if (tvToastMessage != null) {
-            delay(2_200L)
-            tvToastMessage = null
-        }
-    }
-
-    if (showTvShortcutsDialog) {
-        TvRemoteShortcutsDialog(
-            currentMode = if (isTvMode) DeviceMode.SMART_TV else DeviceMode.PHONE,
-            onSwitchMode = onSwitchDeviceMode,
-            onDismiss = { showTvShortcutsDialog = false }
-        )
     }
 
     unlockRequest?.let { (targetUrl, onUnlocked) ->
@@ -476,60 +424,8 @@ private fun KitsuneMainShell(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(1f)
-                .onPreviewKeyEvent { keyEvent ->
-                    if (!isTvMode || keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    val isOnPlayer = currentDest?.hasRoute<PlayerRoute>() == true
-                    if (isOnPlayer) return@onPreviewKeyEvent false
-                    val isOnExplore = currentDest?.hasRoute<ExploreRoute>() == true
-                    when (keyEvent.nativeKeyEvent.keyCode) {
-                        AndroidKeyEvent.KEYCODE_SEARCH -> {
-                            navigateTopLevel(ExploreRoute)
-                            true
-                        }
-                        AndroidKeyEvent.KEYCODE_SLASH -> {
-                            if (!isOnExplore) {
-                                navigateTopLevel(ExploreRoute)
-                                true
-                            } else false
-                        }
-                        AndroidKeyEvent.KEYCODE_GUIDE,
-                        AndroidKeyEvent.KEYCODE_PROG_YELLOW -> {
-                            navigateTopLevel(ScheduleRoute)
-                            true
-                        }
-                        AndroidKeyEvent.KEYCODE_G -> {
-                            if (!isOnExplore) {
-                                navigateTopLevel(ScheduleRoute)
-                                true
-                            } else false
-                        }
-                        AndroidKeyEvent.KEYCODE_MENU,
-                        AndroidKeyEvent.KEYCODE_INFO -> {
-                            showTvShortcutsDialog = true
-                            true
-                        }
-                        AndroidKeyEvent.KEYCODE_M -> {
-                            if (!isOnExplore) {
-                                showTvShortcutsDialog = true
-                                true
-                            } else false
-                        }
-                        AndroidKeyEvent.KEYCODE_CHANNEL_UP,
-                        AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                            val next = if (selectedProvider == AnimeProvider.JKANIME) {
-                                AnimeProvider.LATANIME
-                            } else {
-                                AnimeProvider.JKANIME
-                            }
-                            onSelectProvider(next)
-                            tvToastMessage = "Servidor cambiado a ${next.displayName} (${next.shortLabel})"
-                            true
-                        }
-                        else -> false
-                    }
-                }
         ) {
-            val useRail = isTvMode || maxWidth >= 600.dp
+            val useRail = maxWidth >= 600.dp
             val isCompactPhone = maxWidth < 360.dp
 
             Scaffold(
@@ -636,7 +532,7 @@ private fun KitsuneMainShell(
                         enter = fadeIn(tween(220)),
                         exit = fadeOut(tween(180))
                     ) {
-                        val railWidth = if (isTvMode) 96.dp else 84.dp
+                        val railWidth = 84.dp
                         Surface(
                             shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -694,158 +590,9 @@ private fun KitsuneMainShell(
                                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 indicatorColor = MaterialTheme.colorScheme.primaryContainer
                                             ),
-                                            modifier = Modifier
-                                                .then(
-                                                    if (isTvMode) {
-                                                        Modifier.tvFocusHighlight(
-                                                            shape = RoundedCornerShape(14.dp),
-                                                            focusedScale = 1.04f
-                                                        )
-                                                    } else Modifier
-                                                )
-                                                .testTag(dest.testTag)
+                                            modifier = Modifier.testTag(dest.testTag)
                                         )
                                     }
-                                    if (isTvMode) {
-                                        HorizontalDivider(
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                                            modifier = Modifier
-                                                .width(44.dp)
-                                                .padding(vertical = 6.dp)
-                                        )
-                                        NavigationRailItem(
-                                            selected = false,
-                                            onClick = {
-                                                repository.requestExploreCategory(selectedProvider, status = "emision")
-                                                navigateTopLevel(ExploreRoute)
-                                            },
-                                            alwaysShowLabel = true,
-                                            icon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.LiveTv,
-                                                    contentDescription = stringResource(R.string.tv_rail_airing)
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = stringResource(R.string.tv_rail_airing),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            },
-                                            colors = NavigationRailItemDefaults.colors(
-                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                            ),
-                                            modifier = Modifier
-                                                .tvFocusHighlight(
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    focusedScale = 1.04f
-                                                )
-                                                .testTag("tv_rail_category_airing")
-                                        )
-                                        NavigationRailItem(
-                                            selected = false,
-                                            onClick = {
-                                                repository.requestExploreCategory(selectedProvider, type = "peliculas")
-                                                navigateTopLevel(ExploreRoute)
-                                            },
-                                            alwaysShowLabel = true,
-                                            icon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.LocalMovies,
-                                                    contentDescription = stringResource(R.string.tv_rail_movies)
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = stringResource(R.string.tv_rail_movies),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            },
-                                            colors = NavigationRailItemDefaults.colors(
-                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                            ),
-                                            modifier = Modifier
-                                                .tvFocusHighlight(
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    focusedScale = 1.04f
-                                                )
-                                                .testTag("tv_rail_category_movies")
-                                        )
-                                        NavigationRailItem(
-                                            selected = false,
-                                            onClick = {
-                                                repository.requestExploreCategory(selectedProvider, status = "finalizado")
-                                                navigateTopLevel(ExploreRoute)
-                                            },
-                                            alwaysShowLabel = true,
-                                            icon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.DoneAll,
-                                                    contentDescription = stringResource(R.string.tv_rail_finished)
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = stringResource(R.string.tv_rail_finished),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            },
-                                            colors = NavigationRailItemDefaults.colors(
-                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                            ),
-                                            modifier = Modifier
-                                                .tvFocusHighlight(
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    focusedScale = 1.04f
-                                                )
-                                                .testTag("tv_rail_category_finished")
-                                        )
-                                    }
-                                }
-                                if (isTvMode) {
-                                    NavigationRailItem(
-                                        selected = showTvShortcutsDialog,
-                                        onClick = { showTvShortcutsDialog = true },
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SettingsRemote,
-                                                contentDescription = stringResource(R.string.tv_shortcuts_title)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = "Atajos TV",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        colors = NavigationRailItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.secondary,
-                                            selectedTextColor = MaterialTheme.colorScheme.secondary,
-                                            indicatorColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f)
-                                        ),
-                                        modifier = Modifier
-                                            .padding(bottom = 12.dp)
-                                            .tvFocusHighlight(
-                                                shape = RoundedCornerShape(14.dp),
-                                                focusedScale = 1.04f
-                                            )
-                                            .testTag("tv_shortcuts_rail_button")
-                                    )
                                 }
                             }
                         }
@@ -897,7 +644,6 @@ private fun KitsuneMainShell(
                                                 navigateTopLevel(ExploreRoute)
                                             },
                                             onUnlockCloudflare = openCloudflareUnlock,
-                                            onShowTvShortcuts = { showTvShortcutsDialog = true },
                                             modifier = Modifier.statusBarsPadding()
                                         )
                                     }
@@ -994,7 +740,6 @@ private fun KitsuneMainShell(
                                         )
                                         AnimeDetailScreen(
                                             viewModel = vm,
-                                            isTvMode = isTvMode,
                                             onBack = { navController.popBackStack() },
                                             onPlayEpisode = { slug, ep, title, cover, providerId, epUrl ->
                                                 navController.navigate(
@@ -1042,8 +787,6 @@ private fun KitsuneMainShell(
                                     PlayerScreen(
                                         viewModel = vm,
                                         okHttpClient = repository.httpClient.okHttpClient,
-                                        isTvMode = isTvMode,
-                                        onSwitchDeviceMode = onSwitchDeviceMode,
                                         onBack = { navController.popBackStack() },
                                         onUnlockCloudflare = openCloudflareUnlock
                                     )
@@ -1051,44 +794,6 @@ private fun KitsuneMainShell(
                             }
                         }
                     }
-                }
-            }
-        }
-
-        // TV mode quick feedback toast for CH+/CH- provider switching
-        AnimatedVisibility(
-            visible = tvToastMessage != null,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 12.dp)
-                .zIndex(3f)
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                shape = CircleShape,
-                tonalElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tv,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = tvToastMessage.orEmpty(),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
                 }
             }
         }

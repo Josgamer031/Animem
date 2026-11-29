@@ -297,12 +297,6 @@ sealed interface LaunchDeepLink {
 }
 
 @Serializable
-enum class DeviceMode {
-    PHONE,
-    SMART_TV
-}
-
-@Serializable
 enum class AppColorTheme(
     val label: String,
     val primaryHex: Long,
@@ -386,8 +380,6 @@ data class UserPreferences(
     val autoPlayNext: Boolean = true,
     val autoSkipOpening: Boolean = false,
     val recentSearches: List<String> = emptyList(),
-    val deviceMode: DeviceMode = DeviceMode.PHONE,
-    val hasSelectedDeviceMode: Boolean = false,
     val hasCompletedOnboarding: Boolean = false,
     val premiereAlertsEnabled: Boolean = false,
     val notifiedPremiereKeys: List<String> = emptyList(),

@@ -75,17 +75,21 @@
     <string name="explore_recent_searches">Búsquedas recientes</string>
     <string name="player_episodes_sheet_title">Lista de episodios</string>
     <string name="player_controls_locked">Controles bloqueados · Toca para desbloquear</string>
-    <string name="device_mode_setup_title">¿Dónde estás viendo anime?</string>
-    <string name="device_mode_setup_subtitle">Elige la interfaz ideal para tu pantalla. Podrás cambiarla después en Ajustes.</string>
-    <string name="device_mode_phone_title">Modo Teléfono</string>
-    <string name="device_mode_phone_desc">Navegación táctil ágil con barra inferior, gestos de doble toque y formato compacto.</string>
-    <string name="device_mode_tv_title">Modo Smart TV</string>
-    <string name="device_mode_tv_desc">Menú lateral para televisor, tarjetas ampliadas con foco D-Pad y atajos de control remoto.</string>
-    <string name="tv_shortcuts_title">Atajos del control TV</string>
-    <string name="tv_shortcuts_subtitle">Domina KitsuneStream con los botones de tu control remoto.</string>
-    <string name="tv_shortcuts_continue">Entendido, continuar</string>
-    <string name="tv_mode_badge">Modo TV</string>
-    <string name="settings_interface_mode_title">Modo de pantalla</string>
+    <string name="cast_tv_title">Compartir pantalla a TV</string>
+    <string name="cast_tv_cd">Compartir pantalla a TV</string>
+    <string name="cast_tv_connected_logo">Conectado a TV · Mostrando logo</string>
+    <string name="cast_tv_connected_playing">Reproduciendo en %1$s</string>
+    <string name="cast_tv_standby_subtitle">Elige un episodio en tu teléfono para comenzar a reproducirlo aquí</string>
+    <string name="cast_tv_not_connected_title">Ningún televisor conectado</string>
+    <string name="cast_tv_not_connected_desc">Conecta tu televisor por pantalla inalámbrica o Chromecast para ver el logo de KitsuneStream en el TV mientras navegas, y reproducir episodios controlando todo desde tu teléfono.</string>
+    <string name="cast_tv_connect_button">Conectar pantalla TV</string>
+    <string name="cast_tv_toggle_title">Mostrar en TV conectada</string>
+    <string name="cast_tv_toggle_desc">Muestra el logo de KitsuneStream cuando navegas y envía el video al televisor cuando reproduzcas un episodio.</string>
+    <string name="cast_tv_watch_on_phone">Ver en teléfono</string>
+    <string name="cast_tv_send_to_tv">Enviar al TV</string>
+    <string name="cast_tv_controls_hint">Usa los botones de tu teléfono para controlar el video</string>
+    <string name="cast_tv_unavailable_toast">Abre Ajustes › Conexión y compartir › Emitir en tu teléfono para conectar tu TV.</string>
+    <string name="cast_tv_detected_routes">Pantallas detectadas</string>
     <string name="player_pip">Ventana flotante (PiP)</string>
     <string name="notification_channel_playback_name">Reproducción de episodios</string>
     <string name="notification_channel_playback_desc">Controles multimedia mientras ves anime</string>
@@ -249,8 +253,5 @@
     <string name="community_badge_new_replies">Nueva respuesta</string>
     <string name="community_badge_mentioned">Te mencionaron</string>
     <string name="community_reply_author_action">Mencionar</string>
-    <string name="tv_rail_airing">Emisión</string>
-    <string name="tv_rail_movies">Películas</string>
-    <string name="tv_rail_finished">Finalizados</string>
 </resources>
 
