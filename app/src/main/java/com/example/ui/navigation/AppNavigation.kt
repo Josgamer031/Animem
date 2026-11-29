@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Explore
@@ -634,6 +636,7 @@ private fun KitsuneMainShell(
                         enter = fadeIn(tween(220)),
                         exit = fadeOut(tween(180))
                     ) {
+                        val railWidth = if (isTvMode) 96.dp else 84.dp
                         Surface(
                             shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -641,147 +644,177 @@ private fun KitsuneMainShell(
                             border = BorderStroke(
                                 1.dp,
                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                            )
+                            ),
+                            modifier = Modifier.width(railWidth)
                         ) {
                             NavigationRail(
-                                containerColor = Color.Transparent
+                                containerColor = Color.Transparent,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                TOP_DESTINATIONS.forEach { dest ->
-                                    val selected = when (dest.route) {
-                                        is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
-                                        is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
-                                        is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
-                                        is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
-                                        is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
-                                        else -> false
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState()),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    TOP_DESTINATIONS.forEach { dest ->
+                                        val selected = when (dest.route) {
+                                            is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
+                                            is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
+                                            is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
+                                            is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
+                                            is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
+                                            else -> false
+                                        }
+                                        val labelText = stringResource(dest.labelRes)
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = { navigateTopLevel(dest.route) },
+                                            alwaysShowLabel = false,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = labelText
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = labelText,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            colors = NavigationRailItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                            ),
+                                            modifier = Modifier
+                                                .then(
+                                                    if (isTvMode) {
+                                                        Modifier.tvFocusHighlight(
+                                                            shape = RoundedCornerShape(14.dp),
+                                                            focusedScale = 1.04f
+                                                        )
+                                                    } else Modifier
+                                                )
+                                                .testTag(dest.testTag)
+                                        )
                                     }
-                                    val labelText = stringResource(dest.labelRes)
-                                    NavigationRailItem(
-                                        selected = selected,
-                                        onClick = { navigateTopLevel(dest.route) },
-                                        alwaysShowLabel = false,
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = labelText
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = labelText,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        colors = NavigationRailItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                        ),
-                                        modifier = Modifier
-                                            .then(
-                                                if (isTvMode) {
-                                                    Modifier.tvFocusHighlight(
-                                                        shape = RoundedCornerShape(14.dp),
-                                                        focusedScale = 1.04f
-                                                    )
-                                                } else Modifier
-                                            )
-                                            .testTag(dest.testTag)
-                                    )
+                                    if (isTvMode) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                            modifier = Modifier
+                                                .width(44.dp)
+                                                .padding(vertical = 6.dp)
+                                        )
+                                        NavigationRailItem(
+                                            selected = false,
+                                            onClick = {
+                                                repository.requestExploreCategory(selectedProvider, status = "emision")
+                                                navigateTopLevel(ExploreRoute)
+                                            },
+                                            alwaysShowLabel = true,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.LiveTv,
+                                                    contentDescription = stringResource(R.string.tv_rail_airing)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(R.string.tv_rail_airing),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            colors = NavigationRailItemDefaults.colors(
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            ),
+                                            modifier = Modifier
+                                                .tvFocusHighlight(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    focusedScale = 1.04f
+                                                )
+                                                .testTag("tv_rail_category_airing")
+                                        )
+                                        NavigationRailItem(
+                                            selected = false,
+                                            onClick = {
+                                                repository.requestExploreCategory(selectedProvider, type = "peliculas")
+                                                navigateTopLevel(ExploreRoute)
+                                            },
+                                            alwaysShowLabel = true,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.LocalMovies,
+                                                    contentDescription = stringResource(R.string.tv_rail_movies)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(R.string.tv_rail_movies),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            colors = NavigationRailItemDefaults.colors(
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            ),
+                                            modifier = Modifier
+                                                .tvFocusHighlight(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    focusedScale = 1.04f
+                                                )
+                                                .testTag("tv_rail_category_movies")
+                                        )
+                                        NavigationRailItem(
+                                            selected = false,
+                                            onClick = {
+                                                repository.requestExploreCategory(selectedProvider, status = "finalizado")
+                                                navigateTopLevel(ExploreRoute)
+                                            },
+                                            alwaysShowLabel = true,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DoneAll,
+                                                    contentDescription = stringResource(R.string.tv_rail_finished)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(R.string.tv_rail_finished),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            colors = NavigationRailItemDefaults.colors(
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            ),
+                                            modifier = Modifier
+                                                .tvFocusHighlight(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    focusedScale = 1.04f
+                                                )
+                                                .testTag("tv_rail_category_finished")
+                                        )
+                                    }
                                 }
                                 if (isTvMode) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                    NavigationRailItem(
-                                        selected = false,
-                                        onClick = {
-                                            repository.requestExploreCategory(selectedProvider, status = "emision")
-                                            navigateTopLevel(ExploreRoute)
-                                        },
-                                        alwaysShowLabel = false,
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.LiveTv,
-                                                contentDescription = stringResource(R.string.tv_rail_airing)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = stringResource(R.string.tv_rail_airing),
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .tvFocusHighlight(
-                                                shape = RoundedCornerShape(14.dp),
-                                                focusedScale = 1.04f
-                                            )
-                                            .testTag("tv_rail_category_airing")
-                                    )
-                                    NavigationRailItem(
-                                        selected = false,
-                                        onClick = {
-                                            repository.requestExploreCategory(selectedProvider, type = "peliculas")
-                                            navigateTopLevel(ExploreRoute)
-                                        },
-                                        alwaysShowLabel = false,
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.LocalMovies,
-                                                contentDescription = stringResource(R.string.tv_rail_movies)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = stringResource(R.string.tv_rail_movies),
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .tvFocusHighlight(
-                                                shape = RoundedCornerShape(14.dp),
-                                                focusedScale = 1.04f
-                                            )
-                                            .testTag("tv_rail_category_movies")
-                                    )
-                                    NavigationRailItem(
-                                        selected = false,
-                                        onClick = {
-                                            repository.requestExploreCategory(selectedProvider, status = "finalizado")
-                                            navigateTopLevel(ExploreRoute)
-                                        },
-                                        alwaysShowLabel = false,
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DoneAll,
-                                                contentDescription = stringResource(R.string.tv_rail_finished)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = stringResource(R.string.tv_rail_finished),
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .tvFocusHighlight(
-                                                shape = RoundedCornerShape(14.dp),
-                                                focusedScale = 1.04f
-                                            )
-                                            .testTag("tv_rail_category_finished")
-                                    )
-                                    Spacer(modifier = Modifier.weight(1f))
                                     NavigationRailItem(
                                         selected = showTvShortcutsDialog,
                                         onClick = { showTvShortcutsDialog = true },
@@ -791,7 +824,15 @@ private fun KitsuneMainShell(
                                                 contentDescription = stringResource(R.string.tv_shortcuts_title)
                                             )
                                         },
-                                        label = { Text("Atajos TV") },
+                                        label = {
+                                            Text(
+                                                text = "Atajos TV",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                         colors = NavigationRailItemDefaults.colors(
                                             selectedIconColor = MaterialTheme.colorScheme.secondary,
                                             selectedTextColor = MaterialTheme.colorScheme.secondary,
