@@ -9,6 +9,7 @@ import com.example.model.AnimeSchedule
 import com.example.model.AnimeSummary
 import com.example.model.AppColorTheme
 import com.example.model.CloudSyncState
+import com.example.model.CustomAnimeCollection
 import com.example.model.DeviceMode
 import com.example.model.DirectoryFilter
 import com.example.model.DirectoryPage
@@ -40,7 +41,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -69,6 +72,7 @@ class JkAnimeRepository(context: Context? = null) {
     private val historyStore = appContext?.let { WatchHistoryStore(it) }
     private val favoritesStore = appContext?.let { FavoritesStore(it) }
     private val profileStore = appContext?.let { ProfileStore(it) }
+    private val collectionsStore = appContext?.let { CustomCollectionsStore(it) }
     private val preferencesStore = appContext?.let { UserPreferencesStore(it) }
     private val episodeDownloadStore = appContext?.let { com.example.downloads.EpisodeDownloadStore(it) }
     val offlineDownloadManager = appContext?.let { ctx ->
@@ -84,21 +88,101 @@ class JkAnimeRepository(context: Context? = null) {
         }
     }
 
+    init {
+        if (preferencesStore != null && offlineDownloadManager != null) {
+            repositoryScope.launch {
+                preferencesStore.preferencesFlow
+                    .map { it.downloadsWifiOnly }
+                    .distinctUntilChanged()
+                    .collect { wifiOnly ->
+                        offlineDownloadManager.setWifiOnly(wifiOnly)
+                    }
+            }
+        }
+    }
+
+    fun requireAppContext(): Context =
+        appContext ?: throw IllegalStateException("App context is unavailable")
+
+    fun createCommunityRepository(): com.example.community.CommunityRepository? = appContext?.let { ctx ->
+        runCatching {
+            if (FirebaseApp.getApps(ctx).isNotEmpty() || FirebaseApp.initializeApp(ctx) != null) {
+                com.example.community.CommunityRepository(ctx)
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
     suspend fun resolveEpisodeStream(
         slug: String,
         episodeNumber: Int,
         provider: AnimeProvider,
         episodeUrl: String = ""
     ): Result<ResolvedVideo> = runCatching {
-        val infoRes = getEpisodePlaybackInfo(slug, episodeNumber, provider, episodeUrl)
-        val info = infoRes.getOrThrow()
-        val server = info.servers.firstOrNull { it.decodedEmbedUrl.isNotBlank() }
-            ?: throw IllegalStateException("No hay servidores disponibles para este episodio.")
-        val resolved = streamResolver.resolve(server.decodedEmbedUrl, server.isInternalJkPlayer, info.resolvedEpisodeUrl)
-        if (!resolved.isDirectStream || resolved.streamUrl.isNullOrBlank()) {
-            throw IllegalStateException("El servidor seleccionado no ofrece enlace directo descargable.")
+        val info = getEpisodePlaybackInfo(slug, episodeNumber, provider, episodeUrl).getOrThrow()
+        val epUrl = info.resolvedEpisodeUrl.ifBlank {
+            resolveEpisodeUrl(slug, episodeNumber, provider, episodeUrl)
         }
-        resolved
+        val candidates = prioritizeDownloadServers(info.servers, provider)
+            .filter { it.decodedEmbedUrl.isNotBlank() || it.rawUrl.isNotBlank() }
+        if (candidates.isEmpty()) {
+            throw IllegalStateException("No hay servidores disponibles para este episodio.")
+        }
+
+        // Phase 1: fast static HTTP extraction across prioritized servers
+        for (server in candidates) {
+            val resolved = runCatching {
+                withTimeoutOrNull(7_500L) {
+                    streamResolver.resolve(
+                        server = server,
+                        episodePageUrl = epUrl,
+                        providerBaseUrl = provider.baseUrl,
+                        allowWebSniff = false,
+                        forceWebSniff = false
+                    )
+                }
+            }.getOrNull()
+            if (resolved != null && resolved.isDirectStream && !resolved.streamUrl.isNullOrBlank()) {
+                return@runCatching resolved
+            }
+        }
+
+        // Phase 2: fallback live WebView stream sniffer across top candidates
+        for (server in candidates.take(4)) {
+            val resolved = runCatching {
+                withTimeoutOrNull(14_000L) {
+                    streamResolver.resolve(
+                        server = server,
+                        episodePageUrl = epUrl,
+                        providerBaseUrl = provider.baseUrl,
+                        allowWebSniff = true,
+                        forceWebSniff = false
+                    )
+                }
+            }.getOrNull()
+            if (resolved != null && resolved.isDirectStream && !resolved.streamUrl.isNullOrBlank()) {
+                return@runCatching resolved
+            }
+        }
+
+        throw IllegalStateException("Ningún servidor ofreció un enlace directo descargable.")
+    }
+
+    private fun prioritizeDownloadServers(
+        servers: List<VideoServer>,
+        provider: AnimeProvider
+    ): List<VideoServer> {
+        val priority = if (provider == AnimeProvider.JKANIME) {
+            listOf("desu", "streamwish", "ok.ru", "okru", "filemoon", "voe", "vidhide", "mp4upload", "mixdrop", "dood", "streamtape")
+        } else {
+            listOf("streamwish", "ok.ru", "okru", "filemoon", "voe", "vidhide", "mp4upload", "mixdrop", "dood", "streamtape")
+        }
+        return servers.sortedBy { server ->
+            val lower = "${server.name} ${server.decodedEmbedUrl}".lowercase()
+            val idx = priority.indexOfFirst { lower.contains(it) }
+            if (idx >= 0) idx else priority.size
+        }
     }
     private val cloudSyncRepo: CloudSyncRepository? = appContext?.let { ctx ->
         runCatching {
@@ -137,7 +221,11 @@ class JkAnimeRepository(context: Context? = null) {
     private val latanimeEmisionSlugsMutex = Mutex()
     @Volatile
     private var cachedLatanimeEmisionSlugs: Pair<Long, Set<String>>? = null
+    private data class TimedCacheEntry<T>(val value: T, val cachedAtMs: Long)
+
     private val supplementarySectionsCache = ConcurrentHashMap<AnimeProvider, HomeSupplementarySections>()
+    private val homeFeedCache = ConcurrentHashMap<AnimeProvider, TimedCacheEntry<HomeFeed>>()
+    private val animeDetailCache = ConcurrentHashMap<String, TimedCacheEntry<AnimeDetail>>()
     private val hasHandledFirstEpisodeInSession = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun getCachedHomeSupplementarySections(provider: AnimeProvider): HomeSupplementarySections? =
@@ -294,6 +382,20 @@ class JkAnimeRepository(context: Context? = null) {
         preferencesStore?.setPremiereAlertsEnabled(enabled)
     }
 
+    suspend fun setDownloadsWifiOnly(enabled: Boolean) {
+        preferencesStore?.setDownloadsWifiOnly(enabled)
+        offlineDownloadManager?.setWifiOnly(enabled)
+    }
+
+    suspend fun togglePremiereFollow(providerId: String, slug: String): Boolean {
+        val key = CustomAnimeCollection.buildAnimeKey(providerId, slug)
+        return preferencesStore?.toggleFollowedPremiereAnime(key) ?: false
+    }
+
+    suspend fun markCommunityPostRepliesSeen(postId: String, repliesCount: Int) {
+        preferencesStore?.markCommunityPostRepliesSeen(postId, repliesCount)
+    }
+
     suspend fun recordNotifiedPremiereKeys(keys: List<String>) {
         preferencesStore?.recordNotifiedPremiereKeys(keys)
     }
@@ -339,6 +441,31 @@ class JkAnimeRepository(context: Context? = null) {
             favoritesStore != null -> favoritesStore.favoritesFlow
             else -> null
         }
+
+    val collections: Flow<List<CustomAnimeCollection>>?
+        get() = when {
+            collectionsStore != null && profileStore != null ->
+                combine(profileStore.activeProfileFlow, collectionsStore.collectionsFlow) { profile, entries ->
+                    entries.filter { it.profileId == profile.id }
+                }
+            collectionsStore != null -> collectionsStore.collectionsFlow
+            else -> null
+        }
+
+    suspend fun createCollection(name: String): CustomAnimeCollection? {
+        val currentProfileId = profileStore?.activeProfileFlow?.firstOrNull()?.id
+            ?: ProfileStore.DEFAULT_PROFILE_ID
+        return collectionsStore?.createCollection(currentProfileId, name)
+    }
+
+    suspend fun deleteCollection(collectionId: String) {
+        collectionsStore?.deleteCollection(collectionId)
+    }
+
+    suspend fun toggleAnimeInCollection(collectionId: String, providerId: String, slug: String): Boolean {
+        val key = CustomAnimeCollection.buildAnimeKey(providerId, slug)
+        return collectionsStore?.toggleAnimeInCollection(collectionId, key) ?: false
+    }
 
     suspend fun toggleFavorite(detail: AnimeDetail): Boolean {
         val currentProfileId = profileStore?.activeProfileFlow?.firstOrNull()?.id
@@ -423,23 +550,35 @@ class JkAnimeRepository(context: Context? = null) {
         if (deleted) {
             historyStore?.clearProfile(profileId)
             favoritesStore?.clearProfile(profileId)
+            collectionsStore?.clearProfile(profileId)
         }
         return deleted
     }
 
-    suspend fun getHomeFeed(provider: AnimeProvider = _selectedProvider.value): Result<HomeFeed> =
-        runCatching {
+    suspend fun getHomeFeed(
+        provider: AnimeProvider = _selectedProvider.value,
+        forceRefresh: Boolean = false
+    ): Result<HomeFeed> {
+        if (!forceRefresh) {
+            val cached = homeFeedCache[provider]
+            if (cached != null && System.currentTimeMillis() - cached.cachedAtMs < 120_000L) {
+                return Result.success(cached.value)
+            }
+        }
+        return runCatching {
             when (provider) {
                 AnimeProvider.LATANIME -> getLatanimeHomeFeed()
                 AnimeProvider.JKANIME -> getJkAnimeHomeFeed()
             }
         }.onSuccess { feed ->
+            homeFeedCache[provider] = TimedCacheEntry(feed, System.currentTimeMillis())
             appContext?.let { ctx ->
                 if (feed.latestEpisodes.isNotEmpty()) {
                     WidgetSnapshotStore.updateTodayPremieresFromEpisodes(ctx, feed.latestEpisodes)
                 }
             }
         }
+    }
 
     private suspend fun getJkAnimeHomeFeed(): HomeFeed {
         val base = httpClient.baseUrl
@@ -1541,11 +1680,28 @@ class JkAnimeRepository(context: Context? = null) {
 
     suspend fun getAnimeDetail(
         slug: String,
-        provider: AnimeProvider = _selectedProvider.value
-    ): Result<AnimeDetail> = runCatching {
-        when (provider) {
-            AnimeProvider.LATANIME -> getLatanimeDetail(slug)
-            AnimeProvider.JKANIME -> getJkAnimeDetail(slug)
+        provider: AnimeProvider = _selectedProvider.value,
+        forceRefresh: Boolean = false
+    ): Result<AnimeDetail> {
+        val cacheKey = "${provider.id}:$slug"
+        if (!forceRefresh) {
+            val cached = animeDetailCache[cacheKey]
+            if (cached != null && System.currentTimeMillis() - cached.cachedAtMs < 300_000L) {
+                return Result.success(cached.value)
+            }
+        }
+        return runCatching {
+            when (provider) {
+                AnimeProvider.LATANIME -> getLatanimeDetail(slug)
+                AnimeProvider.JKANIME -> getJkAnimeDetail(slug)
+            }
+        }.onSuccess { detail ->
+            if (animeDetailCache.size >= 24) {
+                animeDetailCache.entries.minByOrNull { it.value.cachedAtMs }?.key?.let { oldest ->
+                    animeDetailCache.remove(oldest)
+                }
+            }
+            animeDetailCache[cacheKey] = TimedCacheEntry(detail, System.currentTimeMillis())
         }
     }
 

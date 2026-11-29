@@ -109,13 +109,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -131,7 +135,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.ads.EpisodeAdCadence
@@ -165,13 +172,13 @@ import com.example.ui.components.kitsuneSharedPoster
 import com.example.ui.components.posterSharedKey
 import com.example.ui.components.profileAvatarDrawable
 import com.example.ui.components.rememberCoverPalette
-import com.example.ui.components.rememberPulseGlowFraction
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.HomeViewModel
 import com.example.widget.KitsuneHomeWidgetProvider
 import com.example.widget.WidgetSnapshotStore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
@@ -233,6 +240,7 @@ fun HomeScreen(
             onToggleAutoPlayNext = viewModel::setAutoPlayNext,
             onToggleAutoSkipOpening = viewModel::setAutoSkipOpening,
             onTogglePremiereAlerts = viewModel::setPremiereAlertsEnabled,
+            onToggleDownloadsWifiOnly = viewModel::setDownloadsWifiOnly,
             onSelectDeviceMode = viewModel::setDeviceMode,
             onSelectColorTheme = viewModel::setColorTheme,
             onToggleAmoledBlack = viewModel::setAmoledBlack,
@@ -677,7 +685,7 @@ private fun HomeFeedContent(
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
         if (feed.featured.isNotEmpty()) {
-            item {
+            item(key = "hero_carousel", contentType = "hero_carousel") {
                 FeaturedHeroCarousel(
                     items = feed.featured,
                     heroPalette = heroPalette,
@@ -688,7 +696,7 @@ private fun HomeFeedContent(
             }
         }
 
-        item {
+        item(key = "quick_actions_row", contentType = "quick_actions") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1191,20 +1199,41 @@ private fun FeaturedHeroCarousel(
     onActiveHeroChanged: (String?) -> Unit,
     onOpenAnime: (slug: String, providerId: String) -> Unit
 ) {
-    val pagerState = rememberPagerState(pageCount = { items.size })
-    val pulseAlpha = rememberPulseGlowFraction()
+    val uniqueItems = remember(items) {
+        items.distinctBy { "${it.provider.id}_${it.slug}" }
+    }
+    if (uniqueItems.isEmpty()) return
 
-    LaunchedEffect(pagerState.currentPage, items) {
-        onActiveHeroChanged(items.getOrNull(pagerState.currentPage)?.coverUrl)
+    val pagerState = rememberPagerState(pageCount = { uniqueItems.size })
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isCarouselFocused by remember { mutableStateOf(false) }
+    var lastClickAtMs by remember { mutableLongStateOf(0L) }
+
+    val triggerOpen: (AnimeSummary) -> Unit = remember(onOpenAnime) {
+        { anime ->
+            val now = System.currentTimeMillis()
+            if (now - lastClickAtMs >= 500L) {
+                lastClickAtMs = now
+                onOpenAnime(anime.slug, anime.provider.id)
+            }
+        }
     }
 
-    LaunchedEffect(items) {
-        if (items.size <= 1) return@LaunchedEffect
-        while (true) {
-            delay(5_500L)
-            if (!pagerState.isScrollInProgress) {
-                val next = (pagerState.currentPage + 1) % items.size
-                pagerState.animateScrollToPage(next)
+    LaunchedEffect(pagerState, uniqueItems) {
+        snapshotFlow { uniqueItems.getOrNull(pagerState.currentPage)?.coverUrl }
+            .distinctUntilChanged()
+            .collect { url -> onActiveHeroChanged(url) }
+    }
+
+    LaunchedEffect(lifecycleOwner, pagerState, uniqueItems.size, isCarouselFocused) {
+        if (uniqueItems.size <= 1 || isCarouselFocused) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(5_500L)
+                if (!pagerState.isScrollInProgress) {
+                    val next = (pagerState.currentPage + 1) % uniqueItems.size
+                    pagerState.animateScrollToPage(next)
+                }
             }
         }
     }
@@ -1212,30 +1241,27 @@ private fun FeaturedHeroCarousel(
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(
             state = pagerState,
+            key = { page ->
+                val item = uniqueItems[page]
+                "${item.provider.id}_${item.slug}"
+            },
             contentPadding = PaddingValues(horizontal = 16.dp),
             pageSpacing = 12.dp,
             modifier = Modifier.fillMaxWidth()
         ) { page ->
-            val anime = items[page]
+            val anime = uniqueItems[page]
             val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
                 .absoluteValue
                 .coerceIn(0f, 1f)
-            val cardScale = 1f - (0.06f * pageOffset)
-            val cardAlpha = 1f - (0.24f * pageOffset)
-            val isFirstOccurrence = remember(items, page) {
-                items.indexOfFirst { it.provider.id == anime.provider.id && it.slug == anime.slug } == page
-            }
-            val sharedKey = if (isFirstOccurrence) {
-                posterSharedKey(anime.provider.id, anime.slug)
-            } else {
-                null
-            }
+            val cardScale = 1f - (0.05f * pageOffset)
+            val cardAlpha = 1f - (0.22f * pageOffset)
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (isTvMode) 336.dp else 296.dp)
-                    .tvFocusHighlight(shape = MaterialTheme.shapes.large)
+                    .height(if (isTvMode) 324.dp else 296.dp)
+                    .onFocusChanged { isCarouselFocused = it.hasFocus }
+                    .tvFocusHighlight(shape = MaterialTheme.shapes.large, focusedScale = 1.02f)
                     .graphicsLayer {
                         scaleX = cardScale
                         scaleY = cardScale
@@ -1253,7 +1279,7 @@ private fun FeaturedHeroCarousel(
                         ),
                         shape = MaterialTheme.shapes.large
                     )
-                    .clickable { onOpenAnime(anime.slug, anime.provider.id) }
+                    .clickable { triggerOpen(anime) }
                     .testTag("hero_card_${anime.slug}")
             ) {
                 Image(
@@ -1267,9 +1293,7 @@ private fun FeaturedHeroCarousel(
                         model = anime.coverUrl,
                         contentDescription = stringResource(R.string.cd_poster, anime.title),
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .kitsuneSharedPoster(sharedKey)
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
 
@@ -1310,14 +1334,14 @@ private fun FeaturedHeroCarousel(
                         )
                     }
 
-                    if (items.size > 1) {
+                    if (uniqueItems.size > 1) {
                         Surface(
                             color = Color(0x99090B12),
                             shape = RoundedCornerShape(999.dp),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
                         ) {
                             Text(
-                                text = "${page + 1} / ${items.size}",
+                                text = "${page + 1} / ${uniqueItems.size}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White.copy(alpha = 0.9f),
@@ -1393,16 +1417,17 @@ private fun FeaturedHeroCarousel(
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
-                            onClick = { onOpenAnime(anime.slug, anime.provider.id) },
+                            onClick = { triggerOpen(anime) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = heroPalette.vibrant
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
-                                .height(44.dp)
+                                .height(48.dp)
+                                .focusProperties { canFocus = !isTvMode }
                                 .border(
-                                    width = 1.5.dp,
-                                    color = heroPalette.vibrant.copy(alpha = pulseAlpha),
+                                    width = 1.2.dp,
+                                    color = heroPalette.vibrant.copy(alpha = 0.8f),
                                     shape = RoundedCornerShape(12.dp)
                                 )
                                 .testTag("hero_watch_button")
@@ -1420,14 +1445,16 @@ private fun FeaturedHeroCarousel(
                         }
 
                         OutlinedButton(
-                            onClick = { onOpenAnime(anime.slug, anime.provider.id) },
+                            onClick = { triggerOpen(anime) },
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = Color(0x66090B12),
                                 contentColor = Color.White
                             ),
-                            modifier = Modifier.height(44.dp)
+                            modifier = Modifier
+                                .height(48.dp)
+                                .focusProperties { canFocus = !isTvMode }
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Info,
@@ -1442,7 +1469,7 @@ private fun FeaturedHeroCarousel(
             }
         }
 
-        if (items.size > 1) {
+        if (uniqueItems.size > 1) {
             Spacer(modifier = Modifier.height(10.dp))
             Surface(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
@@ -1452,16 +1479,16 @@ private fun FeaturedHeroCarousel(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    repeat(items.size) { index ->
+                    repeat(uniqueItems.size) { index ->
                         val selected = pagerState.currentPage == index
                         val dotWidth by animateDpAsState(
                             targetValue = if (selected) 22.dp else 7.dp,
-                            animationSpec = tween(250),
+                            animationSpec = tween(220),
                             label = "hero_dot_width"
                         )
                         val dotColor by animateColorAsState(
                             targetValue = if (selected) heroPalette.vibrant else MaterialTheme.colorScheme.outline,
-                            animationSpec = tween(250),
+                            animationSpec = tween(220),
                             label = "hero_dot_color"
                         )
                         Box(
@@ -1488,6 +1515,7 @@ private fun PlaybackSettingsBottomSheet(
     onToggleAutoPlayNext: (Boolean) -> Unit,
     onToggleAutoSkipOpening: (Boolean) -> Unit,
     onTogglePremiereAlerts: (Boolean) -> Unit,
+    onToggleDownloadsWifiOnly: (Boolean) -> Unit,
     onSelectDeviceMode: (DeviceMode) -> Unit,
     onSelectColorTheme: (AppColorTheme) -> Unit,
     onToggleAmoledBlack: (Boolean) -> Unit,
@@ -2007,6 +2035,40 @@ private fun PlaybackSettingsBottomSheet(
                                 onToggleAutoSkipOpening(it)
                             },
                             modifier = Modifier.testTag("settings_auto_skip_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_wifi_downloads_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_wifi_downloads_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.downloadsWifiOnly,
+                            onCheckedChange = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleDownloadsWifiOnly(it)
+                            },
+                            modifier = Modifier.testTag("settings_wifi_downloads_switch")
                         )
                     }
                 }

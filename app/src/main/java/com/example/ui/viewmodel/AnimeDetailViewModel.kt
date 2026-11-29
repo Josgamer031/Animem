@@ -7,8 +7,10 @@ import com.example.data.JkAnimeRepository
 import com.example.model.AnimeDetail
 import com.example.model.AnimeProvider
 import com.example.model.AnimeSummary
+import com.example.model.CustomAnimeCollection
 import com.example.model.EpisodeItem
 import com.example.model.EpisodePageRange
+import com.example.model.OfflineEpisodeDownload
 import com.example.model.WatchHistoryEntry
 import com.example.model.WatchStatus
 import kotlinx.coroutines.Job
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -66,6 +69,27 @@ class AnimeDetailViewModel(
                 list.firstOrNull { it.animeSlug == slug && it.providerId == provider.id }?.watchStatus
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val downloadsMap: StateFlow<Map<Int, OfflineEpisodeDownload>> =
+        (repository.offlineDownloadManager?.downloadsFlow ?: flowOf(emptyList()))
+            .map { list ->
+                list.filter {
+                    it.animeSlug.equals(slug, ignoreCase = true) &&
+                        it.providerId.equals(provider.id, ignoreCase = true)
+                }.associateBy { it.episodeNumber }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val animeCollectionKey: String = CustomAnimeCollection.buildAnimeKey(provider.id, slug)
+
+    val isPremiereFollowed: StateFlow<Boolean> =
+        (repository.userPreferences ?: flowOf(com.example.model.UserPreferences()))
+            .map { prefs -> animeCollectionKey in prefs.followedPremiereAnimes }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val collections: StateFlow<List<CustomAnimeCollection>> =
+        (repository.collections ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _episodeQuery = MutableStateFlow("")
     val episodeQuery: StateFlow<String> = _episodeQuery.asStateFlow()
@@ -174,6 +198,10 @@ class AnimeDetailViewModel(
                 (state as? AnimeDetailUiState.Success)?.copy(isLoadingMoreEpisodes = true) ?: state
             }
 
+            var pendingBatchCount = 0
+            var lastKnownMax: Int? = knownMaxPage
+            var lastMergedPage = 1
+
             if (knownMaxPage > 1) {
                 val autoPages = if (knownMaxPage <= 25) {
                     (1..knownMaxPage).toList()
@@ -188,7 +216,12 @@ class AnimeDetailViewModel(
                     if (alreadyHasThumbnails) continue
                     val res = repository.fetchEpisodesPageResult(slug, detail.animeId, page).getOrNull() ?: continue
                     if (res.episodes.isEmpty()) continue
-                    mergeFetchedPage(page, res.episodes, knownMaxPage = res.lastPage)
+                    lastMergedPage = page
+                    lastKnownMax = res.lastPage ?: lastKnownMax
+                    pendingBatchCount++
+                    val shouldEmit = pendingBatchCount >= 4
+                    mergeFetchedPage(page, res.episodes, knownMaxPage = res.lastPage, emitUiUpdate = shouldEmit)
+                    if (shouldEmit) pendingBatchCount = 0
                 }
             } else {
                 // Unknown last_page: probe 2, 3, ... until an empty/short/duplicate page is reached
@@ -197,14 +230,23 @@ class AnimeDetailViewModel(
                     val res = repository.fetchEpisodesPageResult(slug, detail.animeId, page).getOrNull() ?: break
                     val newOnes = res.episodes.filter { !allEpisodesMap.containsKey(it.number) }
                     if (newOnes.isEmpty()) break
-                    mergeFetchedPage(page, res.episodes, knownMaxPage = res.lastPage)
+                    lastMergedPage = page
+                    lastKnownMax = res.lastPage ?: lastKnownMax
+                    pendingBatchCount++
+                    val shouldEmit = pendingBatchCount >= 4 || res.episodes.size < 12
+                    mergeFetchedPage(page, res.episodes, knownMaxPage = res.lastPage, emitUiUpdate = shouldEmit)
+                    if (shouldEmit) pendingBatchCount = 0
                     if (res.episodes.size < 12) break
                     page++
                 }
             }
 
-            _uiState.update { state ->
-                (state as? AnimeDetailUiState.Success)?.copy(isLoadingMoreEpisodes = false) ?: state
+            if (pendingBatchCount > 0) {
+                emitMergedEpisodesState(lastMergedPage, lastKnownMax, isLoadingMore = false)
+            } else {
+                _uiState.update { state ->
+                    (state as? AnimeDetailUiState.Success)?.copy(isLoadingMoreEpisodes = false) ?: state
+                }
             }
         }
     }
@@ -212,7 +254,8 @@ class AnimeDetailViewModel(
     private fun mergeFetchedPage(
         page: Int,
         episodes: List<EpisodeItem>,
-        knownMaxPage: Int? = null
+        knownMaxPage: Int? = null,
+        emitUiUpdate: Boolean = true
     ) {
         val sortedPage = episodes.sortedBy { it.number }
         cachedPages[page] = sortedPage
@@ -220,21 +263,32 @@ class AnimeDetailViewModel(
             val prev = allEpisodesMap[ep.number]
             allEpisodesMap[ep.number] = if (prev == null || ep.thumbnailUrl.isNotBlank()) ep else prev
         }
+        if (emitUiUpdate) {
+            emitMergedEpisodesState(page, knownMaxPage, isLoadingMore = null)
+        }
+    }
 
+    private fun emitMergedEpisodesState(
+        page: Int,
+        knownMaxPage: Int?,
+        isLoadingMore: Boolean?
+    ) {
+        val pageEpisodes = cachedPages[page].orEmpty()
+        val allSorted = allEpisodesMap.values.sortedBy { it.number }
         _uiState.update { state ->
             val current = state as? AnimeDetailUiState.Success ?: return@update state
             val updatedRanges = ensureRangeExists(
                 current.detail.pageRanges,
                 maxOf(page, knownMaxPage ?: page),
                 page,
-                sortedPage
+                pageEpisodes
             )
             val updatedDetail = current.detail.copy(
-                episodes = allEpisodesMap.values.sortedBy { it.number },
+                episodes = allSorted,
                 pageRanges = updatedRanges
             )
             val rawList = if (current.selectedPage == 0) {
-                allEpisodesMap.values.toList()
+                allSorted
             } else {
                 cachedPages[current.selectedPage] ?: current.displayedEpisodes
             }
@@ -245,7 +299,8 @@ class AnimeDetailViewModel(
             }
             current.copy(
                 detail = updatedDetail,
-                displayedEpisodes = sortedDisplayed
+                displayedEpisodes = sortedDisplayed,
+                isLoadingMoreEpisodes = isLoadingMore ?: current.isLoadingMoreEpisodes
             )
         }
     }
@@ -339,5 +394,50 @@ class AnimeDetailViewModel(
             episodeUrl = episodeUrl,
             provider = provider
         )
+    }
+
+    fun downloadEpisodeBatch(episodes: List<EpisodeItem>) {
+        val current = _uiState.value as? AnimeDetailUiState.Success ?: return
+        val existingCompleted = downloadsMap.value
+            .filterValues { it.status == com.example.model.DownloadStatus.COMPLETED }
+            .keys
+        val pending = episodes.filter { it.number !in existingCompleted }
+        if (pending.isEmpty()) return
+        repository.offlineDownloadManager?.enqueueBatchDownloads(
+            animeSlug = current.detail.slug,
+            animeTitle = current.detail.title,
+            coverUrl = current.detail.coverUrl,
+            episodes = pending,
+            provider = provider
+        )
+    }
+
+    fun togglePremiereFollow() {
+        viewModelScope.launch {
+            repository.togglePremiereFollow(provider.id, slug)
+        }
+    }
+
+    fun createCollectionAndAssign(name: String) {
+        viewModelScope.launch {
+            val created = repository.createCollection(name) ?: return@launch
+            if (animeCollectionKey !in created.animeKeys) {
+                repository.toggleAnimeInCollection(created.id, provider.id, slug)
+            }
+        }
+    }
+
+    fun toggleCollectionMembership(collectionId: String) {
+        viewModelScope.launch {
+            repository.toggleAnimeInCollection(collectionId, provider.id, slug)
+        }
+    }
+
+    fun retryDownload(downloadId: String) {
+        repository.offlineDownloadManager?.retryDownload(downloadId)
+    }
+
+    fun removeDownload(downloadId: String) {
+        repository.offlineDownloadManager?.removeDownload(downloadId)
     }
 }

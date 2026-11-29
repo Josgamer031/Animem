@@ -1,6 +1,9 @@
 package com.example.downloads
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.StatFs
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.DatabaseProvider
@@ -15,7 +18,9 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.scheduler.Requirements
 import com.example.data.JkAnimeHttpClient
+import com.example.model.OfflineStorageStats
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -137,6 +142,38 @@ object OfflineMediaEngine {
         }
         downloadManager = manager
         return manager
+    }
+
+    fun applyNetworkRequirements(context: Context, okHttpClient: OkHttpClient? = null, wifiOnly: Boolean) {
+        runCatching {
+            val manager = getDownloadManager(context, okHttpClient)
+            manager.requirements = if (wifiOnly) {
+                Requirements(Requirements.NETWORK_UNMETERED)
+            } else {
+                Requirements(Requirements.NETWORK)
+            }
+        }
+    }
+
+    fun isUnmeteredNetworkAvailable(context: Context): Boolean = runCatching {
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }.getOrDefault(true)
+
+    fun computeStorageStats(context: Context): OfflineStorageStats {
+        val cacheDir = File(context.applicationContext.filesDir, "kitsune_offline_media")
+        val cachedBytes = runCatching {
+            if (!cacheDir.exists()) 0L
+            else cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
+        val freeBytes = runCatching {
+            StatFs(context.applicationContext.filesDir.absolutePath).availableBytes
+        }.getOrDefault(0L)
+        return OfflineStorageStats(cachedBytes = cachedBytes, freeDeviceBytes = freeBytes)
     }
 
     fun isDownloadCompletedInCache(context: Context, downloadId: String): Boolean = runCatching {

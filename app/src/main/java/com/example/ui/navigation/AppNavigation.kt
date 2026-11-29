@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,13 +34,18 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocalMovies
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
@@ -50,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
@@ -65,7 +74,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,6 +96,7 @@ import com.example.notifications.PremiereAlertScheduler
 import com.example.ui.components.CloudflareUnlockDialog
 import com.example.ui.components.LocalPipController
 import com.example.ui.components.TvRemoteShortcutsDialog
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.screens.AnimeDetailScreen
 import com.example.ui.screens.CommunityScreen
 import com.example.ui.screens.ExploreScreen
@@ -239,8 +251,8 @@ fun KitsuneApp(
         }
     }
 
-    LaunchedEffect(prefs.premiereAlertsEnabled) {
-        if (prefs.premiereAlertsEnabled) {
+    LaunchedEffect(prefs.premiereAlertsEnabled, prefs.followedPremiereAnimes) {
+        if (prefs.premiereAlertsEnabled || prefs.followedPremiereAnimes.isNotEmpty()) {
             PremiereAlertScheduler.schedulePeriodic(appContext)
         } else {
             PremiereAlertScheduler.cancelPeriodic(appContext)
@@ -447,6 +459,16 @@ private fun KitsuneMainShell(
         }
     }
 
+    var lastDetailNavAtMs by remember { mutableLongStateOf(0L) }
+    fun navigateToAnimeDetail(slug: String, providerId: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastDetailNavAtMs < 450L) return
+        lastDetailNavAtMs = now
+        navController.navigate(AnimeDetailRoute(slug, providerId)) {
+            launchSingleTop = true
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(
             modifier = Modifier
@@ -506,6 +528,7 @@ private fun KitsuneMainShell(
                 }
         ) {
             val useRail = isTvMode || maxWidth >= 600.dp
+            val isCompactPhone = maxWidth < 360.dp
 
             Scaffold(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -516,36 +539,86 @@ private fun KitsuneMainShell(
                         enter = slideInVertically { it } + fadeIn(tween(220)),
                         exit = slideOutVertically { it } + fadeOut(tween(180))
                     ) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 4.dp,
-                            windowInsets = WindowInsets(0, 0, 0, 0)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(
+                                    horizontal = if (isCompactPhone) 10.dp else 14.dp,
+                                    vertical = 8.dp
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            TOP_DESTINATIONS.forEach { dest ->
-                                val selected = when (dest.route) {
-                                    is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
-                                    is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
-                                    is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
-                                    is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
-                                    else -> false
-                                }
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateTopLevel(dest.route) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
+                            Surface(
+                                shape = RoundedCornerShape(26.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                tonalElevation = 6.dp,
+                                shadowElevation = 12.dp,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    brush = Brush.horizontalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)
                                         )
-                                    },
-                                    label = { Text(stringResource(dest.labelRes)) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    ),
-                                    modifier = Modifier.testTag(dest.testTag)
-                                )
+                                    )
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 580.dp)
+                            ) {
+                                NavigationBar(
+                                    containerColor = Color.Transparent,
+                                    tonalElevation = 0.dp,
+                                    windowInsets = WindowInsets(0, 0, 0, 0),
+                                    modifier = Modifier.height(if (isCompactPhone) 64.dp else 68.dp)
+                                ) {
+                                    TOP_DESTINATIONS.forEach { dest ->
+                                        val selected = when (dest.route) {
+                                            is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
+                                            is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
+                                            is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
+                                            is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
+                                            is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
+                                            else -> false
+                                        }
+                                        val labelText = stringResource(dest.labelRes)
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { navigateTopLevel(dest.route) },
+                                            alwaysShowLabel = false,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = labelText,
+                                                    modifier = Modifier.size(if (isCompactPhone) 22.dp else 24.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = labelText,
+                                                    style = if (isCompactPhone) {
+                                                        MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)
+                                                    } else {
+                                                        MaterialTheme.typography.labelSmall
+                                                    },
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                            ),
+                                            modifier = Modifier.testTag(dest.testTag)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -561,56 +634,178 @@ private fun KitsuneMainShell(
                         enter = fadeIn(tween(220)),
                         exit = fadeOut(tween(180))
                     ) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface
+                        Surface(
+                            shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                            tonalElevation = 4.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
                         ) {
-                            TOP_DESTINATIONS.forEach { dest ->
-                                val selected = when (dest.route) {
-                                    is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
-                                    is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
-                                    is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
-                                    is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
-                                    else -> false
+                            NavigationRail(
+                                containerColor = Color.Transparent
+                            ) {
+                                TOP_DESTINATIONS.forEach { dest ->
+                                    val selected = when (dest.route) {
+                                        is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
+                                        is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
+                                        is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
+                                        is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
+                                        is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
+                                        else -> false
+                                    }
+                                    val labelText = stringResource(dest.labelRes)
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { navigateTopLevel(dest.route) },
+                                        alwaysShowLabel = false,
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = labelText
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = labelText,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                        ),
+                                        modifier = Modifier
+                                            .then(
+                                                if (isTvMode) {
+                                                    Modifier.tvFocusHighlight(
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        focusedScale = 1.04f
+                                                    )
+                                                } else Modifier
+                                            )
+                                            .testTag(dest.testTag)
+                                    )
                                 }
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { navigateTopLevel(dest.route) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    },
-                                    label = { Text(stringResource(dest.labelRes)) },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    ),
-                                    modifier = Modifier.testTag(dest.testTag)
-                                )
-                            }
-                            if (isTvMode) {
-                                Spacer(modifier = Modifier.weight(1f))
-                                NavigationRailItem(
-                                    selected = showTvShortcutsDialog,
-                                    onClick = { showTvShortcutsDialog = true },
-                                    icon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SettingsRemote,
-                                            contentDescription = stringResource(R.string.tv_shortcuts_title)
-                                        )
-                                    },
-                                    label = { Text("Atajos TV") },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.secondary,
-                                        selectedTextColor = MaterialTheme.colorScheme.secondary,
-                                        indicatorColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f)
-                                    ),
-                                    modifier = Modifier
-                                        .padding(bottom = 12.dp)
-                                        .testTag("tv_shortcuts_rail_button")
-                                )
+                                if (isTvMode) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = {
+                                            repository.requestExploreCategory(selectedProvider, status = "emision")
+                                            navigateTopLevel(ExploreRoute)
+                                        },
+                                        alwaysShowLabel = false,
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LiveTv,
+                                                contentDescription = stringResource(R.string.tv_rail_airing)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(R.string.tv_rail_airing),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .tvFocusHighlight(
+                                                shape = RoundedCornerShape(14.dp),
+                                                focusedScale = 1.04f
+                                            )
+                                            .testTag("tv_rail_category_airing")
+                                    )
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = {
+                                            repository.requestExploreCategory(selectedProvider, type = "peliculas")
+                                            navigateTopLevel(ExploreRoute)
+                                        },
+                                        alwaysShowLabel = false,
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LocalMovies,
+                                                contentDescription = stringResource(R.string.tv_rail_movies)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(R.string.tv_rail_movies),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .tvFocusHighlight(
+                                                shape = RoundedCornerShape(14.dp),
+                                                focusedScale = 1.04f
+                                            )
+                                            .testTag("tv_rail_category_movies")
+                                    )
+                                    NavigationRailItem(
+                                        selected = false,
+                                        onClick = {
+                                            repository.requestExploreCategory(selectedProvider, status = "finalizado")
+                                            navigateTopLevel(ExploreRoute)
+                                        },
+                                        alwaysShowLabel = false,
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DoneAll,
+                                                contentDescription = stringResource(R.string.tv_rail_finished)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(R.string.tv_rail_finished),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .tvFocusHighlight(
+                                                shape = RoundedCornerShape(14.dp),
+                                                focusedScale = 1.04f
+                                            )
+                                            .testTag("tv_rail_category_finished")
+                                    )
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    NavigationRailItem(
+                                        selected = showTvShortcutsDialog,
+                                        onClick = { showTvShortcutsDialog = true },
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SettingsRemote,
+                                                contentDescription = stringResource(R.string.tv_shortcuts_title)
+                                            )
+                                        },
+                                        label = { Text("Atajos TV") },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.secondary,
+                                            selectedTextColor = MaterialTheme.colorScheme.secondary,
+                                            indicatorColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f)
+                                        ),
+                                        modifier = Modifier
+                                            .padding(bottom = 12.dp)
+                                            .tvFocusHighlight(
+                                                shape = RoundedCornerShape(14.dp),
+                                                focusedScale = 1.04f
+                                            )
+                                            .testTag("tv_shortcuts_rail_button")
+                                    )
+                                }
                             }
                         }
                     }
@@ -635,7 +830,7 @@ private fun KitsuneMainShell(
                                         HomeScreen(
                                             viewModel = vm,
                                             onOpenAnime = { slug, providerId ->
-                                                navController.navigate(AnimeDetailRoute(slug, providerId))
+                                                navigateToAnimeDetail(slug, providerId)
                                             },
                                             onPlayEpisode = { slug, ep, title, cover, providerId, epUrl ->
                                                 navController.navigate(
@@ -675,7 +870,7 @@ private fun KitsuneMainShell(
                                         ExploreScreen(
                                             viewModel = vm,
                                             onOpenAnime = { slug, providerId ->
-                                                navController.navigate(AnimeDetailRoute(slug, providerId))
+                                                navigateToAnimeDetail(slug, providerId)
                                             },
                                             onUnlockCloudflare = openCloudflareUnlock,
                                             modifier = Modifier.statusBarsPadding()
@@ -691,7 +886,7 @@ private fun KitsuneMainShell(
                                         ScheduleScreen(
                                             viewModel = vm,
                                             onOpenAnime = { slug, providerId ->
-                                                navController.navigate(AnimeDetailRoute(slug, providerId))
+                                                navigateToAnimeDetail(slug, providerId)
                                             },
                                             onUnlockCloudflare = openCloudflareUnlock,
                                             modifier = Modifier.statusBarsPadding()
@@ -701,11 +896,13 @@ private fun KitsuneMainShell(
 
                                 composable<CommunityRoute> {
                                     CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                        val vm: CommunityViewModel = viewModel()
+                                        val vm: CommunityViewModel = viewModel(
+                                            factory = JkAnimeViewModelFactory(repository)
+                                        )
                                         CommunityScreen(
                                             viewModel = vm,
                                             onOpenAnimeDetail = { slug, providerId ->
-                                                navController.navigate(AnimeDetailRoute(slug, providerId))
+                                                navigateToAnimeDetail(slug, providerId)
                                             },
                                             modifier = Modifier.statusBarsPadding()
                                         )
@@ -732,7 +929,7 @@ private fun KitsuneMainShell(
                                                 )
                                             },
                                             onOpenAnime = { slug, providerId ->
-                                                navController.navigate(AnimeDetailRoute(slug, providerId))
+                                                navigateToAnimeDetail(slug, providerId)
                                             },
                                             modifier = Modifier.statusBarsPadding()
                                         )
@@ -756,6 +953,7 @@ private fun KitsuneMainShell(
                                         )
                                         AnimeDetailScreen(
                                             viewModel = vm,
+                                            isTvMode = isTvMode,
                                             onBack = { navController.popBackStack() },
                                             onPlayEpisode = { slug, ep, title, cover, providerId, epUrl ->
                                                 navController.navigate(
@@ -770,7 +968,7 @@ private fun KitsuneMainShell(
                                                 )
                                             },
                                             onOpenAnime = { nextSlug, nextProviderId ->
-                                                navController.navigate(AnimeDetailRoute(nextSlug, nextProviderId))
+                                                navigateToAnimeDetail(nextSlug, nextProviderId)
                                             },
                                             onNavigateToGenreExplore = { navigateTopLevel(ExploreRoute) },
                                             onUnlockCloudflare = openCloudflareUnlock

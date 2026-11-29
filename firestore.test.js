@@ -98,6 +98,40 @@ function buildValidHistoryPayload(uid, overrides = {}) {
   };
 }
 
+function buildValidCommunityPostPayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 1000);
+  return {
+    userId: uid,
+    authorName: "KitsuneFan",
+    authorAvatarKey: "kitsune",
+    topic: "RECOMMENDATION",
+    content: "Recomiendo mucho Frieren si les gusta la fantasía tranquila.",
+    animeSlug: "sousou-no-frieren",
+    animeTitle: "Sousou no Frieren",
+    providerId: "jkanime",
+    likesCount: 0,
+    likedUserIds: [],
+    repliesCount: 0,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function buildValidCommunityReplyPayload(uid, postId, overrides = {}) {
+  const now = new Date(Date.now() - 1000);
+  return {
+    userId: uid,
+    authorName: "BobOtaku",
+    authorAvatarKey: "sakura",
+    postId,
+    text: "Totalmente recomendada!",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
 test("Unauthenticated user cannot list, get, or write episode comments", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const commentsCol = unauthDb
@@ -166,7 +200,6 @@ test("Authenticated user can post threaded reply with @mention and cannot mutate
     )
   );
 
-  // Invalid parentCommentId format rejected
   await assertFails(
     bobComments.doc("reply_bad").set(
       buildValidCommentPayload(BOB_UID, {
@@ -175,7 +208,6 @@ test("Authenticated user can post threaded reply with @mention and cannot mutate
     )
   );
 
-  // Mutating parentCommentId on update rejected
   await assertFails(
     bobComments.doc("reply_1").update({
       parentCommentId: "other_root",
@@ -285,12 +317,10 @@ test("Cloud Favorites and History enforce strict per-user ownership and schema v
     .collection("history")
     .doc("default__jkanime__one-piece__1");
 
-  // Unauthenticated denied
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("favorites").get()
   );
 
-  // Alice can write, list, update, and delete her own favorites & history
   await assertSucceeds(aliceFavRef.set(buildValidFavoritePayload(ALICE_UID)));
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("favorites").get()
@@ -314,7 +344,6 @@ test("Cloud Favorites and History enforce strict per-user ownership and schema v
     })
   );
 
-  // Bob cannot read, write, update, or delete Alice's backup
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).collection("favorites").get()
   );
@@ -343,7 +372,6 @@ test("Cloud Favorites and History enforce strict per-user ownership and schema v
       .delete()
   );
 
-  // Invalid watchStatus or negative positionMs rejected
   await assertFails(
     aliceDb
       .collection("users")
@@ -361,7 +389,108 @@ test("Cloud Favorites and History enforce strict per-user ownership and schema v
       .set(buildValidHistoryPayload(ALICE_UID, { positionMs: -10 }))
   );
 
-  // Alice can delete her own backup entries
   await assertSucceeds(aliceFavRef.delete());
   await assertSucceeds(aliceHistRef.delete());
+});
+
+test("Community posts and replies enforce auth, PII absence, bounded like toggling, atomic reply counts, and author-only deletes", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const alicePosts = aliceDb.collection("community").doc("global").collection("posts");
+  const bobPosts = bobDb.collection("community").doc("global").collection("posts");
+  const unauthPosts = unauthDb.collection("community").doc("global").collection("posts");
+
+  // Unauthenticated cannot read or write
+  await assertFails(unauthPosts.orderBy("createdAt", "desc").limit(100).get());
+  await assertFails(
+    unauthPosts.doc("post_1").set(buildValidCommunityPostPayload(ALICE_UID))
+  );
+
+  // Reject PII userEmail field or spoofed UID or non-zero initial likes
+  await assertFails(
+    alicePosts.doc("bad_email").set(
+      buildValidCommunityPostPayload(ALICE_UID, { userEmail: "alice@example.com" })
+    )
+  );
+  await assertFails(
+    alicePosts.doc("bad_uid").set(buildValidCommunityPostPayload(BOB_UID))
+  );
+  await assertFails(
+    alicePosts.doc("bad_likes").set(
+      buildValidCommunityPostPayload(ALICE_UID, {
+        likesCount: 1,
+        likedUserIds: [ALICE_UID],
+      })
+    )
+  );
+
+  // Valid create + query succeeds
+  await assertSucceeds(
+    alicePosts.doc("post_1").set(buildValidCommunityPostPayload(ALICE_UID))
+  );
+  await assertSucceeds(
+    bobPosts.orderBy("createdAt", "desc").limit(100).get()
+  );
+
+  // Bob can like and unlike post_1 cleanly, but cannot forge Alice's UID or tamper with content
+  await assertSucceeds(
+    bobPosts.doc("post_1").update({
+      likedUserIds: [BOB_UID],
+      likesCount: 1,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobPosts.doc("post_1").update({
+      likedUserIds: [BOB_UID, ALICE_UID],
+      likesCount: 2,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    bobPosts.doc("post_1").update({
+      content: "Hijacked post",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(bobPosts.doc("post_1").delete());
+
+  // Bob unlike succeeds
+  await assertSucceeds(
+    bobPosts.doc("post_1").update({
+      likedUserIds: [],
+      likesCount: 0,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Atomic batch reply creation + repliesCount increment succeeds; orphan increment without reply fails
+  await assertFails(
+    bobPosts.doc("post_1").update({
+      repliesCount: 1,
+      lastReplyId: "nonexistent_reply",
+      updatedAt: new Date(Date.now() - 250),
+    })
+  );
+
+  const batch = bobDb.batch();
+  const replyRef = bobPosts.doc("post_1").collection("replies").doc("reply_1");
+  batch.set(replyRef, buildValidCommunityReplyPayload(BOB_UID, "post_1"));
+  batch.update(bobPosts.doc("post_1"), {
+    repliesCount: 1,
+    lastReplyId: "reply_1",
+    updatedAt: new Date(Date.now() - 200),
+  });
+  await assertSucceeds(batch.commit());
+
+  await assertSucceeds(
+    alicePosts.doc("post_1").collection("replies").orderBy("createdAt", "asc").get()
+  );
+
+  // Alice cannot delete Bob's reply, Bob can delete Bob's reply, Alice can delete Alice's post
+  await assertFails(alicePosts.doc("post_1").collection("replies").doc("reply_1").delete());
+  await assertSucceeds(bobPosts.doc("post_1").collection("replies").doc("reply_1").delete());
+  await assertSucceeds(alicePosts.doc("post_1").delete());
 });

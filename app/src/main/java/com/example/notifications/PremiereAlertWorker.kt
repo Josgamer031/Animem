@@ -42,7 +42,8 @@ class PremiereAlertWorker(
         val prefs = prefsStore.preferencesFlow.firstOrNull()
         val forceCheck = inputData.getBoolean(KEY_FORCE_CHECK, false)
 
-        if (!forceCheck && prefs?.premiereAlertsEnabled != true) {
+        val followedKeys = prefs?.followedPremiereAnimes.orEmpty().map { it.lowercase() }.toSet()
+        if (!forceCheck && prefs?.premiereAlertsEnabled != true && followedKeys.isEmpty()) {
             return Result.success()
         }
 
@@ -54,7 +55,10 @@ class PremiereAlertWorker(
         val repository = JkAnimeRepository(applicationContext)
         val providersToFetch = buildSet {
             add(AnimeProvider.JKANIME)
-            if (trackedFavorites.any { it.providerId == AnimeProvider.LATANIME.id } || forceCheck) {
+            if (trackedFavorites.any { it.providerId == AnimeProvider.LATANIME.id } ||
+                followedKeys.any { it.startsWith("${AnimeProvider.LATANIME.id}:") } ||
+                forceCheck
+            ) {
                 add(AnimeProvider.LATANIME)
             }
         }
@@ -70,18 +74,19 @@ class PremiereAlertWorker(
         // Also keep today's schedule snapshot fresh for the home widget
         repository.getSchedule(AnimeProvider.JKANIME)
 
-        if (trackedFavorites.isEmpty() || allLatestEpisodes.isEmpty()) {
+        if ((trackedFavorites.isEmpty() && followedKeys.isEmpty()) || allLatestEpisodes.isEmpty()) {
             return Result.success()
         }
 
         val alreadyNotified = prefs?.notifiedPremiereKeys.orEmpty().toSet()
-        val trackedByKey = trackedFavorites.associateBy { "${it.providerId}:${it.animeSlug}" }
+        val trackedByKey = trackedFavorites.associateBy { "${it.providerId}:${it.animeSlug}".lowercase() }
 
         val newMatches = allLatestEpisodes
             .filter { ep ->
-                val listKey = "${ep.provider.id}:${ep.animeSlug}"
+                val listKey = "${ep.provider.id}:${ep.animeSlug}".lowercase()
                 val premiereKey = "$listKey:${ep.episodeNumber}"
-                trackedByKey.containsKey(listKey) && premiereKey !in alreadyNotified
+                val isTracked = trackedByKey.containsKey(listKey) || listKey in followedKeys
+                isTracked && premiereKey !in alreadyNotified
             }
             .distinctBy { "${it.provider.id}:${it.animeSlug}:${it.episodeNumber}" }
 

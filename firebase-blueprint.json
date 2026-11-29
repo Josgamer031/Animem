@@ -135,6 +135,65 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Public otaku community feed post with optional anime recommendation link, topic, likes, and reply count.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorAvatarKey": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "topic": {
+          "type": "string",
+          "enum": ["GENERAL", "RECOMMENDATION", "DEBATE", "REVIEW", "QUESTION"]
+        },
+        "content": { "type": "string" },
+        "animeSlug": { "type": "string" },
+        "animeTitle": { "type": "string" },
+        "providerId": { "type": "string" },
+        "likesCount": { "type": "integer" },
+        "likedUserIds": { "type": "array" },
+        "repliesCount": { "type": "integer" },
+        "lastReplyId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "authorName",
+        "topic",
+        "content",
+        "likesCount",
+        "likedUserIds",
+        "repliesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityReply": {
+      "title": "CommunityReply",
+      "description": "Threaded reply on a community post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorAvatarKey": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "postId": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "authorName",
+        "postId",
+        "text",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -155,6 +214,18 @@
         "$ref": "#/entities/CloudHistoryEntry"
       },
       "description": "Per-user synced episode playback history."
+    },
+    "/community/{roomId}/posts/{postId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityPost"
+      },
+      "description": "Shared anime community feed posts under global room."
+    },
+    "/community/{roomId}/posts/{postId}/replies/{replyId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityReply"
+      },
+      "description": "Replies scoped under each community post."
     }
   }
 }

@@ -120,6 +120,58 @@ service cloud.firestore {
         data.updatedAt <= request.time;
     }
 
+    function isValidCommunityPost(data) {
+      return data.userId is string &&
+        isValidId(data.userId) &&
+        data.authorName is string &&
+        data.authorName.size() >= 1 &&
+        data.authorName.size() <= 60 &&
+        (!('authorAvatarKey' in data) || (data.authorAvatarKey is string && data.authorAvatarKey.size() >= 1 && data.authorAvatarKey.size() <= 32)) &&
+        (!('authorAvatarUrl' in data) || (data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 400)) &&
+        data.topic is string &&
+        data.topic in ['GENERAL', 'RECOMMENDATION', 'DEBATE', 'REVIEW', 'QUESTION'] &&
+        data.content is string &&
+        data.content.size() >= 1 &&
+        data.content.size() <= 800 &&
+        (!('animeSlug' in data) || (data.animeSlug is string && data.animeSlug.size() <= 160)) &&
+        (!('animeTitle' in data) || (data.animeTitle is string && data.animeTitle.size() <= 200)) &&
+        (!('providerId' in data) || (data.providerId is string && data.providerId in ['jkanime', 'latanime'])) &&
+        data.likesCount is int &&
+        data.likesCount >= 0 &&
+        data.likesCount <= 200 &&
+        data.likedUserIds is list &&
+        data.likedUserIds.size() <= 200 &&
+        (data.likedUserIds.size() == 0 || data.likedUserIds[0] is string) &&
+        data.likesCount == data.likedUserIds.size() &&
+        data.repliesCount is int &&
+        data.repliesCount >= 0 &&
+        data.repliesCount <= 10000 &&
+        (!('lastReplyId' in data) || isValidId(data.lastReplyId)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    function isValidCommunityReply(data, postId) {
+      return data.userId is string &&
+        isValidId(data.userId) &&
+        data.authorName is string &&
+        data.authorName.size() >= 1 &&
+        data.authorName.size() <= 60 &&
+        (!('authorAvatarKey' in data) || (data.authorAvatarKey is string && data.authorAvatarKey.size() >= 1 && data.authorAvatarKey.size() <= 32)) &&
+        (!('authorAvatarUrl' in data) || (data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 400)) &&
+        data.postId is string &&
+        data.postId == postId &&
+        data.text is string &&
+        data.text.size() >= 1 &&
+        data.text.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
     match /episodes/{episodeKey}/comments/{commentId} {
       allow get: if isSignedIn() && isValidId(episodeKey) && isValidId(commentId);
       allow list: if isSignedIn() && isValidId(episodeKey);
@@ -156,6 +208,114 @@ service cloud.firestore {
         isValidId(episodeKey) &&
         isValidId(commentId) &&
         existing().userId == request.auth.uid;
+    }
+
+    match /community/{roomId}/posts/{postId} {
+      allow get: if isSignedIn() && roomId == 'global' && isValidId(postId);
+      allow list: if isSignedIn() && roomId == 'global';
+
+      allow create: if isSignedIn() &&
+        roomId == 'global' &&
+        isValidId(postId) &&
+        incoming().keys().hasAll([
+          'userId', 'authorName', 'topic', 'content',
+          'likesCount', 'likedUserIds', 'repliesCount', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'authorName', 'authorAvatarKey', 'authorAvatarUrl',
+          'topic', 'content', 'animeSlug', 'animeTitle', 'providerId',
+          'likesCount', 'likedUserIds', 'repliesCount', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().userId == request.auth.uid &&
+        incoming().likesCount == 0 &&
+        incoming().likedUserIds.size() == 0 &&
+        incoming().repliesCount == 0 &&
+        isValidCommunityPost(incoming());
+
+      allow update: if isSignedIn() &&
+        roomId == 'global' &&
+        isValidId(postId) &&
+        isValidCommunityPost(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          // Action 1: Author edits post copy/recommendation tag
+          (
+            existing().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'topic', 'content', 'animeSlug', 'animeTitle', 'providerId', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Any signed-in user toggles only their own UID in likedUserIds + exact likesCount
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'likedUserIds', 'likesCount', 'updatedAt'
+            ]) && (
+              (
+                !(request.auth.uid in existing().likedUserIds) &&
+                (request.auth.uid in incoming().likedUserIds) &&
+                incoming().likedUserIds.hasAll(existing().likedUserIds) &&
+                incoming().likedUserIds.size() == existing().likedUserIds.size() + 1
+              ) ||
+              (
+                (request.auth.uid in existing().likedUserIds) &&
+                !(request.auth.uid in incoming().likedUserIds) &&
+                existing().likedUserIds.hasAll(incoming().likedUserIds) &&
+                incoming().likedUserIds.size() == existing().likedUserIds.size() - 1
+              )
+            )
+          ) ||
+          // Action 3: Atomic reply batch increments repliesCount alongside creating reply doc
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'repliesCount', 'lastReplyId', 'updatedAt'
+            ]) &&
+            isValidId(incoming().lastReplyId) &&
+            incoming().repliesCount == existing().repliesCount + 1 &&
+            existsAfter(/databases/$(database)/documents/community/$(roomId)/posts/$(postId)/replies/$(incoming().lastReplyId))
+          )
+        );
+
+      allow delete: if isSignedIn() &&
+        roomId == 'global' &&
+        isValidId(postId) &&
+        existing().userId == request.auth.uid;
+
+      match /replies/{replyId} {
+        allow get: if isSignedIn() && roomId == 'global' && isValidId(postId) && isValidId(replyId);
+        allow list: if isSignedIn() && roomId == 'global' && isValidId(postId);
+
+        allow create: if isSignedIn() &&
+          roomId == 'global' &&
+          isValidId(postId) &&
+          isValidId(replyId) &&
+          incoming().keys().hasAll([
+            'userId', 'authorName', 'postId', 'text', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'authorName', 'authorAvatarKey', 'authorAvatarUrl',
+            'postId', 'text', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().userId == request.auth.uid &&
+          isValidCommunityReply(incoming(), postId) &&
+          exists(/databases/$(database)/documents/community/$(roomId)/posts/$(postId));
+
+        allow update: if isSignedIn() &&
+          roomId == 'global' &&
+          isValidId(postId) &&
+          isValidId(replyId) &&
+          isValidCommunityReply(incoming(), postId) &&
+          existing().userId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          incoming().postId == existing().postId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+          roomId == 'global' &&
+          isValidId(postId) &&
+          isValidId(replyId) &&
+          existing().userId == request.auth.uid;
+      }
     }
 
     match /users/{userId}/favorites/{favId} {

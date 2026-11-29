@@ -141,6 +141,12 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
         }
     }
 
+    fun setDownloadsWifiOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setDownloadsWifiOnly(enabled)
+        }
+    }
+
     fun setColorTheme(theme: AppColorTheme) {
         viewModelScope.launch {
             repository.setColorTheme(theme)
@@ -219,7 +225,7 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
                 _uiState.value = HomeUiState.Loading
             }
 
-            repository.getHomeFeed(provider)
+            repository.getHomeFeed(provider, forceRefresh = isRefresh)
                 .onSuccess { feed ->
                     if (feed.latestEpisodes.isEmpty() && feed.featured.isEmpty() && feed.recentAdded.isEmpty()) {
                         _uiState.value = HomeUiState.Error(

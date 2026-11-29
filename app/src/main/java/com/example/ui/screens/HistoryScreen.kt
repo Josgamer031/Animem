@@ -34,26 +34,39 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -86,7 +99,11 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.AnimeProvider
 import com.example.model.CloudSyncState
+import com.example.model.CustomAnimeCollection
+import com.example.model.DownloadStatus
 import com.example.model.FavoriteAnime
+import com.example.model.OfflineEpisodeDownload
+import com.example.model.OfflineStorageStats
 import com.example.model.ProfileWatchStats
 import com.example.model.WatchHistoryEntry
 import com.example.model.WatchStatus
@@ -114,19 +131,136 @@ fun HistoryScreen(
     val entries by viewModel.historyEntries.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val filteredFavorites by viewModel.filteredFavorites.collectAsStateWithLifecycle()
+    val collections by viewModel.collections.collectAsStateWithLifecycle()
     val selectedStatusFilter by viewModel.selectedStatusFilter.collectAsStateWithLifecycle()
+    val selectedCollectionId by viewModel.selectedCollectionId.collectAsStateWithLifecycle()
     val profileStats by viewModel.profileStats.collectAsStateWithLifecycle()
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    val downloads by viewModel.offlineDownloads.collectAsStateWithLifecycle()
+    val downloadsWifiOnly by viewModel.downloadsWifiOnly.collectAsStateWithLifecycle()
+    val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Historial, 1 = Mi Lista, 2 = Estadísticas
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Historial, 1 = Mi Lista, 2 = Descargas, 3 = Estadísticas
+    var showCreateCollectionDialog by rememberSaveable { mutableStateOf(false) }
+    var newCollectionName by rememberSaveable { mutableStateOf("") }
+    var collectionTargetFavorite by remember { mutableStateOf<FavoriteAnime?>(null) }
+
+    if (showCreateCollectionDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showCreateCollectionDialog = false
+                newCollectionName = ""
+            },
+            title = { Text(stringResource(R.string.collections_create_new), fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = newCollectionName,
+                    onValueChange = { if (it.length <= 36) newCollectionName = it },
+                    placeholder = { Text(stringResource(R.string.collections_name_placeholder)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.createCollection(newCollectionName)
+                        showCreateCollectionDialog = false
+                        newCollectionName = ""
+                    },
+                    enabled = newCollectionName.isNotBlank()
+                ) {
+                    Text(stringResource(R.string.collections_save))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showCreateCollectionDialog = false
+                        newCollectionName = ""
+                    }
+                ) {
+                    Text(stringResource(R.string.comments_cancel))
+                }
+            }
+        )
+    }
+
+    collectionTargetFavorite?.let { targetFav ->
+        val favKey = CustomAnimeCollection.buildAnimeKey(targetFav.providerId, targetFav.animeSlug)
+        AlertDialog(
+            onDismissRequest = { collectionTargetFavorite = null },
+            title = {
+                Text(
+                    text = "${stringResource(R.string.collections_title)} · ${targetFav.animeTitle}",
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (collections.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.collections_empty_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        collections.forEach { col ->
+                            val isMember = favKey in col.animeKeys
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        viewModel.toggleAnimeInCollection(col.id, targetFav.providerId, targetFav.animeSlug)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = isMember,
+                                    onCheckedChange = {
+                                        viewModel.toggleAnimeInCollection(col.id, targetFav.providerId, targetFav.animeSlug)
+                                    }
+                                )
+                                Text(
+                                    text = "${col.name} (${col.animeKeys.size})",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            collectionTargetFavorite = null
+                            showCreateCollectionDialog = true
+                        }
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.collections_create_new))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { collectionTargetFavorite = null }) {
+                    Text(stringResource(R.string.launch_done))
+                }
+            }
+        )
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Atmospheric Header + 3 Segmented Pill Tabs
+        // Atmospheric Header + 4 Segmented Pill Tabs
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -148,7 +282,8 @@ fun HistoryScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Image(
                         painter = painterResource(id = profileAvatarDrawable(activeProfile.avatarKey)),
@@ -163,32 +298,60 @@ fun HistoryScreen(
                             text = when (selectedTab) {
                                 0 -> stringResource(R.string.nav_history)
                                 1 -> stringResource(R.string.my_list_title)
+                                2 -> stringResource(R.string.downloads_tab_label)
                                 else -> stringResource(R.string.library_tab_stats)
                             },
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        val countSummary = when (selectedTab) {
+                            0 -> "${entries.size} episodios"
+                            1 -> "${favorites.size} en lista"
+                            2 -> "${downloads.count { it.status == DownloadStatus.COMPLETED }} listos · ${downloads.size} total"
+                            else -> "${profileStats.totalEpisodesWatched} vistos"
+                        }
                         Text(
-                            text = "Perfil: ${activeProfile.name}",
+                            text = "Perfil: ${activeProfile.name} · $countSummary",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                if (selectedTab == 0 && entries.isNotEmpty()) {
-                    TextButton(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.clearAll()
-                        },
-                        modifier = Modifier.testTag("history_clear_all")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.clear_history),
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                when {
+                    selectedTab == 0 && entries.isNotEmpty() -> {
+                        TextButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.clearAll()
+                            },
+                            modifier = Modifier.testTag("history_clear_all")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.clear_history),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    selectedTab == 2 && downloads.isNotEmpty() -> {
+                        TextButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.clearAllDownloads()
+                            },
+                            modifier = Modifier.testTag("downloads_clear_all")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.downloads_clear_all),
+                                color = Color(0xFF10B981)
+                            )
+                        }
                     }
                 }
             }
@@ -196,18 +359,25 @@ fun HistoryScreen(
             SlidingPillTabBar(
                 tabs = listOf(
                     SlidingTabItem(
-                        label = "Historial (${entries.size})",
+                        label = stringResource(R.string.nav_history),
                         icon = Icons.Rounded.History,
                         accentColor = MaterialTheme.colorScheme.primary,
                         selectedContentColor = Color.White,
                         testTag = "library_tab_history"
                     ),
                     SlidingTabItem(
-                        label = "Mi Lista (${favorites.size})",
+                        label = stringResource(R.string.my_list_title),
                         icon = Icons.Rounded.Favorite,
                         accentColor = MaterialTheme.colorScheme.secondary,
                         selectedContentColor = MaterialTheme.colorScheme.onSecondary,
                         testTag = "library_tab_mylist"
+                    ),
+                    SlidingTabItem(
+                        label = stringResource(R.string.downloads_tab_label),
+                        icon = Icons.Rounded.DownloadDone,
+                        accentColor = Color(0xFF10B981),
+                        selectedContentColor = Color.White,
+                        testTag = "library_tab_downloads"
                     ),
                     SlidingTabItem(
                         label = stringResource(R.string.library_tab_stats),
@@ -321,6 +491,64 @@ fun HistoryScreen(
                             }
                         }
 
+                        // Custom Collections Row
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { showCreateCollectionDialog = true },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text(stringResource(R.string.collections_create_new)) },
+                                    modifier = Modifier.testTag("mylist_create_collection")
+                                )
+                            }
+                            items(collections, key = { it.id }) { col ->
+                                val isSelected = selectedCollectionId == col.id
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { viewModel.selectCollectionFilter(col.id) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bookmarks,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    },
+                                    label = { Text("${col.name} (${col.animeKeys.size})") },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            IconButton(
+                                                onClick = { viewModel.deleteCollection(col.id) },
+                                                modifier = Modifier.size(20.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Eliminar colección",
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    } else null,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary,
+                                        selectedTrailingIconColor = MaterialTheme.colorScheme.onSecondary
+                                    ),
+                                    modifier = Modifier.testTag("mylist_collection_${col.id}")
+                                )
+                            }
+                        }
+
                         if (filteredFavorites.isEmpty()) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -331,7 +559,7 @@ fun HistoryScreen(
                                     subtitle = if (favorites.isEmpty()) {
                                         stringResource(R.string.empty_favorites_subtitle)
                                     } else {
-                                        "No hay animes marcados como ${selectedStatusFilter?.label.orEmpty()}."
+                                        "No hay animes con los filtros seleccionados."
                                     }
                                 )
                             }
@@ -355,6 +583,9 @@ fun HistoryScreen(
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 viewModel.updateFavoriteStatus(fav.animeSlug, fav.providerId, newStatus)
                                             },
+                                            onManageCollections = {
+                                                collectionTargetFavorite = fav
+                                            },
                                             onRemove = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 viewModel.removeFavorite(fav.animeSlug, fav.providerId)
@@ -366,6 +597,43 @@ fun HistoryScreen(
                             }
                         }
                     }
+                }
+
+                2 -> {
+                    DownloadsTab(
+                        downloads = downloads,
+                        wifiOnly = downloadsWifiOnly,
+                        storageStats = storageStats,
+                        onToggleWifiOnly = { enabled ->
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.setDownloadsWifiOnly(enabled)
+                        },
+                        onClearFailed = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.clearFailedDownloads()
+                        },
+                        onPlayEpisode = { item ->
+                            onPlayEpisode(
+                                item.animeSlug,
+                                item.episodeNumber,
+                                item.animeTitle,
+                                item.coverUrl,
+                                item.providerId,
+                                item.episodeUrl
+                            )
+                        },
+                        onOpenDetail = { item ->
+                            onOpenAnime(item.animeSlug, item.providerId)
+                        },
+                        onRetry = { item ->
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.retryDownload(item.id)
+                        },
+                        onRemove = { item ->
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.removeDownload(item.id)
+                        }
+                    )
                 }
 
                 else -> {
@@ -736,6 +1004,7 @@ private fun FavoriteGridItem(
     favorite: FavoriteAnime,
     onClick: () -> Unit,
     onChangeStatus: (WatchStatus) -> Unit,
+    onManageCollections: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -804,6 +1073,15 @@ private fun FavoriteGridItem(
                         }
                     )
                 }
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.collections_title)) },
+                    leadingIcon = { Icon(Icons.Rounded.Bookmarks, contentDescription = null) },
+                    onClick = {
+                        statusMenuExpanded = false
+                        onManageCollections()
+                    }
+                )
             }
         }
 
@@ -959,5 +1237,442 @@ private fun HistoryEntryCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadsTab(
+    downloads: List<OfflineEpisodeDownload>,
+    wifiOnly: Boolean,
+    storageStats: OfflineStorageStats,
+    onToggleWifiOnly: (Boolean) -> Unit,
+    onClearFailed: () -> Unit,
+    onPlayEpisode: (OfflineEpisodeDownload) -> Unit,
+    onOpenDetail: (OfflineEpisodeDownload) -> Unit,
+    onRetry: (OfflineEpisodeDownload) -> Unit,
+    onRemove: (OfflineEpisodeDownload) -> Unit
+) {
+    val completedCount = remember(downloads) {
+        downloads.count { it.status == DownloadStatus.COMPLETED }
+    }
+    val failedOrPausedCount = remember(downloads) {
+        downloads.count { it.status == DownloadStatus.FAILED || it.status == DownloadStatus.PAUSED }
+    }
+    val totalCachedBytes = remember(downloads, storageStats.cachedBytes) {
+        val reported = downloads.sumOf {
+            maxOf(it.downloadedBytes, if (it.status == DownloadStatus.COMPLETED) it.totalBytes else 0L)
+        }
+        maxOf(reported, storageStats.cachedBytes)
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("downloads_tab_list")
+    ) {
+        item {
+            Surface(
+                color = Color(0xFF10B981).copy(alpha = 0.11f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.32f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OfflinePin,
+                                contentDescription = null,
+                                tint = Color(0xFF10B981),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "$completedCount de ${downloads.size} listos sin conexión",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (totalCachedBytes > 0L) {
+                            Text(
+                                text = formatDownloadBytes(totalCachedBytes),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF10B981)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        FilterChip(
+                            selected = wifiOnly,
+                            onClick = { onToggleWifiOnly(!wifiOnly) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (wifiOnly) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.downloads_wifi_only_chip)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFF10B981),
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("downloads_wifi_only_chip")
+                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (storageStats.freeDeviceBytes > 0L) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.downloads_free_space,
+                                        formatDownloadBytes(storageStats.freeDeviceBytes)
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (failedOrPausedCount > 0) {
+                                TextButton(
+                                    onClick = onClearFailed,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("downloads_clear_failed")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.downloads_clear_failed),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (downloads.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillParentMaxHeight(0.75f)
+                        .fillMaxWidth()
+                        .testTag("downloads_empty_view"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyStateView(
+                        title = stringResource(R.string.downloads_empty_title),
+                        subtitle = stringResource(R.string.downloads_empty_subtitle)
+                    )
+                }
+            }
+        } else {
+            itemsIndexed(
+                items = downloads,
+                key = { _, it -> it.id }
+            ) { index, item ->
+                StaggeredReveal(index = index, maxStaggerItems = 7) {
+                    DownloadEpisodeCard(
+                        download = item,
+                        onPlay = { onPlayEpisode(item) },
+                        onOpenDetail = { onOpenDetail(item) },
+                        onRetry = { onRetry(item) },
+                        onRemove = { onRemove(item) },
+                        modifier = Modifier.animateItem()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadEpisodeCard(
+    download: OfflineEpisodeDownload,
+    onPlay: () -> Unit,
+    onOpenDetail: () -> Unit,
+    onRetry: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isCompleted = download.status == DownloadStatus.COMPLETED
+    val isActive = download.status == DownloadStatus.DOWNLOADING ||
+        download.status == DownloadStatus.QUEUED ||
+        download.status == DownloadStatus.RESOLVING
+    val isFailed = download.status == DownloadStatus.FAILED
+    val emerald = Color(0xFF10B981)
+    val provider = AnimeProvider.fromId(download.providerId)
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        border = if (isCompleted) {
+            BorderStroke(1.dp, emerald.copy(alpha = 0.35f))
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .tvFocusHighlight(shape = MaterialTheme.shapes.medium)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable {
+                if (isCompleted) onPlay() else onOpenDetail()
+            }
+            .testTag("download_item_${download.animeSlug}_${download.episodeNumber}")
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(64.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenDetail)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (download.coverUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = download.coverUrl,
+                        contentDescription = stringResource(R.string.cd_poster, download.animeTitle),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = download.animeTitle.ifBlank { download.animeSlug },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Episodio ${download.episodeNumber}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isCompleted) emerald else MaterialTheme.colorScheme.primary
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = provider.badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                when (download.status) {
+                    DownloadStatus.COMPLETED -> {
+                        val sizeText = formatDownloadBytes(
+                            download.downloadedBytes.coerceAtLeast(download.totalBytes)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OfflinePin,
+                                contentDescription = null,
+                                tint = emerald,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (download.downloadedBytes > 0L || download.totalBytes > 0L) {
+                                    "${stringResource(R.string.downloads_ready_offline)} · $sizeText"
+                                } else {
+                                    stringResource(R.string.downloads_ready_offline)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = emerald,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    DownloadStatus.DOWNLOADING -> {
+                        val progress = (download.progressPercent / 100f).coerceIn(0f, 1f)
+                        val bytesLabel = if (download.downloadedBytes > 0L) {
+                            " · ${formatDownloadBytes(download.downloadedBytes)}"
+                        } else {
+                            ""
+                        }
+                        Text(
+                            text = "Descargando ${download.progressPercent}%$bytesLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                        )
+                    }
+
+                    DownloadStatus.RESOLVING -> {
+                        Text(
+                            text = stringResource(R.string.downloads_resolving),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LinearProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                        )
+                    }
+
+                    DownloadStatus.QUEUED -> {
+                        Text(
+                            text = stringResource(R.string.downloads_queued),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LinearProgressIndicator(
+                            color = MaterialTheme.colorScheme.secondary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                        )
+                    }
+
+                    DownloadStatus.FAILED -> {
+                        Text(
+                            text = download.errorMessage?.takeIf { it.isNotBlank() }
+                                ?: stringResource(R.string.downloads_failed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    DownloadStatus.PAUSED -> {
+                        Text(
+                            text = "Pausado · ${download.progressPercent}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            if (isCompleted) {
+                IconButton(
+                    onClick = onPlay,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("download_play_${download.animeSlug}_${download.episodeNumber}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(R.string.hero_watch_now),
+                        tint = emerald
+                    )
+                }
+            } else if (isFailed || download.status == DownloadStatus.PAUSED) {
+                IconButton(
+                    onClick = onRetry,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("download_retry_${download.animeSlug}_${download.episodeNumber}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.downloads_action_retry),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("download_delete_${download.animeSlug}_${download.episodeNumber}")
+            ) {
+                Icon(
+                    imageVector = if (isActive) Icons.Rounded.Close else Icons.Rounded.DeleteOutline,
+                    contentDescription = if (isActive) {
+                        stringResource(R.string.downloads_action_cancel)
+                    } else {
+                        stringResource(R.string.downloads_action_delete)
+                    },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private fun formatDownloadBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) {
+        String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+    } else if (mb >= 1.0) {
+        String.format(java.util.Locale.US, "%.1f MB", mb)
+    } else {
+        "${(bytes / 1024L).coerceAtLeast(1L)} KB"
     }
 }

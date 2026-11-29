@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.model.AnimeProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -87,28 +88,34 @@ fun posterSharedKey(providerId: String, slug: String): String =
 fun StaggeredReveal(
     index: Int,
     modifier: Modifier = Modifier,
-    maxStaggerItems: Int = 8,
+    maxStaggerItems: Int = 6,
     content: @Composable () -> Unit
 ) {
+    if (index >= maxStaggerItems) {
+        if (modifier == Modifier) {
+            content()
+        } else {
+            Box(modifier = modifier) { content() }
+        }
+        return
+    }
+
     val alphaAnim = remember { Animatable(0f) }
-    val offsetYAnim = remember { Animatable(22f) }
+    val offsetYAnim = remember { Animatable(14f) }
 
     LaunchedEffect(Unit) {
-        val delayMs = (index.coerceIn(0, maxStaggerItems) * 32L)
+        val delayMs = (index.coerceIn(0, maxStaggerItems) * 20L)
         if (delayMs > 0L) delay(delayMs)
         launch {
             alphaAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
             )
         }
         launch {
             offsetYAnim.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = 0.84f,
-                    stiffness = Spring.StiffnessMediumLow
-                )
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
             )
         }
     }
@@ -124,19 +131,7 @@ fun StaggeredReveal(
 }
 
 @Composable
-fun rememberPulseGlowFraction(): Float {
-    val transition = rememberInfiniteTransition(label = "cta_pulse_glow")
-    val value by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "cta_pulse_alpha"
-    )
-    return value
-}
+fun rememberPulseGlowFraction(): Float = 0.78f
 
 @Composable
 fun AnimatedProviderSwitcher(
@@ -285,13 +280,14 @@ fun SlidingPillTabBar(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
         modifier = modifier
             .fillMaxWidth()
-            .height(46.dp)
+            .height(48.dp)
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(4.dp)
         ) {
+            val isDenseFourTab = tabs.size >= 4 && maxWidth < 400.dp
             val tabWidth = maxWidth / tabs.size
             val offset by animateDpAsState(
                 targetValue = tabWidth * safeIndex,
@@ -334,6 +330,7 @@ fun SlidingPillTabBar(
                                     onSelectTab(index)
                                 }
                             }
+                            .padding(horizontal = if (isDenseFourTab) 3.dp else 6.dp)
                             .testTag(tab.testTag),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -342,15 +339,23 @@ fun SlidingPillTabBar(
                             imageVector = tab.icon,
                             contentDescription = null,
                             tint = labelColor,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(if (isDenseFourTab) 14.dp else 16.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(if (isDenseFourTab) 3.dp else 5.dp))
                         Text(
                             text = tab.label,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = if (isDenseFourTab) {
+                                MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    letterSpacing = (-0.2).sp
+                                )
+                            } else {
+                                MaterialTheme.typography.labelMedium
+                            },
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = labelColor,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

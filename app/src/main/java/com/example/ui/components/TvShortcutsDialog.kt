@@ -1,10 +1,6 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,19 +35,22 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusEventModifierNode
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -63,43 +62,77 @@ import com.example.R
 import com.example.model.DeviceMode
 
 /**
- * Adds smooth D-Pad / TV remote focus scale and glowing border ring on focusable items.
+ * Adds lightweight D-Pad / TV remote focus scale and glowing border ring on focusable items
+ * with zero per-item recomposition or layout invalidation.
  */
 fun Modifier.tvFocusHighlight(
     shape: Shape = RoundedCornerShape(16.dp),
-    focusedScale: Float = 1.04f
-): Modifier = composed {
-    var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) focusedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "tv_focus_scale"
+    focusedScale: Float = 1.03f,
+    primaryColor: Color = Color(0xFF8B5CF6),
+    secondaryColor: Color = Color(0xFF00E5FF)
+): Modifier = this.then(
+    TvFocusHighlightElement(
+        shape = shape,
+        focusedScale = focusedScale,
+        primaryColor = primaryColor,
+        secondaryColor = secondaryColor
     )
-    this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+)
+
+private data class TvFocusHighlightElement(
+    val shape: Shape,
+    val focusedScale: Float,
+    val primaryColor: Color,
+    val secondaryColor: Color
+) : ModifierNodeElement<TvFocusHighlightNode>() {
+    override fun create() = TvFocusHighlightNode(shape, focusedScale, primaryColor, secondaryColor)
+
+    override fun update(node: TvFocusHighlightNode) {
+        node.shape = shape
+        node.focusedScale = focusedScale
+        node.primaryColor = primaryColor
+        node.secondaryColor = secondaryColor
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "tvFocusHighlight"
+        properties["shape"] = shape
+        properties["focusedScale"] = focusedScale
+    }
+}
+
+private class TvFocusHighlightNode(
+    var shape: Shape,
+    var focusedScale: Float,
+    var primaryColor: Color,
+    var secondaryColor: Color
+) : Modifier.Node(), FocusEventModifierNode, DrawModifierNode {
+    private var isFocused = false
+
+    override fun onFocusEvent(focusState: FocusState) {
+        val nowFocused = focusState.isFocused
+        if (isFocused != nowFocused) {
+            isFocused = nowFocused
+            invalidateDraw()
         }
-        .onFocusChanged { isFocused = it.isFocused }
-        .then(
-            if (isFocused) {
-                Modifier.border(
-                    width = 2.5.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.secondary,
-                            MaterialTheme.colorScheme.primary
-                        )
-                    ),
-                    shape = shape
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (isFocused) {
+            scale(scale = focusedScale, pivot = center) {
+                this@draw.drawContent()
+                val strokePx = 2.5.dp.toPx()
+                val outline = shape.createOutline(size, layoutDirection, this)
+                drawOutline(
+                    outline = outline,
+                    brush = Brush.linearGradient(listOf(secondaryColor, primaryColor)),
+                    style = Stroke(width = strokePx)
                 )
-            } else {
-                Modifier
             }
-        )
+        } else {
+            drawContent()
+        }
+    }
 }
 
 data class TvShortcutSpec(

@@ -30,7 +30,7 @@ data class CoverPalette(
 )
 
 private object CoverPaletteCache {
-    val cache = LruCache<String, Int>(64)
+    val cache = LruCache<String, Int>(96)
 }
 
 @Composable
@@ -53,7 +53,7 @@ fun rememberCoverPalette(
         }
         val cached = CoverPaletteCache.cache.get(imageUrl)
         if (cached != null) {
-            targetArgb = cached
+            if (targetArgb != cached) targetArgb = cached
             return@LaunchedEffect
         }
         val extracted = withContext(Dispatchers.Default) {
@@ -61,7 +61,7 @@ fun rememberCoverPalette(
                 val request = ImageRequest.Builder(context)
                     .data(imageUrl)
                     .allowHardware(false)
-                    .size(48)
+                    .size(32)
                     .build()
                 val result = Coil.imageLoader(context).execute(request)
                 val drawable = (result as? SuccessResult)?.drawable ?: return@runCatching null
@@ -71,8 +71,8 @@ fun rememberCoverPalette(
                         (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || rawBitmap.config != Bitmap.Config.HARDWARE) -> rawBitmap
                     rawBitmap != null && !rawBitmap.isRecycled ->
                         rawBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                            ?: drawable.toBitmap(width = 32, height = 32, config = Bitmap.Config.ARGB_8888)
-                    else -> drawable.toBitmap(width = 32, height = 32, config = Bitmap.Config.ARGB_8888)
+                            ?: drawable.toBitmap(width = 24, height = 24, config = Bitmap.Config.ARGB_8888)
+                    else -> drawable.toBitmap(width = 24, height = 24, config = Bitmap.Config.ARGB_8888)
                 }
                 extractVibrantAccentArgb(bitmap)
             }.getOrNull()
@@ -87,12 +87,12 @@ fun rememberCoverPalette(
 
     val animatedVibrant by animateColorAsState(
         targetValue = Color(targetArgb),
-        animationSpec = tween(durationMillis = 480),
+        animationSpec = tween(durationMillis = 260),
         label = "cover_palette_vibrant"
     )
     val animatedGlow by animateColorAsState(
         targetValue = Color(targetArgb).copy(alpha = 0.26f),
-        animationSpec = tween(durationMillis = 480),
+        animationSpec = tween(durationMillis = 260),
         label = "cover_palette_glow"
     )
 

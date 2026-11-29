@@ -6,6 +6,7 @@ import com.example.data.CloudflareBlockedException
 import com.example.data.JkAnimeRepository
 import com.example.model.AnimeProvider
 import com.example.model.EpisodeItem
+import com.example.model.OfflineEpisodeDownload
 import com.example.model.ResolvedVideo
 import com.example.model.UserPreferences
 import com.example.model.VideoServer
@@ -14,14 +15,19 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
 enum class ServerPlaybackSupport {
@@ -84,6 +90,40 @@ class PlayerViewModel(
                 SharingStarted.WhileSubscribed(5_000),
                 UserPreferences()
             )
+
+    val currentDownload: StateFlow<OfflineEpisodeDownload?> = combine(
+        uiState,
+        repository.offlineDownloadManager?.downloadsFlow ?: flowOf(emptyList())
+    ) { state, downloads ->
+        val id = OfflineEpisodeDownload.buildId(state.provider.id, state.slug, state.episodeNumber)
+        downloads.firstOrNull { it.id == id }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        null
+    )
+
+    fun downloadCurrentEpisode() {
+        val state = _uiState.value
+        repository.offlineDownloadManager?.enqueueDownload(
+            animeSlug = state.slug,
+            animeTitle = state.animeTitle,
+            coverUrl = state.coverUrl,
+            episodeNumber = state.episodeNumber,
+            episodeUrl = state.episodeUrl,
+            provider = state.provider
+        )
+    }
+
+    fun retryCurrentDownload() {
+        val id = currentDownload.value?.id ?: return
+        repository.offlineDownloadManager?.retryDownload(id)
+    }
+
+    fun removeCurrentDownload() {
+        val id = currentDownload.value?.id ?: return
+        repository.offlineDownloadManager?.removeDownload(id)
+    }
 
     private var loadJob: Job? = null
     private var resolveJob: Job? = null
@@ -193,6 +233,51 @@ class PlayerViewModel(
 
             val knownHasNext = _uiState.value.episodes.any { it.number > episodeNumber }
 
+            // Play from cached SimpleCache offline download immediately if completed
+            val offlineDownload = repository.offlineDownloadManager
+                ?.getPlayableOfflineDownload(slug, episodeNumber, provider.id)
+            if (offlineDownload != null) {
+                val offlineKey = offlineDownload.streamUrl
+                val offlineServer = VideoServer(
+                    name = "Descarga Offline",
+                    rawUrl = offlineDownload.streamUrl,
+                    decodedEmbedUrl = offlineDownload.streamUrl,
+                    isInternalJkPlayer = true
+                )
+                val offlineResolved = ResolvedVideo(
+                    serverName = "Descarga Offline",
+                    streamUrl = offlineDownload.streamUrl,
+                    embedUrl = offlineDownload.episodeUrl.ifBlank { offlineDownload.streamUrl },
+                    isDirectStream = true,
+                    headers = offlineDownload.headers,
+                    usedWebSniff = false,
+                    isHls = offlineDownload.isHls,
+                    offlineCacheKey = offlineDownload.id
+                )
+                allCandidateServers = listOf(offlineServer)
+                resolvedCache[offlineKey] = offlineResolved
+                _uiState.update {
+                    it.copy(
+                        episodeNumber = episodeNumber,
+                        episodeUrl = offlineDownload.episodeUrl.ifBlank { resolvedEpUrl },
+                        animeTitle = it.animeTitle.ifBlank { offlineDownload.animeTitle },
+                        coverUrl = it.coverUrl.ifBlank { offlineDownload.coverUrl },
+                        hasNextEpisode = knownHasNext,
+                        isLoadingServers = false,
+                        isResolvingStream = false,
+                        servers = listOf(offlineServer),
+                        serverSupportMap = mapOf(offlineKey to ServerPlaybackSupport.NATIVE_STREAM),
+                        selectedServerUrl = offlineKey,
+                        selectedServerIndex = 0,
+                        resolvedVideo = offlineResolved,
+                        resumePositionMs = savedEntry?.positionMs ?: 0L,
+                        errorMessage = null,
+                        blockedUrl = null
+                    )
+                }
+                return@launch
+            }
+
             _uiState.update {
                 it.copy(
                     episodeNumber = episodeNumber,
@@ -293,25 +378,33 @@ class PlayerViewModel(
         val epUrl = _uiState.value.episodeUrl
 
         probeJob = viewModelScope.launch {
-            // Phase 1: Fast parallel HTTP extraction for instant native servers
+            // Give ExoPlayer ~1.8s of clean bandwidth to buffer initial playback before probing alternatives
+            delay(1_800L)
+            if (_uiState.value.episodeNumber != episodeNumber) return@launch
+
+            val probeSemaphore = Semaphore(3)
+            // Phase 1: Throttled parallel HTTP extraction for instant native servers
             coroutineScope {
                 candidates.map { server ->
                     async {
-                        val key = serverKey(server)
-                        val resolved = withTimeoutOrNull(6_000L) {
-                            repository.resolveServerVideo(
-                                server = server,
-                                slug = slug,
-                                episodeNumber = episodeNumber,
-                                provider = provider,
-                                episodeUrl = epUrl,
-                                allowWebSniff = false,
-                                forceWebSniff = false
-                            ).getOrNull()
-                        }
-                        if (resolved != null && resolved.isDirectStream && !resolved.streamUrl.isNullOrBlank()) {
-                            resolvedCache[key] = resolved
-                            updateServerSupport(episodeNumber, key, ServerPlaybackSupport.NATIVE_STREAM)
+                        probeSemaphore.withPermit {
+                            if (_uiState.value.episodeNumber != episodeNumber) return@withPermit
+                            val key = serverKey(server)
+                            val resolved = withTimeoutOrNull(6_000L) {
+                                repository.resolveServerVideo(
+                                    server = server,
+                                    slug = slug,
+                                    episodeNumber = episodeNumber,
+                                    provider = provider,
+                                    episodeUrl = epUrl,
+                                    allowWebSniff = false,
+                                    forceWebSniff = false
+                                ).getOrNull()
+                            }
+                            if (resolved != null && resolved.isDirectStream && !resolved.streamUrl.isNullOrBlank()) {
+                                resolvedCache[key] = resolved
+                                updateServerSupport(episodeNumber, key, ServerPlaybackSupport.NATIVE_STREAM)
+                            }
                         }
                     }
                 }.awaitAll()
@@ -493,10 +586,6 @@ class PlayerViewModel(
                 forceWebSniff = forceWebSniff
             ).getOrNull()
 
-            if (triggerBackgroundProbe && (probeJob == null || probeJob?.isActive != true)) {
-                probeRemainingServers(allCandidateServers, state.slug, state.episodeNumber, key)
-            }
-
             val hasDirect = resolved != null && resolved.isDirectStream && !resolved.streamUrl.isNullOrBlank()
             if (hasDirect && resolved != null) {
                 resolvedCache[key] = resolved
@@ -511,10 +600,16 @@ class PlayerViewModel(
                         errorMessage = null
                     )
                 }
+                if (triggerBackgroundProbe && (probeJob == null || probeJob?.isActive != true)) {
+                    probeRemainingServers(allCandidateServers, state.slug, state.episodeNumber, key)
+                }
             } else {
                 // Strictly native playback: mark unavailable & auto-advance to another server if possible
                 failedServers.add(key)
                 updateServerSupport(state.episodeNumber, key, ServerPlaybackSupport.UNAVAILABLE)
+                if (triggerBackgroundProbe && (probeJob == null || probeJob?.isActive != true)) {
+                    probeRemainingServers(allCandidateServers, state.slug, state.episodeNumber, key)
+                }
                 val latest = _uiState.value
                 val nextServer = latest.servers.firstOrNull { serverKey(it) !in failedServers }
                 if (nextServer != null) {
@@ -575,33 +670,38 @@ class PlayerViewModel(
         servers: List<VideoServer>,
         provider: AnimeProvider
     ): List<VideoServer> {
-        if (provider == AnimeProvider.JKANIME) {
-            val desuMatches = servers.filter { server ->
-                server.name.contains("desu", ignoreCase = true) ||
-                    server.decodedEmbedUrl.contains("um2.php", ignoreCase = true) ||
-                    server.decodedEmbedUrl.contains("um.php", ignoreCase = true) ||
-                    server.decodedEmbedUrl.contains("desu", ignoreCase = true)
-            }
-            if (desuMatches.isNotEmpty()) {
-                val namedDesu = desuMatches.filter {
-                    it.name.contains("desu", ignoreCase = true) ||
-                        it.decodedEmbedUrl.contains("desu", ignoreCase = true)
-                }
-                return (namedDesu.ifEmpty { desuMatches }).take(1)
-            }
-            // Fallback: keep top native-extractable hosts if Desu isn't listed on an anime
-            val priority = listOf("streamwish", "filemoon", "voe", "vidhide", "mp4upload", "mixdrop")
-            return servers.sortedBy { server ->
-                val lower = server.name.lowercase()
-                val idx = priority.indexOfFirst { lower.contains(it) }
-                if (idx >= 0) idx else priority.size
-            }
+        val priority = if (provider == AnimeProvider.JKANIME) {
+            listOf(
+                "desu",
+                "um2.php",
+                "um.php",
+                "streamwish",
+                "ok.ru",
+                "okru",
+                "filemoon",
+                "voe",
+                "vidhide",
+                "mp4upload",
+                "mixdrop",
+                "dood",
+                "streamtape"
+            )
+        } else {
+            listOf(
+                "streamwish",
+                "ok.ru",
+                "okru",
+                "filemoon",
+                "voe",
+                "vidhide",
+                "mp4upload",
+                "mixdrop",
+                "dood",
+                "streamtape"
+            )
         }
-
-        // Latanime: prioritize native-extractable hosts first; web-only ones get filtered out automatically
-        val priority = listOf("streamwish", "ok.ru", "filemoon", "voe", "vidhide", "mp4upload", "mixdrop", "dood", "streamtape")
         return servers.sortedBy { server ->
-            val lower = server.name.lowercase()
+            val lower = "${server.name} ${server.decodedEmbedUrl}".lowercase()
             val idx = priority.indexOfFirst { lower.contains(it) }
             if (idx >= 0) idx else priority.size
         }

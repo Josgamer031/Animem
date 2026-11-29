@@ -66,6 +66,7 @@ class CloudflareWebBridge(
         }
 
         return try {
+            com.example.WebViewCacheSanitizer.prepare(context)
             WebView(context).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,

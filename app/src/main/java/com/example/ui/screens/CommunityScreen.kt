@@ -1,11 +1,13 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,65 +25,138 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
+import com.example.model.AnimeProvider
 import com.example.model.CommunityPost
+import com.example.model.CommunityReply
+import com.example.model.CommunityTopic
+import com.example.model.UserProfile
+import com.example.ui.components.EmptyStateView
+import com.example.ui.components.GoogleAuthUiHelper
+import com.example.ui.components.GoogleSignInOutcome
+import com.example.ui.components.StaggeredReveal
+import com.example.ui.components.profileAvatarDrawable
+import com.example.ui.viewmodel.CommunityAnimeSuggestion
+import com.example.ui.viewmodel.CommunityFeedState
 import com.example.ui.viewmodel.CommunityViewModel
+import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CommunityScreen(
     viewModel: CommunityViewModel,
     onOpenAnimeDetail: (slug: String, providerId: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val posts by viewModel.posts.collectAsStateWithLifecycle()
-    val currentUser = viewModel.currentUser
-    var newPostContent by remember { mutableStateOf("") }
-    var animeRecommendationTag by remember { mutableStateOf("") }
+    val feedState by viewModel.feedState.collectAsStateWithLifecycle()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
+    val selectedTopic by viewModel.selectedTopic.collectAsStateWithLifecycle()
+    val onlyActivityFilter by viewModel.onlyActivityFilter.collectAsStateWithLifecycle()
+    val unreadActivityPostIds by viewModel.unreadActivityPostIds.collectAsStateWithLifecycle()
+    val mentionedPostIds by viewModel.mentionedPostIds.collectAsStateWithLifecycle()
+    val animeSuggestions by viewModel.animeSuggestions.collectAsStateWithLifecycle()
+    val isSubmittingPost by viewModel.isSubmittingPost.collectAsStateWithLifecycle()
+    val submittingReplyPostId by viewModel.submittingReplyPostId.collectAsStateWithLifecycle()
+    val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
+    val expandedPostIds by viewModel.expandedPostIds.collectAsStateWithLifecycle()
+    val repliesByPost by viewModel.repliesByPost.collectAsStateWithLifecycle()
+    val loadingRepliesPostIds by viewModel.loadingRepliesPostIds.collectAsStateWithLifecycle()
 
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    var composerExpanded by rememberSaveable { mutableStateOf(true) }
+    var composerTopic by remember { mutableStateOf(CommunityTopic.RECOMMENDATION) }
+    var newPostContent by rememberSaveable { mutableStateOf("") }
+    var customAnimeTitle by rememberSaveable { mutableStateOf("") }
+    var selectedSuggestion by remember { mutableStateOf<CommunityAnimeSuggestion?>(null) }
+
+    var isSigningIn by remember { mutableStateOf(false) }
+    var signInError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(actionMessage) {
+        if (actionMessage != null) {
+            delay(3_200L)
+            viewModel.clearActionMessage()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -89,207 +164,722 @@ fun CommunityScreen(
             .background(MaterialTheme.colorScheme.background)
             .imePadding()
     ) {
-        // Top App Bar Header
-        Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-            tonalElevation = 3.dp,
-            shadowElevation = 2.dp
+        // Atmospheric Community Header
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            MaterialTheme.colorScheme.background
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Surface(
-                        shape = CircleShape,
-                        color = primaryColor.copy(alpha = 0.15f),
-                        modifier = Modifier.size(42.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Forum,
                                 contentDescription = null,
-                                tint = primaryColor,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.community_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = stringResource(R.string.community_subtitle),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (currentUser != null) {
+                    TextButton(
+                        onClick = { composerExpanded = !composerExpanded },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("community_toggle_composer")
+                    ) {
+                        Text(
+                            text = if (composerExpanded) "Ocultar" else "Publicar",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            if (currentUser != null) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item {
+                        FilterChip(
+                            selected = selectedTopic == null && !onlyActivityFilter,
+                            onClick = { viewModel.selectTopic(null) },
+                            label = { Text("Todo") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("community_filter_all")
+                        )
+                    }
+                    item {
+                        val unreadCount = unreadActivityPostIds.size
+                        FilterChip(
+                            selected = onlyActivityFilter,
+                            onClick = { viewModel.toggleOnlyActivityFilter() },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    if (unreadCount > 0) {
+                                        "${stringResource(R.string.community_filter_activity)} ($unreadCount)"
+                                    } else {
+                                        stringResource(R.string.community_filter_activity)
+                                    }
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            modifier = Modifier.testTag("community_filter_activity")
+                        )
+                    }
+                    items(CommunityTopic.entries) { topic ->
+                        val selected = selectedTopic == topic && !onlyActivityFilter
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.selectTopic(if (selected) null else topic) },
+                            label = { Text(topic.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = topicAccentColor(topic),
+                                selectedLabelColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("community_filter_${topic.id.lowercase()}")
                         )
                     }
                 }
             }
         }
 
-        LazyColumn(
+        // Action toast/feedback banner
+        AnimatedVisibility(
+            visible = actionMessage != null,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            actionMessage?.let { (isError, msg) ->
+                Surface(
+                    color = if (isError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = viewModel::clearActionMessage,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cerrar aviso",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentAlignment = Alignment.TopCenter
         ) {
-            // Post creation card
-            item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = primaryColor.copy(alpha = 0.2f),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = (currentUser?.displayName ?: currentUser?.email ?: "O").take(1).uppercase(),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = primaryColor
-                                    )
+            when (val state = feedState) {
+                CommunityFeedState.SignedOut -> {
+                    CommunitySignedOutView(
+                        isSigningIn = isSigningIn,
+                        errorMessage = signInError,
+                        onSignInClick = {
+                            if (isSigningIn) return@CommunitySignedOutView
+                            isSigningIn = true
+                            signInError = null
+                            scope.launch {
+                                when (val res = GoogleAuthUiHelper.signInInteractive(context, credentialManager)) {
+                                    is GoogleSignInOutcome.Success -> {
+                                        isSigningIn = false
+                                    }
+                                    is GoogleSignInOutcome.Cancelled -> {
+                                        isSigningIn = false
+                                    }
+                                    is GoogleSignInOutcome.Error -> {
+                                        isSigningIn = false
+                                        signInError = res.message
+                                    }
                                 }
                             }
-                            Column {
-                                Text(
-                                    text = currentUser?.displayName ?: currentUser?.email?.substringBefore("@") ?: "Otaku Fans",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (currentUser != null) "Conectado con Google" else "Publicando como invitado",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (currentUser != null) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier
+                            .widthIn(max = 600.dp)
+                            .fillMaxSize()
+                    )
+                }
+
+                CommunityFeedState.Unavailable -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EmptyStateView(
+                            title = "Comunidad no disponible",
+                            subtitle = "Conéctate a la red para acceder a la comunidad de KitsuneStream."
+                        )
+                    }
+                }
+
+                CommunityFeedState.Loading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = "Cargando publicaciones…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                is CommunityFeedState.Error -> {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = viewModel::retryFeed,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.retry))
+                            }
+                        }
+                    }
+                }
+
+                is CommunityFeedState.Ready -> {
+                    val posts = state.posts
+                    LazyColumn(
+                        modifier = Modifier
+                            .widthIn(max = 720.dp)
+                            .fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        if (composerExpanded && currentUser != null) {
+                            item(key = "community_composer") {
+                                CommunityPostComposerCard(
+                                    currentUser = currentUser,
+                                    activeProfile = activeProfile,
+                                    selectedTopic = composerTopic,
+                                    onSelectTopic = { composerTopic = it },
+                                    content = newPostContent,
+                                    onContentChange = { if (it.length <= 800) newPostContent = it },
+                                    suggestions = animeSuggestions,
+                                    selectedSuggestion = selectedSuggestion,
+                                    onSelectSuggestion = { sugg ->
+                                        selectedSuggestion = if (selectedSuggestion == sugg) null else sugg
+                                        if (sugg != null) customAnimeTitle = ""
+                                    },
+                                    customAnimeTitle = customAnimeTitle,
+                                    onCustomAnimeTitleChange = {
+                                        customAnimeTitle = it
+                                        if (it.isNotBlank()) selectedSuggestion = null
+                                    },
+                                    isSubmitting = isSubmittingPost,
+                                    onSubmit = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val finalSlug = selectedSuggestion?.slug.orEmpty()
+                                        val finalTitle = selectedSuggestion?.title
+                                            ?: customAnimeTitle.trim()
+                                        val finalProvider = selectedSuggestion?.providerId
+                                            ?: AnimeProvider.JKANIME.id
+                                        viewModel.createPost(
+                                            topic = composerTopic,
+                                            content = newPostContent,
+                                            animeSlug = finalSlug,
+                                            animeTitle = finalTitle,
+                                            providerId = finalProvider,
+                                            onSuccess = {
+                                                newPostContent = ""
+                                                customAnimeTitle = ""
+                                                selectedSuggestion = null
+                                            }
+                                        )
+                                    }
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        OutlinedTextField(
-                            value = newPostContent,
-                            onValueChange = { newPostContent = it },
-                            placeholder = { Text(stringResource(R.string.community_post_placeholder)) },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = primaryColor,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 100.dp)
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedTextField(
-                            value = animeRecommendationTag,
-                            onValueChange = { animeRecommendationTag = it },
-                            placeholder = { Text("Anime recomendado o mención (opcional)...") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalOffer,
-                                    contentDescription = null,
-                                    tint = secondaryColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = {
-                                    if (newPostContent.isNotBlank()) {
-                                        viewModel.createPost(
-                                            content = newPostContent,
-                                            animeTitle = animeRecommendationTag
+                        if (posts.isEmpty()) {
+                            item(key = "community_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(28.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(34.dp)
                                         )
-                                        newPostContent = ""
-                                        animeRecommendationTag = ""
+                                        Text(
+                                            text = if (selectedTopic != null) {
+                                                "No hay publicaciones en ${selectedTopic?.label.orEmpty()} todavía."
+                                            } else {
+                                                stringResource(R.string.community_empty)
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center
+                                        )
                                     }
-                                },
-                                enabled = newPostContent.isNotBlank(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Send,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.community_post_btn),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
+                                val isExpanded = post.id in expandedPostIds
+                                val replies = repliesByPost[post.id].orEmpty()
+                                val isLoadingReplies = post.id in loadingRepliesPostIds
+                                StaggeredReveal(index = index, maxStaggerItems = 6) {
+                                    CommunityPostCard(
+                                        post = post,
+                                        currentUserId = currentUser?.uid.orEmpty(),
+                                        hasUnreadActivity = post.id in unreadActivityPostIds,
+                                        isMentioned = post.id in mentionedPostIds,
+                                        isRepliesExpanded = isExpanded,
+                                        replies = replies,
+                                        isLoadingReplies = isLoadingReplies,
+                                        isSubmittingReply = submittingReplyPostId == post.id,
+                                        onToggleLike = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            viewModel.toggleLike(post.id)
+                                        },
+                                        onDeletePost = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.deletePost(post.id)
+                                        },
+                                        onToggleReplies = { viewModel.toggleRepliesExpanded(post.id) },
+                                        onSendReply = { text, clearInput ->
+                                            viewModel.sendReply(post.id, text, onSuccess = clearInput)
+                                        },
+                                        onDeleteReply = { replyId ->
+                                            viewModel.deleteReply(post.id, replyId)
+                                        },
+                                        onOpenAnime = { slug, providerId ->
+                                            onOpenAnimeDetail(slug, providerId)
+                                        },
+                                        modifier = Modifier.animateItem()
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
 
-            if (posts.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = stringResource(R.string.community_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+@Composable
+private fun CommunitySignedOutView(
+    isSigningIn: Boolean,
+    errorMessage: String?,
+    onSignInClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Forum,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                 }
-            } else {
-                items(posts, key = { it.id }) { post ->
-                    CommunityPostCard(
-                        post = post,
-                        currentUserId = currentUser?.uid.orEmpty(),
-                        onToggleLike = { viewModel.toggleLike(post.id) },
-                        onDelete = { viewModel.deletePost(post.id) },
-                        onOpenAnime = { slug -> onOpenAnimeDetail(slug, "jkanime") }
+
+                Text(
+                    text = stringResource(R.string.community_signin_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = stringResource(R.string.community_signin_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onSignInClick,
+                    enabled = !isSigningIn,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("community_google_signin_button")
+                ) {
+                    if (isSigningIn) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Login,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = stringResource(R.string.comments_signin_button),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommunityPostComposerCard(
+    currentUser: FirebaseUser?,
+    activeProfile: UserProfile,
+    selectedTopic: CommunityTopic,
+    onSelectTopic: (CommunityTopic) -> Unit,
+    content: String,
+    onContentChange: (String) -> Unit,
+    suggestions: List<CommunityAnimeSuggestion>,
+    selectedSuggestion: CommunityAnimeSuggestion?,
+    onSelectSuggestion: (CommunityAnimeSuggestion?) -> Unit,
+    customAnimeTitle: String,
+    onCustomAnimeTitleChange: (String) -> Unit,
+    isSubmitting: Boolean,
+    onSubmit: () -> Unit
+) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val authorDisplay = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: activeProfile.name
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AuthorAvatar(
+                    avatarUrl = currentUser?.photoUrl?.toString().orEmpty(),
+                    avatarKey = activeProfile.avatarKey,
+                    authorName = authorDisplay,
+                    sizeDp = 38
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = authorDisplay,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = stringResource(R.string.community_connected_google),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = primaryColor
+                    )
+                }
+                Text(
+                    text = "${content.length}/800",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(CommunityTopic.entries) { topic ->
+                    val chosen = topic == selectedTopic
+                    FilterChip(
+                        selected = chosen,
+                        onClick = { onSelectTopic(topic) },
+                        label = {
+                            Text(
+                                text = topic.label,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = topicAccentColor(topic).copy(alpha = 0.2f),
+                            selectedLabelColor = topicAccentColor(topic)
+                        )
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = content,
+                onValueChange = onContentChange,
+                placeholder = { Text(stringResource(R.string.community_post_placeholder)) },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = primaryColor,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 96.dp)
+                    .testTag("community_post_input")
+            )
+
+            if (suggestions.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.community_quick_tag_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(suggestions, key = { "${it.providerId}:${it.slug}" }) { sugg ->
+                            val isChosen = selectedSuggestion == sugg
+                            FilterChip(
+                                selected = isChosen,
+                                onClick = { onSelectSuggestion(sugg) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocalOffer,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = sugg.title,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 170.dp)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (selectedSuggestion == null) {
+                OutlinedTextField(
+                    value = customAnimeTitle,
+                    onValueChange = { if (it.length <= 200) onCustomAnimeTitleChange(it) },
+                    placeholder = { Text(stringResource(R.string.community_anime_tag_placeholder)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalOffer,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("community_anime_tag_input")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Button(
+                    onClick = onSubmit,
+                    enabled = content.isNotBlank() && !isSubmitting,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("community_submit_post")
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.community_post_btn),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -301,29 +891,50 @@ fun CommunityScreen(
 private fun CommunityPostCard(
     post: CommunityPost,
     currentUserId: String,
+    hasUnreadActivity: Boolean,
+    isMentioned: Boolean,
+    isRepliesExpanded: Boolean,
+    replies: List<CommunityReply>,
+    isLoadingReplies: Boolean,
+    isSubmittingReply: Boolean,
     onToggleLike: () -> Unit,
-    onDelete: () -> Unit,
-    onOpenAnime: (String) -> Unit
+    onDeletePost: () -> Unit,
+    onToggleReplies: () -> Unit,
+    onSendReply: (String, () -> Unit) -> Unit,
+    onDeleteReply: (String) -> Unit,
+    onOpenAnime: (slug: String, providerId: String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isLiked = currentUserId.isNotBlank() && currentUserId in post.likedUserIds
     val isAuthor = currentUserId.isNotBlank() && currentUserId == post.userId
+    val topic = post.topicEnum()
+    val topicColor = topicAccentColor(topic)
+    var replyDraft by remember(post.id) { mutableStateOf("") }
+
     val dateFormatted = remember(post.createdAtMillis) {
-        runCatching {
-            SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(post.createdAtMillis))
-        }.getOrDefault("Hace un momento")
+        if (post.createdAtMillis <= 0L) {
+            "Ahora"
+        } else {
+            runCatching {
+                SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault()).format(Date(post.createdAtMillis))
+            }.getOrDefault("Reciente")
+        }
     }
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("community_post_${post.id}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -331,30 +942,60 @@ private fun CommunityPostCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+                    AuthorAvatar(
+                        avatarUrl = post.authorAvatarUrl,
+                        avatarKey = post.authorAvatarKey,
+                        authorName = post.authorName,
+                        sizeDp = 40
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text(
-                                text = post.userName.take(1).uppercase(),
-                                style = MaterialTheme.typography.titleMedium,
+                                text = post.authorName.ifBlank { "Otaku" },
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
+                            Surface(
+                                color = topicColor.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = topic.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = topicColor,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (hasUnreadActivity || isMentioned) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (isMentioned) R.string.community_badge_mentioned
+                                            else R.string.community_badge_new_replies
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
-                    }
-                    Column {
-                        Text(
-                            text = post.userName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
                         Text(
                             text = dateFormatted,
                             style = MaterialTheme.typography.labelSmall,
@@ -364,35 +1005,52 @@ private fun CommunityPostCard(
                 }
 
                 if (isAuthor) {
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                    IconButton(
+                        onClick = onDeletePost,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("community_delete_post_${post.id}")
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Eliminar",
+                            contentDescription = "Eliminar publicación",
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
+            val mentionColor = MaterialTheme.colorScheme.secondary
+            val formattedPostContent = remember(post.content, mentionColor) {
+                buildMentionAnnotatedString(post.content, mentionColor)
+            }
             Text(
-                text = post.content,
+                text = formattedPostContent,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
             if (post.animeTitle.isNotBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
+                val clickableAnime = post.animeSlug.isNotBlank()
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .then(
+                            if (clickableAnime) {
+                                Modifier.clickable {
+                                    onOpenAnime(post.animeSlug, post.providerId.ifBlank { AnimeProvider.JKANIME.id })
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -400,43 +1058,61 @@ private fun CommunityPostCard(
                             imageVector = Icons.Rounded.LocalOffer,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "Recomendación: ${post.animeTitle}",
+                            text = post.animeTitle,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (clickableAnime) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Ver anime",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = if (isLiked) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                    color = if (isLiked) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
+                        .heightIn(min = 42.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .clickable(onClick = onToggleLike)
+                        .testTag("community_like_${post.id}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = null,
+                            contentDescription = "Me gusta",
                             tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Text(
                             text = "${post.likesCount}",
@@ -446,7 +1122,291 @@ private fun CommunityPostCard(
                         )
                     }
                 }
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isRepliesExpanded) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isRepliesExpanded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 42.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onToggleReplies)
+                        .testTag("community_replies_toggle_${post.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                            contentDescription = "Respuestas",
+                            tint = if (isRepliesExpanded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${post.repliesCount}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isRepliesExpanded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Icon(
+                            imageVector = if (isRepliesExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = if (isRepliesExpanded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = isRepliesExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    if (isLoadingReplies && replies.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+                        }
+                    } else if (replies.isEmpty()) {
+                        Text(
+                            text = "Aún no hay respuestas. ¡Abre la conversación!",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        replies.forEach { reply ->
+                            CommunityReplyRow(
+                                reply = reply,
+                                isAuthor = currentUserId.isNotBlank() && currentUserId == reply.userId,
+                                onMentionAuthor = { handle ->
+                                    val prefix = "@${handle.trim()} "
+                                    if (!replyDraft.contains(prefix, ignoreCase = true)) {
+                                        val next = if (replyDraft.isBlank()) prefix else "${replyDraft.trimEnd()} $prefix"
+                                        replyDraft = next.take(500)
+                                    }
+                                },
+                                onDelete = { onDeleteReply(reply.id) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = replyDraft,
+                            onValueChange = { if (it.length <= 500) replyDraft = it },
+                            placeholder = { Text(stringResource(R.string.community_reply_placeholder)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                if (replyDraft.isNotBlank()) {
+                                    onSendReply(replyDraft) { replyDraft = "" }
+                                }
+                            },
+                            enabled = replyDraft.isNotBlank() && !isSubmittingReply,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (replyDraft.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                        ) {
+                            if (isSubmittingReply) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Send,
+                                    contentDescription = "Enviar respuesta",
+                                    tint = if (replyDraft.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun CommunityReplyRow(
+    reply: CommunityReply,
+    isAuthor: Boolean,
+    onMentionAuthor: (String) -> Unit,
+    onDelete: () -> Unit
+) {
+    val mentionColor = MaterialTheme.colorScheme.secondary
+    val formattedReply = remember(reply.text, mentionColor) {
+        buildMentionAnnotatedString(reply.text, mentionColor)
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AuthorAvatar(
+                avatarUrl = reply.authorAvatarUrl,
+                avatarKey = reply.authorAvatarKey,
+                authorName = reply.authorName,
+                sizeDp = 28
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = reply.authorName.ifBlank { "Otaku" },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!isAuthor && reply.authorName.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onMentionAuthor(reply.authorName) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AlternateEmail,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.community_reply_author_action),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = formattedReply,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            if (isAuthor) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Eliminar respuesta",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val MENTION_REGEX = Regex("(?<!\\w)@[A-Za-zÀ-ÿ0-9_.-]{2,32}")
+
+private fun buildMentionAnnotatedString(text: String, accentColor: Color): AnnotatedString {
+    if (!text.contains('@')) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        MENTION_REGEX.findAll(text).forEach { match ->
+            addStyle(
+                style = SpanStyle(
+                    color = accentColor,
+                    fontWeight = FontWeight.Bold
+                ),
+                start = match.range.first,
+                end = match.range.last + 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthorAvatar(
+    avatarUrl: String,
+    avatarKey: String,
+    authorName: String,
+    sizeDp: Int
+) {
+    if (avatarUrl.isNotBlank()) {
+        AsyncImage(
+            model = avatarUrl,
+            contentDescription = authorName,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(sizeDp.dp)
+                .clip(CircleShape)
+        )
+    } else {
+        Image(
+            painter = painterResource(id = profileAvatarDrawable(avatarKey.ifBlank { "kitsune" })),
+            contentDescription = authorName,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(sizeDp.dp)
+                .clip(CircleShape)
+        )
+    }
+}
+
+@Composable
+private fun topicAccentColor(topic: CommunityTopic): Color = when (topic) {
+    CommunityTopic.GENERAL -> MaterialTheme.colorScheme.primary
+    CommunityTopic.RECOMMENDATION -> Color(0xFF10B981)
+    CommunityTopic.DEBATE -> Color(0xFFF59E0B)
+    CommunityTopic.REVIEW -> Color(0xFF8B5CF6)
+    CommunityTopic.QUESTION -> Color(0xFF06B6D4)
 }

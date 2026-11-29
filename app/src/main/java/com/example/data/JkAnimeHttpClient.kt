@@ -2,8 +2,10 @@ package com.example.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -76,8 +78,17 @@ class JkAnimeHttpClient {
         }
     }
 
+    private val sharedConnectionPool = ConnectionPool(10, 5, TimeUnit.MINUTES)
+
+    private val sharedDispatcher = Dispatcher().apply {
+        maxRequests = 32
+        maxRequestsPerHost = 10
+    }
+
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        .connectionPool(sharedConnectionPool)
+        .dispatcher(sharedDispatcher)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
@@ -88,6 +99,8 @@ class JkAnimeHttpClient {
 
     private val http11Client: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        .connectionPool(sharedConnectionPool)
+        .dispatcher(sharedDispatcher)
         .retryOnConnectionFailure(true)
         .protocols(listOf(Protocol.HTTP_1_1))
         .followRedirects(true)

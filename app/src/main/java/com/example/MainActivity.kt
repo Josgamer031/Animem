@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.example.ads.InterstitialAdManager
 import com.example.ads.InterstitialAdStatus
 import com.example.ads.LocalInterstitialAdManager
@@ -72,7 +74,21 @@ class MainActivity : ComponentActivity() {
         Coil.setImageLoader(
             ImageLoader.Builder(applicationContext)
                 .okHttpClient(imageClient)
-                .crossfade(true)
+                .memoryCache {
+                    MemoryCache.Builder(applicationContext)
+                        .maxSizePercent(0.16)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(applicationContext.cacheDir.resolve("image_cache"))
+                        .maxSizeBytes(80L * 1024L * 1024L)
+                        .build()
+                }
+                .respectCacheHeaders(false)
+                .allowRgb565(true)
+                .allowHardware(true)
+                .crossfade(160)
                 .build()
         )
         setContent {

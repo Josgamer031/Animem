@@ -93,6 +93,7 @@ class InterstitialAdManager(private val appContext: Context) {
             _adStatus.value = InterstitialAdStatus.Loading
             Thread {
                 runCatching {
+                    com.example.WebViewCacheSanitizer.prepare(appContext)
                     val requestConfig = com.google.android.gms.ads.RequestConfiguration.Builder()
                         .setTestDeviceIds(listOf(AdRequest.DEVICE_ID_EMULATOR))
                         .build()

@@ -31,6 +31,9 @@ class UserPreferencesStore(private val context: Context) {
     private val amoledBlackKey = booleanPreferencesKey("amoled_black")
     private val episodesWatchedForAdsKey = intPreferencesKey("episodes_watched_for_ads")
     private val adCadenceV2MigratedKey = booleanPreferencesKey("ad_cadence_v2_migrated")
+    private val downloadsWifiOnlyKey = booleanPreferencesKey("downloads_wifi_only")
+    private val followedPremiereAnimesKey = stringPreferencesKey("followed_premiere_animes")
+    private val seenCommunityPostRepliesKey = stringPreferencesKey("seen_community_post_replies")
 
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
         val rawMode = prefs[deviceModeKey]
@@ -48,8 +51,51 @@ class UserPreferencesStore(private val context: Context) {
             notifiedPremiereKeys = decodeStringList(prefs[notifiedPremiereKeysKey]),
             colorTheme = parsedTheme,
             amoledBlack = prefs[amoledBlackKey] ?: false,
-            episodesWatchedForAds = prefs[episodesWatchedForAdsKey] ?: 0
+            episodesWatchedForAds = prefs[episodesWatchedForAdsKey] ?: 0,
+            downloadsWifiOnly = prefs[downloadsWifiOnlyKey] ?: false,
+            followedPremiereAnimes = decodeStringList(prefs[followedPremiereAnimesKey]),
+            seenCommunityPostReplies = decodeStringIntMap(prefs[seenCommunityPostRepliesKey])
         )
+    }
+
+    suspend fun setDownloadsWifiOnly(enabled: Boolean) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[downloadsWifiOnlyKey] = enabled
+        }
+    }
+
+    suspend fun toggleFollowedPremiereAnime(animeKey: String): Boolean {
+        var nowFollowed = false
+        context.userPrefsDataStore.edit { prefs ->
+            val normalized = animeKey.lowercase()
+            val current = decodeStringList(prefs[followedPremiereAnimesKey])
+            val updated = if (normalized in current) {
+                nowFollowed = false
+                current.filterNot { it == normalized }
+            } else {
+                nowFollowed = true
+                (listOf(normalized) + current).distinct().take(150)
+            }
+            prefs[followedPremiereAnimesKey] = json.encodeToString(updated)
+        }
+        return nowFollowed
+    }
+
+    suspend fun markCommunityPostRepliesSeen(postId: String, repliesCount: Int) {
+        if (postId.isBlank()) return
+        context.userPrefsDataStore.edit { prefs ->
+            val current = decodeStringIntMap(prefs[seenCommunityPostRepliesKey]).toMutableMap()
+            val prev = current[postId] ?: -1
+            if (repliesCount > prev || prev < 0) {
+                current[postId] = repliesCount.coerceAtLeast(0)
+                val trimmed = if (current.size > 200) {
+                    current.entries.toList().takeLast(200).associate { it.toPair() }
+                } else {
+                    current
+                }
+                prefs[seenCommunityPostRepliesKey] = json.encodeToString(trimmed)
+            }
+        }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean = true) {
@@ -161,6 +207,15 @@ class UserPreferencesStore(private val context: Context) {
             json.decodeFromString<List<String>>(raw)
         } catch (_: Throwable) {
             emptyList()
+        }
+    }
+
+    private fun decodeStringIntMap(raw: String?): Map<String, Int> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            json.decodeFromString<Map<String, Int>>(raw)
+        } catch (_: Throwable) {
+            emptyMap()
         }
     }
 }

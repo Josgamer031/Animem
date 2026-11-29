@@ -1,5 +1,10 @@
 package com.example.model
 
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -358,6 +363,25 @@ data class OfflineEpisodeDownload(
 }
 
 @Serializable
+data class CustomAnimeCollection(
+    val id: String,
+    val name: String,
+    val profileId: String = "default",
+    val animeKeys: List<String> = emptyList(),
+    val createdAtMillis: Long = System.currentTimeMillis()
+) {
+    companion object {
+        fun buildAnimeKey(providerId: String, animeSlug: String): String =
+            "${providerId.lowercase()}:${animeSlug.lowercase()}"
+    }
+}
+
+data class OfflineStorageStats(
+    val cachedBytes: Long = 0L,
+    val freeDeviceBytes: Long = 0L
+)
+
+@Serializable
 data class UserPreferences(
     val autoPlayNext: Boolean = true,
     val autoSkipOpening: Boolean = false,
@@ -369,26 +393,64 @@ data class UserPreferences(
     val notifiedPremiereKeys: List<String> = emptyList(),
     val colorTheme: AppColorTheme = AppColorTheme.KITSUNE_RED,
     val amoledBlack: Boolean = false,
-    val episodesWatchedForAds: Int = 0
+    val episodesWatchedForAds: Int = 0,
+    val downloadsWifiOnly: Boolean = false,
+    val followedPremiereAnimes: List<String> = emptyList(),
+    val seenCommunityPostReplies: Map<String, Int> = emptyMap()
 )
 
-@Serializable
+enum class CommunityTopic(val id: String, val label: String) {
+    GENERAL("GENERAL", "General"),
+    RECOMMENDATION("RECOMMENDATION", "Recomendación"),
+    DEBATE("DEBATE", "Debate"),
+    REVIEW("REVIEW", "Reseña"),
+    QUESTION("QUESTION", "Pregunta");
+
+    companion object {
+        fun fromId(raw: String?): CommunityTopic =
+            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: GENERAL
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class CommunityPost(
-    val id: String = "",
+    @DocumentId val id: String = "",
     val userId: String = "",
-    val userName: String = "Otaku",
-    val userEmail: String = "",
-    val userAvatarKey: String = "kitsune",
+    val authorName: String = "Otaku",
+    val authorAvatarKey: String = "kitsune",
+    val authorAvatarUrl: String = "",
+    val topic: String = CommunityTopic.GENERAL.id,
     val content: String = "",
     val animeSlug: String = "",
     val animeTitle: String = "",
+    val providerId: String = AnimeProvider.JKANIME.id,
     val likesCount: Int = 0,
     val likedUserIds: List<String> = emptyList(),
-    val createdAtMillis: Long = System.currentTimeMillis()
-)
+    val repliesCount: Int = 0,
+    val lastReplyId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: 0L
 
+    fun topicEnum(): CommunityTopic = CommunityTopic.fromId(topic)
+}
 
-
-
-
-
+@Keep
+@IgnoreExtraProperties
+data class CommunityReply(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val authorName: String = "Otaku",
+    val authorAvatarKey: String = "kitsune",
+    val authorAvatarUrl: String = "",
+    val postId: String = "",
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: 0L
+}

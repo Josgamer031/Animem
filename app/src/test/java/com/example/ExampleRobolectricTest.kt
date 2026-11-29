@@ -156,4 +156,21 @@ class ExampleRobolectricTest {
     assertEquals(false, manager.isAdShowing.value)
     assertEquals(false, manager.showFallbackAd.value)
   }
+
+  @Test
+  fun `webview cache sanitizer creates and repairs code cache wasm directory`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val codeCache = java.io.File(context.cacheDir, "WebView/Default/HTTP Cache/Code Cache")
+    codeCache.mkdirs()
+    val blockingFile = java.io.File(codeCache, "wasm")
+    blockingFile.writeText("corrupt")
+    assertTrue(blockingFile.isFile)
+
+    WebViewCacheSanitizer.prepare(context, forceRecheck = true)
+
+    assertTrue(blockingFile.exists())
+    assertTrue(blockingFile.isDirectory)
+    assertTrue(blockingFile.canWrite())
+  }
 }
+

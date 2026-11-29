@@ -17,7 +17,9 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import com.example.model.AnimeProvider
 import com.example.model.DownloadStatus
+import com.example.model.EpisodeItem
 import com.example.model.OfflineEpisodeDownload
+import com.example.model.OfflineStorageStats
 import com.example.model.ResolvedVideo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -58,8 +60,24 @@ class OfflineDownloadManager(
     @Volatile
     private var progressTickerJob: Job? = null
 
+    @Volatile
+    private var wifiOnlyEnabled: Boolean = false
+
     val downloadsFlow: Flow<List<OfflineEpisodeDownload>>
         get() = store.downloadsFlow
+
+    fun setWifiOnly(enabled: Boolean) {
+        wifiOnlyEnabled = enabled
+        scope.launch {
+            withContext(Dispatchers.Main.immediate) {
+                OfflineMediaEngine.applyNetworkRequirements(appContext, okHttpClient, enabled)
+            }
+        }
+    }
+
+    suspend fun getStorageStats(): OfflineStorageStats = withContext(Dispatchers.IO) {
+        OfflineMediaEngine.computeStorageStats(appContext)
+    }
 
     init {
         OfflineMediaEngine.sharedOkHttpClient = okHttpClient
@@ -144,6 +162,17 @@ class OfflineDownloadManager(
                 totalBytes = 0L,
                 errorMessage = null
             )
+
+            if (wifiOnlyEnabled && !OfflineMediaEngine.isUnmeteredNetworkAvailable(appContext)) {
+                store.upsert(
+                    resolvingEntry.copy(
+                        status = DownloadStatus.PAUSED,
+                        errorMessage = "Solo Wi-Fi activo: conéctate a Wi-Fi y toca Reintentar."
+                    )
+                )
+                return@launch
+            }
+
             store.upsert(resolvingEntry)
 
             val resolvedRes = streamResolver(animeSlug, episodeNumber, provider, episodeUrl)
@@ -252,6 +281,40 @@ class OfflineDownloadManager(
                     runCatching { manager.removeDownload(id) }
                 }
             }
+        }
+    }
+
+    fun enqueueBatchDownloads(
+        animeSlug: String,
+        animeTitle: String,
+        coverUrl: String,
+        episodes: List<EpisodeItem>,
+        provider: AnimeProvider
+    ) {
+        if (episodes.isEmpty()) return
+        scope.launch {
+            episodes.forEachIndexed { idx, ep ->
+                enqueueDownload(
+                    animeSlug = animeSlug,
+                    animeTitle = animeTitle,
+                    coverUrl = coverUrl,
+                    episodeNumber = ep.number,
+                    episodeUrl = ep.url,
+                    provider = provider
+                )
+                if (idx < episodes.lastIndex) {
+                    delay(280L)
+                }
+            }
+        }
+    }
+
+    fun clearFailedDownloads() {
+        scope.launch {
+            val failed = store.getAllSnapshot().filter {
+                it.status == DownloadStatus.FAILED || it.status == DownloadStatus.PAUSED
+            }
+            failed.forEach { removeDownload(it.id) }
         }
     }
 

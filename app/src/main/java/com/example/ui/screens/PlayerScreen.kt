@@ -157,6 +157,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.Stable
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -168,8 +178,8 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -181,8 +191,10 @@ import com.example.R
 import com.example.ads.InterstitialAdStatus
 import com.example.ads.LocalInterstitialAdManager
 import com.example.data.JkAnimeHttpClient
+import com.example.downloads.OfflineMediaEngine
 import com.example.model.AnimeProvider
 import com.example.model.DeviceMode
+import com.example.model.DownloadStatus
 import com.example.model.EpisodeItem
 import com.example.notifications.DeepLinkIntentHelper
 import com.example.player.EpisodeMediaSessionManager
@@ -210,10 +222,36 @@ fun PlayerScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val userPreferences by viewModel.userPreferences.collectAsStateWithLifecycle()
+    val currentDownload by viewModel.currentDownload.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
     val activity = remember(context) { context.findActivity() }
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.downloadCurrentEpisode()
+    }
+    val requestDownloadCurrent: () -> Unit = {
+        when (currentDownload?.status) {
+            DownloadStatus.COMPLETED,
+            DownloadStatus.DOWNLOADING,
+            DownloadStatus.QUEUED,
+            DownloadStatus.RESOLVING -> viewModel.removeCurrentDownload()
+            DownloadStatus.FAILED,
+            DownloadStatus.PAUSED -> viewModel.retryCurrentDownload()
+            null -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    viewModel.downloadCurrentEpisode()
+                }
+            }
+        }
+    }
     val pipController = LocalPipController.current
     val adManager = LocalInterstitialAdManager.current
     val isInPipMode by (pipController?.isInPictureInPictureMode ?: remember { MutableStateFlow(false) })
@@ -425,6 +463,7 @@ fun PlayerScreen(
                             streamUrl = resolved.streamUrl,
                             isHls = resolved.isHls,
                             headers = resolved.headers,
+                            offlineCacheKey = resolved.offlineCacheKey,
                             okHttpClient = okHttpClient,
                             slug = state.slug,
                             animeTitle = state.animeTitle,
@@ -583,6 +622,49 @@ fun PlayerScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = { requestDownloadCurrent() },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("player_download_button")
+                        ) {
+                            when (currentDownload?.status) {
+                                DownloadStatus.RESOLVING,
+                                DownloadStatus.QUEUED,
+                                DownloadStatus.DOWNLOADING -> {
+                                    CircularProgressIndicator(
+                                        progress = {
+                                            if (currentDownload?.status == DownloadStatus.DOWNLOADING) {
+                                                ((currentDownload?.progressPercent ?: 0) / 100f).coerceIn(0.05f, 0.99f)
+                                            } else 0.25f
+                                        },
+                                        strokeWidth = 2.5.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                DownloadStatus.COMPLETED -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DownloadDone,
+                                        contentDescription = stringResource(R.string.downloads_action_delete),
+                                        tint = Color(0xFF22C55E)
+                                    )
+                                }
+                                DownloadStatus.FAILED -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = stringResource(R.string.downloads_action_retry),
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                else -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = stringResource(R.string.downloads_action_download)
                                     )
                                 }
                             }
@@ -769,11 +851,7 @@ fun PlayerScreen(
                                     color = MaterialTheme.colorScheme.onBackground
                                 )
                                 Text(
-                                    text = if (state.provider == AnimeProvider.LATANIME) {
-                                        "Solo servidores nativos"
-                                    } else {
-                                        "Desu (Nativo)"
-                                    },
+                                    text = "Solo servidores nativos",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -880,12 +958,20 @@ private data class VideoQualityOption(
     val trackIndex: Int
 )
 
+@Stable
+private class PlaybackClockState {
+    var positionMs by mutableLongStateOf(0L)
+    var bufferedMs by mutableLongStateOf(0L)
+    var durationMs by mutableLongStateOf(0L)
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun NativeExoPlayerBox(
     streamUrl: String,
     isHls: Boolean,
     headers: Map<String, String>,
+    offlineCacheKey: String? = null,
     okHttpClient: OkHttpClient,
     slug: String,
     animeTitle: String,
@@ -923,6 +1009,7 @@ private fun NativeExoPlayerBox(
     val currentOnPrev by rememberUpdatedState(onPrevEpisode)
     val currentOnNext by rememberUpdatedState(onNextEpisode)
     val currentOnSaveProgress by rememberUpdatedState(onSaveProgress)
+    val currentAutoSkipOpening by rememberUpdatedState(autoSkipOpening)
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
@@ -937,26 +1024,30 @@ private fun NativeExoPlayerBox(
     val isAdShowing by (adManager?.isAdShowing ?: remember { MutableStateFlow(false) })
         .collectAsStateWithLifecycle()
 
-    val exoPlayer = remember(streamUrl, isHls) {
-        val safeHeaders = headers.filterKeys { k ->
-            k.equals("User-Agent", true) ||
-                k.equals("Referer", true) ||
-                k.equals("Origin", true) ||
-                k.equals("Cookie", true)
-        }
-        val userAgent = safeHeaders["User-Agent"] ?: JkAnimeHttpClient.USER_AGENT
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setUserAgent(userAgent)
-            .setDefaultRequestProperties(safeHeaders)
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+    val isHlsMedia = isHls ||
+        streamUrl.contains(".m3u8", ignoreCase = true) ||
+        streamUrl.contains("master.txt", ignoreCase = true)
+
+    val exoPlayer = remember(streamUrl, isHlsMedia, offlineCacheKey) {
+        val safeHeaders = OfflineMediaEngine.sanitizeMediaHeaders(headers)
+        OfflineMediaEngine.registerHeaders(streamUrl, safeHeaders)
+        val cacheDataSourceFactory = OfflineMediaEngine.buildCacheReadOnlyDataSourceFactory(
+            context = context,
+            okHttpClient = okHttpClient,
+            explicitHeaders = safeHeaders
+        )
+        val mediaSourceFactory = DefaultMediaSourceFactory(cacheDataSourceFactory)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
-                50_000, // maxBufferMs
-                1_200,  // bufferForPlaybackMs (faster initial start)
-                2_500   // bufferForPlaybackAfterRebufferMs
+                12_000, // minBufferMs
+                35_000, // maxBufferMs
+                750,    // bufferForPlaybackMs (faster initial start)
+                1_500   // bufferForPlaybackAfterRebufferMs
             )
+            .setBackBuffer(12_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         val audioAttributes = AudioAttributes.Builder()
@@ -964,14 +1055,13 @@ private fun NativeExoPlayerBox(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
         val mediaItemBuilder = MediaItem.Builder().setUri(streamUrl)
-        if (isHls ||
-            streamUrl.contains(".m3u8", ignoreCase = true) ||
-            streamUrl.contains("master.txt", ignoreCase = true)
-        ) {
+        if (isHlsMedia) {
             mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        } else if (!offlineCacheKey.isNullOrBlank()) {
+            mediaItemBuilder.setCustomCacheKey(offlineCacheKey)
         }
         val blockedByAd = adManager?.isAdShowing?.value == true
-        ExoPlayer.Builder(context)
+        ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
@@ -988,12 +1078,10 @@ private fun NativeExoPlayerBox(
             }
     }
 
+    val clockState = remember(streamUrl) { PlaybackClockState() }
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
     var isEnded by remember(streamUrl) { mutableStateOf(false) }
-    var currentPos by remember { mutableLongStateOf(0L) }
-    var bufferedPos by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
     var showRemainingTime by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var isControlsLocked by remember { mutableStateOf(false) }
@@ -1017,6 +1105,8 @@ private fun NativeExoPlayerBox(
     val isScrubbing = isScrubDragged || scrubTargetFraction != null
     var nextCountdownSec by remember(streamUrl) { mutableIntStateOf(5) }
     var autoNextCancelled by remember(streamUrl) { mutableStateOf(false) }
+    val endNextFocusRequester = remember { FocusRequester() }
+    val showEndNextCard = isEnded && hasNextEpisode && !autoNextCancelled && !isInPipMode
     var autoSkippedOpening by remember(streamUrl) { mutableStateOf(false) }
     var autoSkipBadgeVisible by remember(streamUrl) { mutableStateOf(false) }
     var swipeBrightness by remember {
@@ -1033,8 +1123,6 @@ private fun NativeExoPlayerBox(
     var activeSwipeHud by remember { mutableStateOf<PlayerSwipeHud?>(null) }
     var swipeHudSeq by remember { mutableIntStateOf(0) }
 
-    val inEndingRange = duration > 180_000L && currentPos >= duration - 120_000L
-
     fun performSkipOpEd() {
         val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val total = exoPlayer.duration.coerceAtLeast(0L)
@@ -1046,7 +1134,7 @@ private fun NativeExoPlayerBox(
         val target = pos + 85_000L
         val clamped = if (total > 1_500L) target.coerceAtMost(total - 1_500L) else target
         exoPlayer.seekTo(clamped)
-        currentPos = clamped
+        clockState.positionMs = clamped
     }
 
     fun applyVideoQuality(option: VideoQualityOption?) {
@@ -1078,8 +1166,8 @@ private fun NativeExoPlayerBox(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 isEnded = playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_READY) {
-                    duration = exoPlayer.duration.coerceAtLeast(0L)
-                    bufferedPos = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                    clockState.durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    clockState.bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
                 }
             }
 
@@ -1252,32 +1340,33 @@ private fun NativeExoPlayerBox(
         )
     }
 
-    // Periodic UI position, buffered fraction & watch history sync
+    // Periodic UI position, buffered fraction & watch history sync (isolated in clockState)
     LaunchedEffect(exoPlayer) {
         var tick = 0
         while (true) {
-            currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            bufferedPos = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-            duration = exoPlayer.duration.coerceAtLeast(0L)
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            clockState.positionMs = pos
+            clockState.bufferedMs = buf
+            clockState.durationMs = dur
+
+            if (currentAutoSkipOpening &&
+                !autoSkippedOpening &&
+                exoPlayer.isPlaying &&
+                dur > 120_000L &&
+                pos in 5_000L..88_000L
+            ) {
+                autoSkippedOpening = true
+                performSkipOpEd()
+                autoSkipBadgeVisible = true
+            }
+
             tick++
-            if (tick % 10 == 0 && duration > 0L) {
-                onSaveProgress(currentPos, duration)
+            if (tick % 10 == 0 && dur > 0L) {
+                currentOnSaveProgress(pos, dur)
             }
             delay(500L)
-        }
-    }
-
-    // Auto-skip opening once per episode when user preference is enabled
-    LaunchedEffect(autoSkipOpening, currentPos, duration, isPlaying, autoSkippedOpening) {
-        if (autoSkipOpening &&
-            !autoSkippedOpening &&
-            isPlaying &&
-            duration > 120_000L &&
-            currentPos in 5_000L..88_000L
-        ) {
-            autoSkippedOpening = true
-            performSkipOpEd()
-            autoSkipBadgeVisible = true
         }
     }
 
@@ -1341,6 +1430,13 @@ private fun NativeExoPlayerBox(
         }
     }
 
+    LaunchedEffect(showEndNextCard, isTvMode) {
+        if (showEndNextCard && isTvMode) {
+            delay(80L)
+            runCatching { endNextFocusRequester.requestFocus() }
+        }
+    }
+
     BackHandler(enabled = isControlsLocked && !isInPipMode) {
         lockedHintVisible = true
     }
@@ -1381,7 +1477,7 @@ private fun NativeExoPlayerBox(
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER,
                     AndroidKeyEvent.KEYCODE_ENTER -> {
-                        if (!controlsVisible) {
+                        if (!controlsVisible && !showEndNextCard) {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             controlsVisible = true
                             true
@@ -1392,16 +1488,16 @@ private fun NativeExoPlayerBox(
                     AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
                         val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
                         exoPlayer.seekTo(target)
-                        currentPos = target
+                        clockState.positionMs = target
                         doubleTapFeedback = "-10s"
                         doubleTapSeq++
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (!controlsVisible) {
+                        if (!controlsVisible && !showEndNextCard) {
                             val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
                             exoPlayer.seekTo(target)
-                            currentPos = target
+                            clockState.positionMs = target
                             doubleTapFeedback = "-10s"
                             doubleTapSeq++
                             true
@@ -1410,20 +1506,22 @@ private fun NativeExoPlayerBox(
                         }
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        val dur = exoPlayer.duration.coerceAtLeast(0L)
                         val rawTarget = exoPlayer.currentPosition + 10_000L
-                        val target = if (duration > 0L) rawTarget.coerceAtMost(duration) else rawTarget
+                        val target = if (dur > 0L) rawTarget.coerceAtMost(dur) else rawTarget
                         exoPlayer.seekTo(target)
-                        currentPos = target
+                        clockState.positionMs = target
                         doubleTapFeedback = "+10s"
                         doubleTapSeq++
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (!controlsVisible) {
+                        if (!controlsVisible && !showEndNextCard) {
+                            val dur = exoPlayer.duration.coerceAtLeast(0L)
                             val rawTarget = exoPlayer.currentPosition + 10_000L
-                            val target = if (duration > 0L) rawTarget.coerceAtMost(duration) else rawTarget
+                            val target = if (dur > 0L) rawTarget.coerceAtMost(dur) else rawTarget
                             exoPlayer.seekTo(target)
-                            currentPos = target
+                            clockState.positionMs = target
                             doubleTapFeedback = "+10s"
                             doubleTapSeq++
                             true
@@ -1479,7 +1577,7 @@ private fun NativeExoPlayerBox(
                     else -> false
                 }
             }
-            .pointerInput(exoPlayer, duration, isControlsLocked, isInPipMode) {
+            .pointerInput(exoPlayer, isControlsLocked, isInPipMode) {
                 detectTapGestures(
                     onPress = {
                         try {
@@ -1501,17 +1599,18 @@ private fun NativeExoPlayerBox(
                     onDoubleTap = { offset ->
                         if (isControlsLocked) return@detectTapGestures
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val dur = exoPlayer.duration.coerceAtLeast(0L)
                         val isLeftHalf = offset.x < size.width / 2f
                         if (isLeftHalf) {
                             val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
                             exoPlayer.seekTo(target)
-                            currentPos = target
+                            clockState.positionMs = target
                             doubleTapFeedback = "-10s"
                         } else {
                             val rawTarget = exoPlayer.currentPosition + 10_000L
-                            val target = if (duration > 0L) rawTarget.coerceAtMost(duration) else rawTarget
+                            val target = if (dur > 0L) rawTarget.coerceAtMost(dur) else rawTarget
                             exoPlayer.seekTo(target)
-                            currentPos = target
+                            clockState.positionMs = target
                             doubleTapFeedback = "+10s"
                         }
                         doubleTapSeq++
@@ -1943,71 +2042,25 @@ private fun NativeExoPlayerBox(
             }
         }
 
-        // Floating "Siguiente episodio" pill during ending window before playback ends
-        val showFloatingNextEpisode = !isEnded &&
-            hasNextEpisode &&
-            !isInPipMode &&
-            !isControlsLocked &&
-            duration > 150_000L &&
-            currentPos >= duration - 105_000L
-        val floatingNextBottomPad by animateDpAsState(
-            targetValue = if (controlsVisible) 92.dp else 18.dp,
-            animationSpec = tween(220),
-            label = "floating_next_bottom_pad"
+        // Floating "Siguiente episodio" pill during ending window before playback ends (isolated clock reader)
+        FloatingNextEpisodeOverlay(
+            clockState = clockState,
+            isEnded = isEnded,
+            hasNextEpisode = hasNextEpisode,
+            isInPipMode = isInPipMode,
+            isControlsLocked = isControlsLocked,
+            controlsVisible = controlsVisible,
+            nextEpisodeNumber = nextEpisodeNumber,
+            onNextEpisode = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onNextEpisode()
+            },
+            modifier = Modifier.align(Alignment.BottomEnd)
         )
-        AnimatedVisibility(
-            visible = showFloatingNextEpisode,
-            enter = slideInHorizontally(tween(260)) { it / 2 } + fadeIn(tween(220)),
-            exit = slideOutHorizontally(tween(200)) { it / 2 } + fadeOut(tween(180)),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = floatingNextBottomPad)
-        ) {
-            Surface(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onNextEpisode()
-                },
-                shape = CircleShape,
-                color = Color(0xEB0A0E1A),
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-                tonalElevation = 10.dp,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("exo_floating_next_episode")
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.player_floating_next_ep, nextEpisodeNumber),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
-            }
-        }
 
         // End of episode banner (auto-next countdown OR manual choice)
         AnimatedVisibility(
-            visible = isEnded && hasNextEpisode && !autoNextCancelled && !isInPipMode,
+            visible = showEndNextCard,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -2036,7 +2089,10 @@ private fun NativeExoPlayerBox(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (autoPlayNext) {
                             TextButton(
-                                onClick = { autoNextCancelled = true }
+                                onClick = { autoNextCancelled = true },
+                                modifier = Modifier
+                                    .tvFocusHighlight(shape = RoundedCornerShape(10.dp), focusedScale = 1.05f)
+                                    .testTag("exo_end_cancel_button")
                             ) {
                                 Text("Cancelar", color = Color.White.copy(alpha = 0.8f))
                             }
@@ -2045,7 +2101,10 @@ private fun NativeExoPlayerBox(
                                 onClick = {
                                     exoPlayer.seekTo(0L)
                                     exoPlayer.play()
-                                }
+                                },
+                                modifier = Modifier
+                                    .tvFocusHighlight(shape = RoundedCornerShape(10.dp), focusedScale = 1.05f)
+                                    .testTag("exo_end_replay_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Replay,
@@ -2062,7 +2121,11 @@ private fun NativeExoPlayerBox(
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary
-                            )
+                            ),
+                            modifier = Modifier
+                                .focusRequester(endNextFocusRequester)
+                                .tvFocusHighlight(shape = RoundedCornerShape(10.dp), focusedScale = 1.06f)
+                                .testTag("exo_end_next_episode_button")
                         ) {
                             Text(if (autoPlayNext) "Reproducir ahora" else "Siguiente")
                         }
@@ -2170,43 +2233,14 @@ private fun NativeExoPlayerBox(
                             .let { if (isFullscreen) it else it.weight(1f) }
                             .horizontalScroll(rememberScrollState())
                     ) {
-                        // Skip Opening / Ending integrated with ExoPlayer controls
-                        Surface(
-                            color = Color(0xD4101422),
-                            shape = CircleShape,
-                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
-                            modifier = Modifier
-                                .heightIn(min = 38.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    performSkipOpEd()
-                                }
-                                .testTag("exo_skip_op_ed_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.FastForward,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (inEndingRange) {
-                                        stringResource(R.string.player_skip_ending)
-                                    } else {
-                                        stringResource(R.string.player_skip_opening)
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
+                        // Skip Opening / Ending integrated with ExoPlayer controls (isolated clock reader)
+                        SkipOpEdTopPill(
+                            clockState = clockState,
+                            onPerformSkip = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                performSkipOpEd()
                             }
-                        }
+                        )
 
                         if (hasServers) {
                             Surface(
@@ -2595,8 +2629,11 @@ private fun NativeExoPlayerBox(
 
                     IconButton(
                         onClick = {
+                            val dur = exoPlayer.duration.coerceAtLeast(0L)
                             val target = exoPlayer.currentPosition + 10_000L
-                            exoPlayer.seekTo(if (duration > 0L) target.coerceAtMost(duration) else target)
+                            val clamped = if (dur > 0L) target.coerceAtMost(dur) else target
+                            exoPlayer.seekTo(clamped)
+                            clockState.positionMs = clamped
                         },
                         modifier = Modifier
                             .size(50.dp)
@@ -2635,223 +2672,365 @@ private fun NativeExoPlayerBox(
                     }
                 }
 
-                // Bottom Scrub Bar, Fullscreen & TV Shortcut Hint
-                val displayFraction = scrubTargetFraction ?: if (duration > 0L) {
-                    (currentPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                val displayedTimeMs = if (duration > 0L && scrubTargetFraction != null) {
-                    (scrubTargetFraction!! * duration).toLong()
-                } else {
-                    currentPos
-                }
-                val trackHeight by animateDpAsState(
-                    targetValue = if (isScrubbing) 7.dp else 3.5.dp,
-                    animationSpec = tween(160),
-                    label = "scrub_track_height"
-                )
-                val thumbSize by animateDpAsState(
-                    targetValue = if (isScrubbing) 18.dp else 11.dp,
-                    animationSpec = tween(160),
-                    label = "scrub_thumb_size"
-                )
-                val trackGlowAlpha by animateFloatAsState(
-                    targetValue = if (isScrubbing) 0.45f else 0f,
-                    animationSpec = tween(160),
-                    label = "scrub_glow_alpha"
-                )
-
-                Column(
+                // Bottom Scrub Bar, Fullscreen & TV Shortcut Hint (isolated from AndroidView recompositions)
+                PlaybackScrubSection(
+                    clockState = clockState,
+                    exoPlayer = exoPlayer,
+                    isFullscreen = isFullscreen,
+                    isTvMode = isTvMode,
+                    isScrubbing = isScrubbing,
+                    scrubTargetFraction = scrubTargetFraction,
+                    onScrubTargetFractionChange = { scrubTargetFraction = it },
+                    scrubInteractionSource = scrubInteractionSource,
+                    showRemainingTime = showRemainingTime,
+                    onToggleRemainingTime = { showRemainingTime = !showRemainingTime },
+                    onToggleFullscreen = onToggleFullscreen,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                ) {
-                    AnimatedVisibility(
-                        visible = isScrubbing && duration > 0L,
-                        enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.92f),
-                        exit = fadeOut(tween(150)),
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(bottom = 4.dp)
-                    ) {
-                        Surface(
-                            color = Color(0xEA0B0F1A),
-                            shape = CircleShape,
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
-                            )
-                        ) {
-                            Text(
-                                text = "${formatDuration(displayedTimeMs)} / ${formatDuration(duration)}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
+                )
+            }
+        }
+    }
+}
 
-                    if (isTvMode) {
-                        Text(
-                            text = "Control TV: OK Pausa · ◀/▶ ±10s · ▲ Episodios · Rojo/S Omitir OP · CH± Ep · Azul/F Cine · Menú Atajos",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+@Composable
+private fun FloatingNextEpisodeOverlay(
+    clockState: PlaybackClockState,
+    isEnded: Boolean,
+    hasNextEpisode: Boolean,
+    isInPipMode: Boolean,
+    isControlsLocked: Boolean,
+    controlsVisible: Boolean,
+    nextEpisodeNumber: Int,
+    onNextEpisode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val dur = clockState.durationMs
+    val pos = clockState.positionMs
+    val showFloatingNextEpisode = !isEnded &&
+        hasNextEpisode &&
+        !isInPipMode &&
+        !isControlsLocked &&
+        dur > 150_000L &&
+        pos >= dur - 105_000L
+    val floatingNextBottomPad by animateDpAsState(
+        targetValue = if (controlsVisible) 92.dp else 18.dp,
+        animationSpec = tween(220),
+        label = "floating_next_bottom_pad"
+    )
+    AnimatedVisibility(
+        visible = showFloatingNextEpisode,
+        enter = slideInHorizontally(tween(260)) { it / 2 } + fadeIn(tween(220)),
+        exit = slideOutHorizontally(tween(200)) { it / 2 } + fadeOut(tween(180)),
+        modifier = modifier.padding(end = 16.dp, bottom = floatingNextBottomPad)
+    ) {
+        Surface(
+            onClick = onNextEpisode,
+            shape = CircleShape,
+            color = Color(0xEB0A0E1A),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+            tonalElevation = 10.dp,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .tvFocusHighlight(shape = CircleShape, focusedScale = 1.06f)
+                .testTag("exo_floating_next_episode")
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.player_floating_next_ep, nextEpisodeNumber),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkipOpEdTopPill(
+    clockState: PlaybackClockState,
+    onPerformSkip: () -> Unit
+) {
+    val dur = clockState.durationMs
+    val pos = clockState.positionMs
+    val inEndingRange = dur > 180_000L && pos >= dur - 120_000L
+
+    Surface(
+        color = Color(0xD4101422),
+        shape = CircleShape,
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
+        modifier = Modifier
+            .heightIn(min = 38.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onPerformSkip)
+            .testTag("exo_skip_op_ed_button")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FastForward,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = if (inEndingRange) {
+                    stringResource(R.string.player_skip_ending)
+                } else {
+                    stringResource(R.string.player_skip_opening)
+                },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaybackScrubSection(
+    clockState: PlaybackClockState,
+    exoPlayer: ExoPlayer,
+    isFullscreen: Boolean,
+    isTvMode: Boolean,
+    isScrubbing: Boolean,
+    scrubTargetFraction: Float?,
+    onScrubTargetFractionChange: (Float?) -> Unit,
+    scrubInteractionSource: MutableInteractionSource,
+    showRemainingTime: Boolean,
+    onToggleRemainingTime: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentPos = clockState.positionMs
+    val bufferedPos = clockState.bufferedMs
+    val duration = clockState.durationMs
+
+    val displayFraction = scrubTargetFraction ?: if (duration > 0L) {
+        (currentPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val displayedTimeMs = if (duration > 0L && scrubTargetFraction != null) {
+        (scrubTargetFraction * duration).toLong()
+    } else {
+        currentPos
+    }
+    val trackHeight by animateDpAsState(
+        targetValue = if (isScrubbing) 7.dp else 3.5.dp,
+        animationSpec = tween(160),
+        label = "scrub_track_height"
+    )
+    val thumbSize by animateDpAsState(
+        targetValue = if (isScrubbing) 18.dp else 11.dp,
+        animationSpec = tween(160),
+        label = "scrub_thumb_size"
+    )
+    val trackGlowAlpha by animateFloatAsState(
+        targetValue = if (isScrubbing) 0.45f else 0f,
+        animationSpec = tween(160),
+        label = "scrub_glow_alpha"
+    )
+
+    Column(modifier = modifier) {
+        AnimatedVisibility(
+            visible = isScrubbing && duration > 0L,
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.92f),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(bottom = 4.dp)
+        ) {
+            Surface(
+                color = Color(0xEA0B0F1A),
+                shape = CircleShape,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                )
+            ) {
+                Text(
+                    text = "${formatDuration(displayedTimeMs)} / ${formatDuration(duration)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        if (isTvMode) {
+            Text(
+                text = "Control TV: OK Pausa · ◀/▶ ±10s · ▲ Episodios · Rojo/S Omitir OP · CH± Ep · Azul/F Cine · Menú Atajos",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+        }
+        Surface(
+            color = Color(0xC2090D16),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = formatDuration(displayedTimeMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (isScrubbing) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (isScrubbing) MaterialTheme.colorScheme.primary else Color.White
+                )
+                BoxWithConstraints(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .padding(horizontal = 10.dp)
+                ) {
+                    val totalWidth = maxWidth
+                    val bufferedFraction = if (duration > 0L) {
+                        (bufferedPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val endingStartFraction = if (duration > 150_000L) {
+                        ((duration - 105_000L).toFloat() / duration.toFloat()).coerceIn(0.6f, 0.98f)
+                    } else {
+                        1f
+                    }
+                    if (trackGlowAlpha > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(displayFraction.coerceIn(0f, 1f))
+                                .height(trackHeight + 6.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = trackGlowAlpha))
                         )
                     }
-                    Surface(
-                        color = Color(0xC2090D16),
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(trackHeight)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = if (isScrubbing) 0.32f else 0.20f))
+                    )
+                    if (endingStartFraction < 0.99f) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = formatDuration(displayedTimeMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isScrubbing) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (isScrubbing) MaterialTheme.colorScheme.primary else Color.White
-                            )
-                            BoxWithConstraints(
-                                contentAlignment = Alignment.CenterStart,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(36.dp)
-                                    .padding(horizontal = 10.dp)
-                            ) {
-                                val totalWidth = maxWidth
-                                val bufferedFraction = if (duration > 0L) {
-                                    (bufferedPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                                } else {
-                                    0f
-                                }
-                                val endingStartFraction = if (duration > 150_000L) {
-                                    ((duration - 105_000L).toFloat() / duration.toFloat()).coerceIn(0.6f, 0.98f)
-                                } else {
-                                    1f
-                                }
-                                // Subtle outer glow track while scrubbing
-                                if (trackGlowAlpha > 0.01f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(displayFraction.coerceIn(0f, 1f))
-                                            .height(trackHeight + 6.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = trackGlowAlpha))
-                                    )
-                                }
-                                // Inactive track
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(trackHeight)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = if (isScrubbing) 0.32f else 0.20f))
-                                )
-                                // Ending zone marker on scrub track
-                                if (endingStartFraction < 0.99f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(x = totalWidth * endingStartFraction)
-                                            .width(totalWidth * (1f - endingStartFraction))
-                                            .height(trackHeight)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.38f))
-                                    )
-                                }
-                                // Buffered track
-                                if (bufferedFraction > 0.005f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(bufferedFraction)
-                                            .height(trackHeight)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.42f))
-                                    )
-                                }
-                                // Active progress track
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(displayFraction.coerceIn(0f, 1f))
-                                        .height(trackHeight)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary)
-                                )
-                                // Expanding thumb
-                                val thumbOffsetX = ((totalWidth - thumbSize) * displayFraction.coerceIn(0f, 1f))
-                                    .coerceAtLeast(0.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .offset(x = thumbOffsetX)
-                                        .size(thumbSize)
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                        .padding(2.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary)
-                                )
-                                // Transparent M3 Slider preserves drag, tap, D-pad, and TalkBack semantics
-                                Slider(
-                                    value = displayFraction,
-                                    onValueChange = { fraction ->
-                                        if (duration > 0L) {
-                                            scrubTargetFraction = fraction.coerceIn(0f, 1f)
-                                            val target = (fraction * duration).toLong()
-                                            currentPos = target
-                                            exoPlayer.seekTo(target)
-                                        }
-                                    },
-                                    onValueChangeFinished = {
-                                        scrubTargetFraction = null
-                                    },
-                                    interactionSource = scrubInteractionSource,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.Transparent,
-                                        activeTrackColor = Color.Transparent,
-                                        inactiveTrackColor = Color.Transparent
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                            val rightDurationLabel = if (showRemainingTime && duration > 0L) {
-                                "-${formatDuration((duration - displayedTimeMs).coerceAtLeast(0L))}"
-                            } else {
-                                formatDuration(duration)
-                            }
-                            Text(
-                                text = rightDurationLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable { showRemainingTime = !showRemainingTime }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                                    .testTag("exo_duration_toggle")
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            IconButton(
-                                onClick = onToggleFullscreen,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("exo_fullscreen_toggle")
-                            ) {
-                                Icon(
-                                    imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                    contentDescription = stringResource(R.string.cd_fullscreen),
-                                    tint = Color.White
-                                )
-                            }
-                        }
+                                .offset(x = totalWidth * endingStartFraction)
+                                .width(totalWidth * (1f - endingStartFraction))
+                                .height(trackHeight)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.38f))
+                        )
                     }
+                    if (bufferedFraction > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(bufferedFraction)
+                                .height(trackHeight)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.42f))
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(displayFraction.coerceIn(0f, 1f))
+                            .height(trackHeight)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                    val thumbOffsetX = ((totalWidth - thumbSize) * displayFraction.coerceIn(0f, 1f))
+                        .coerceAtLeast(0.dp)
+                    Box(
+                        modifier = Modifier
+                            .offset(x = thumbOffsetX)
+                            .size(thumbSize)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                    Slider(
+                        value = displayFraction,
+                        onValueChange = { fraction ->
+                            if (duration > 0L) {
+                                onScrubTargetFractionChange(fraction.coerceIn(0f, 1f))
+                                val target = (fraction * duration).toLong()
+                                clockState.positionMs = target
+                                exoPlayer.seekTo(target)
+                            }
+                        },
+                        onValueChangeFinished = {
+                            onScrubTargetFractionChange(null)
+                        },
+                        interactionSource = scrubInteractionSource,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.Transparent,
+                            activeTrackColor = Color.Transparent,
+                            inactiveTrackColor = Color.Transparent
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                val rightDurationLabel = if (showRemainingTime && duration > 0L) {
+                    "-${formatDuration((duration - displayedTimeMs).coerceAtLeast(0L))}"
+                } else {
+                    formatDuration(duration)
+                }
+                Text(
+                    text = rightDurationLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.88f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onToggleRemainingTime)
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .testTag("exo_duration_toggle")
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                IconButton(
+                    onClick = onToggleFullscreen,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("exo_fullscreen_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        contentDescription = stringResource(R.string.cd_fullscreen),
+                        tint = Color.White
+                    )
                 }
             }
         }
@@ -3051,11 +3230,7 @@ private fun PlayerServersBottomSheet(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = if (provider == AnimeProvider.LATANIME) {
-                        "Solo servidores nativos"
-                    } else {
-                        "Desu (Nativo)"
-                    },
+                    text = "Solo servidores nativos",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
