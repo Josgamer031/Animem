@@ -78,11 +78,11 @@ class JkAnimeHttpClient {
         }
     }
 
-    private val sharedConnectionPool = ConnectionPool(10, 5, TimeUnit.MINUTES)
+    private val sharedConnectionPool = ConnectionPool(5, 2, TimeUnit.MINUTES)
 
     private val sharedDispatcher = Dispatcher().apply {
-        maxRequests = 32
-        maxRequestsPerHost = 10
+        maxRequests = 16
+        maxRequestsPerHost = 6
     }
 
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
@@ -141,22 +141,25 @@ class JkAnimeHttpClient {
     }
 
     fun putUnlockedHtml(url: String, html: String) {
-        if (html.isNotBlank()) {
-            unlockedHtmlCache[normalizeCacheKey(url)] = System.currentTimeMillis() to html
+        if (html.isBlank()) return
+        val now = System.currentTimeMillis()
+        unlockedHtmlCache.entries.removeIf { now - it.value.first > 60_000L }
+        while (unlockedHtmlCache.size >= 12) {
+            val oldestKey = unlockedHtmlCache.entries.minByOrNull { it.value.first }?.key ?: break
+            unlockedHtmlCache.remove(oldestKey)
         }
+        unlockedHtmlCache[normalizeCacheKey(url)] = now to html
+    }
+
+    fun clearUnlockedHtmlCache() {
+        unlockedHtmlCache.clear()
     }
 
     private fun consumeUnlockedHtml(url: String): String? {
         val key = normalizeCacheKey(url)
-        val entry = unlockedHtmlCache[key] ?: return null
+        val entry = unlockedHtmlCache.remove(key) ?: return null
         val ageMs = System.currentTimeMillis() - entry.first
-        return if (ageMs <= 120_000L) {
-            unlockedHtmlCache.remove(key)
-            entry.second
-        } else {
-            unlockedHtmlCache.remove(key)
-            null
-        }
+        return if (ageMs <= 60_000L) entry.second else null
     }
 
     private fun normalizeCacheKey(url: String): String =

@@ -34,7 +34,8 @@ sealed interface AnimeDetailUiState {
         val isLoadingMoreEpisodes: Boolean = false,
         val sortDescending: Boolean = false,
         val similarAnimes: List<AnimeSummary> = emptyList(),
-        val isLoadingSimilar: Boolean = false
+        val isLoadingSimilar: Boolean = false,
+        val isLoadingRelations: Boolean = false
     ) : AnimeDetailUiState
     data class Error(val message: String, val blockedUrl: String? = null) : AnimeDetailUiState
 }
@@ -98,6 +99,7 @@ class AnimeDetailViewModel(
     private val allEpisodesMap = LinkedHashMap<Int, EpisodeItem>()
     private var backgroundPagesJob: Job? = null
     private var similarAnimesJob: Job? = null
+    private var relationsJob: Job? = null
 
     init {
         loadDetail()
@@ -131,6 +133,7 @@ class AnimeDetailViewModel(
     fun loadDetail() {
         backgroundPagesJob?.cancel()
         similarAnimesJob?.cancel()
+        relationsJob?.cancel()
         cachedPages.clear()
         allEpisodesMap.clear()
         viewModelScope.launch {
@@ -157,12 +160,14 @@ class AnimeDetailViewModel(
                         detail = detail,
                         displayedEpisodes = initialDisplayed,
                         selectedPage = initialSelectedPage,
-                        isLoadingSimilar = true
+                        isLoadingSimilar = true,
+                        isLoadingRelations = true
                     )
 
                     if (detail.animeId.isNotBlank()) {
                         startBackgroundEpisodePaging(detail)
                     }
+                    loadRelatedChronology(detail)
                     loadSimilarAnimes(detail)
                 }
                 .onFailure { err ->
@@ -171,6 +176,20 @@ class AnimeDetailViewModel(
                         blockedUrl = (err as? CloudflareBlockedException)?.targetUrl
                     )
                 }
+        }
+    }
+
+    private fun loadRelatedChronology(detail: AnimeDetail) {
+        relationsJob?.cancel()
+        relationsJob = viewModelScope.launch {
+            val relations = runCatching { repository.getRelatedChronology(detail) }
+                .getOrDefault(detail.relations)
+            _uiState.update { state ->
+                (state as? AnimeDetailUiState.Success)?.copy(
+                    detail = state.detail.copy(relations = relations),
+                    isLoadingRelations = false
+                ) ?: state
+            }
         }
     }
 

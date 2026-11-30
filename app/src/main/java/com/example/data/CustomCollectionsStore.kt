@@ -5,17 +5,16 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.CustomAnimeCollection
+import com.example.model.KitsuneJson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.util.UUID
 
 private val Context.collectionsDataStore by preferencesDataStore(name = "kitsune_custom_collections")
 
 class CustomCollectionsStore(private val context: Context) {
 
-    private val json = Json { ignoreUnknownKeys = true }
     private val collectionsKey = stringPreferencesKey("custom_anime_collections")
 
     val collectionsFlow: Flow<List<CustomAnimeCollection>> = context.collectionsDataStore.data.map { prefs ->
@@ -43,7 +42,7 @@ class CustomCollectionsStore(private val context: Context) {
                 createdAtMillis = System.currentTimeMillis()
             )
             created = item
-            prefs[collectionsKey] = json.encodeToString(listOf(item) + current)
+            prefs[collectionsKey] = KitsuneJson.encodeToString(listOf(item) + current)
         }
         return created
     }
@@ -51,7 +50,7 @@ class CustomCollectionsStore(private val context: Context) {
     suspend fun deleteCollection(collectionId: String) {
         context.collectionsDataStore.edit { prefs ->
             val current = decode(prefs[collectionsKey]).filterNot { it.id == collectionId }
-            prefs[collectionsKey] = json.encodeToString(current)
+            prefs[collectionsKey] = KitsuneJson.encodeToString(current)
         }
     }
 
@@ -71,7 +70,7 @@ class CustomCollectionsStore(private val context: Context) {
                     col.copy(animeKeys = (listOf(normalizedKey) + col.animeKeys).distinct())
                 }
             }
-            prefs[collectionsKey] = json.encodeToString(updated)
+            prefs[collectionsKey] = KitsuneJson.encodeToString(updated)
         }
         return nowInCollection
     }
@@ -79,14 +78,14 @@ class CustomCollectionsStore(private val context: Context) {
     suspend fun clearProfile(profileId: String) {
         context.collectionsDataStore.edit { prefs ->
             val remaining = decode(prefs[collectionsKey]).filterNot { it.profileId == profileId }
-            prefs[collectionsKey] = json.encodeToString(remaining)
+            prefs[collectionsKey] = KitsuneJson.encodeToString(remaining)
         }
     }
 
     private fun decode(raw: String?): List<CustomAnimeCollection> {
         if (raw.isNullOrBlank()) return emptyList()
         return try {
-            json.decodeFromString<List<CustomAnimeCollection>>(raw)
+            KitsuneJson.decodeFromString<List<CustomAnimeCollection>>(raw)
         } catch (_: Throwable) {
             emptyList()
         }

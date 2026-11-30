@@ -83,8 +83,11 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TheaterComedy
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -99,9 +102,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -142,6 +147,8 @@ import com.example.R
 import com.example.ads.EpisodeAdCadence
 import com.example.ads.InterstitialAdStatus
 import com.example.ads.LocalInterstitialAdManager
+import com.example.billing.LocalPayPalCheckoutManager
+import com.example.billing.PayPalCheckoutUiState
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.model.AnimeProvider
 import com.example.model.AnimeSummary
@@ -165,6 +172,7 @@ import com.example.ui.components.GoogleSignInOutcome
 import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.components.LatestEpisodeCard
 import com.example.ui.components.ProfileSwitcherDialog
+import com.example.ui.components.PayPalHostedButtonDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StaggeredReveal
 import com.example.ui.components.TvCastBottomSheet
@@ -178,6 +186,8 @@ import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.HomeViewModel
 import com.example.widget.KitsuneHomeWidgetProvider
 import com.example.widget.WidgetSnapshotStore
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -1861,6 +1871,7 @@ private fun PlaybackSettingsBottomSheet(
                                 cloudSyncState.errorMessage != null -> cloudSyncState.errorMessage.orEmpty()
                                 else -> stringResource(
                                     R.string.cloud_sync_synced_counts,
+                                    cloudSyncState.syncedProfilesCount,
                                     cloudSyncState.syncedFavoritesCount,
                                     cloudSyncState.syncedHistoryCount
                                 )
@@ -2429,20 +2440,90 @@ private fun PlaybackSettingsBottomSheet(
                 }
             }
 
-            // Ads cadence status card
-            val adManager = LocalInterstitialAdManager.current
-            val adStatus by (adManager?.adStatus ?: remember { kotlinx.coroutines.flow.MutableStateFlow<InterstitialAdStatus>(InterstitialAdStatus.Idle) })
+            // Ad-free purchase card (PayPal) + ads cadence status card
+            val activity = context as? android.app.Activity
+            val payPalManager = LocalPayPalCheckoutManager.current
+            val payPalState by (payPalManager?.uiState ?: remember { MutableStateFlow(PayPalCheckoutUiState()) })
                 .collectAsStateWithLifecycle()
-            val cadenceInfo = remember(preferences.episodesWatchedForAds) {
-                EpisodeAdCadence.evaluate(preferences.episodesWatchedForAds)
+            val isAdFreeActive = preferences.isAdFree
+            var showPayPalOrderDialog by remember { mutableStateOf(false) }
+            var manualOrderIdInput by remember { mutableStateOf("") }
+
+            if (showPayPalOrderDialog) {
+                AlertDialog(
+                    onDismissRequest = { showPayPalOrderDialog = false },
+                    title = { Text(stringResource(R.string.paypal_restore_dialog_title)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = stringResource(R.string.paypal_restore_dialog_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = manualOrderIdInput,
+                                onValueChange = { manualOrderIdInput = it.trim() },
+                                label = { Text(stringResource(R.string.paypal_restore_dialog_hint)) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("paypal_restore_order_input")
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val entered = manualOrderIdInput.trim()
+                                showPayPalOrderDialog = false
+                                payPalManager?.verifyPendingOrExistingOrder(
+                                    manualOrderId = entered,
+                                    captureIfApproved = true
+                                )
+                            },
+                            enabled = manualOrderIdInput.trim().length >= 8 && !payPalState.isBusy,
+                            modifier = Modifier.testTag("paypal_restore_confirm_button")
+                        ) {
+                            Text(stringResource(R.string.ad_free_verify))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showPayPalOrderDialog = false }) {
+                            Text(stringResource(R.string.paypal_cancel_pending))
+                        }
+                    }
+                )
             }
+
+            PayPalHostedButtonDialog(
+                visible = payPalState.showHostedButtonDialog,
+                clientId = "BAAFMvYPvOh_Tt6WPGuBCTZrsL9RsqooSWeiXmVZmn5yR8_6PNmAwzL1icWy-Z5O1GRhsgeGVxDQg01pSA",
+                hostedButtonId = "GMBURZTRX3ANE",
+                onDismiss = { payPalManager?.dismissHostedButtonCheckout() },
+                onSuccess = { orderId ->
+                    payPalManager?.dismissHostedButtonCheckout()
+                    payPalManager?.verifyPendingOrExistingOrder(manualOrderId = orderId, captureIfApproved = true)
+                }
+            )
+
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                color = if (isAdFreeActive) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                } else {
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f)
+                },
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.testTag("settings_ads_card")
+                border = BorderStroke(
+                    1.dp,
+                    if (isAdFreeActive) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.40f)
+                    }
+                ),
+                modifier = Modifier.testTag("settings_ad_free_card")
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2450,98 +2531,303 @@ private fun PlaybackSettingsBottomSheet(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = if (isAdFreeActive) {
+                                    Icons.Rounded.Verified
+                                } else {
+                                    Icons.Rounded.WorkspacePremium
+                                },
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(18.dp)
+                                tint = if (isAdFreeActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.secondary
+                                },
+                                modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = stringResource(R.string.settings_ads_title),
+                                text = stringResource(
+                                    if (isAdFreeActive) R.string.ad_free_active_title else R.string.ad_free_title
+                                ),
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                         Surface(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            color = if (isAdFreeActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                            } else {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                            },
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                text = if (cadenceInfo.totalEpisodesCount == 0) {
-                                    "1er ep."
-                                } else {
-                                    "${cadenceInfo.episodesInCycle}/${EpisodeAdCadence.EPISODES_PER_AD}"
+                                text = when {
+                                    isAdFreeActive -> stringResource(R.string.ad_free_active_badge)
+                                    else -> "$${payPalState.priceUsd} USD"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                color = if (isAdFreeActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.secondary
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
+
                     Text(
-                        text = stringResource(R.string.settings_ads_desc),
+                        text = stringResource(
+                            if (isAdFreeActive) R.string.ad_free_active_desc else R.string.ad_free_desc
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    LinearProgressIndicator(
-                        progress = {
-                            if (cadenceInfo.totalEpisodesCount == 0) {
-                                0f
-                            } else {
-                                cadenceInfo.episodesInCycle / EpisodeAdCadence.EPISODES_PER_AD.toFloat()
-                            }
-                        },
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                    )
-                    Text(
-                        text = if (cadenceInfo.totalEpisodesCount == 0) {
-                            stringResource(R.string.settings_ads_progress_first)
-                        } else {
-                            stringResource(R.string.settings_ads_progress, cadenceInfo.episodesInCycle)
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                    val adStatusText = when (val s = adStatus) {
-                        InterstitialAdStatus.Idle -> stringResource(R.string.settings_ads_status_idle)
-                        InterstitialAdStatus.Loading -> stringResource(R.string.settings_ads_status_loading)
-                        InterstitialAdStatus.Ready -> stringResource(R.string.settings_ads_status_ready)
-                        is InterstitialAdStatus.Failed -> stringResource(R.string.settings_ads_status_failed, s.code, s.message)
-                    }
-                    Text(
-                        text = adStatusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (adStatus is InterstitialAdStatus.Failed) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                    val activity = context as? android.app.Activity
-                    OutlinedButton(
-                        onClick = {
-                            adManager?.preload(preferredContext = activity ?: context, forceResetRetries = true)
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("settings_ads_reload_button")
-                    ) {
+
+                    if (isAdFreeActive && preferences.payPalOrderId.isNotBlank()) {
                         Text(
-                            text = stringResource(R.string.settings_ads_reload),
-                            style = MaterialTheme.typography.labelMedium
+                            text = stringResource(R.string.paypal_active_order_info, preferences.payPalOrderId),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
                         )
+                    }
+
+                    if (!payPalState.statusMessage.isNullOrBlank()) {
+                        Text(
+                            text = payPalState.statusMessage.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (payPalState.isError) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.secondary
+                            }
+                        )
+                    } else {
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+                                payPalManager?.startCheckout(activity, userId = currentUid)
+                            },
+                            enabled = !payPalState.isBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_ad_free_paypal_button")
+                        ) {
+                            if (payPalState.isBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.WorkspacePremium,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text(
+                                text = stringResource(R.string.paypal_pay_cta, payPalState.priceUsd),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        if (!payPalState.pendingOrderId.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        payPalManager?.verifyPendingOrExistingOrder(captureIfApproved = true)
+                                    },
+                                    enabled = !payPalState.isBusy,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_ad_free_paypal_verify_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.paypal_verify_payment),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { payPalManager?.reopenPendingCheckout(activity) },
+                                    enabled = !payPalState.isBusy,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(stringResource(R.string.paypal_reopen_checkout))
+                                }
+                                TextButton(
+                                    onClick = { payPalManager?.cancelPendingCheckout() },
+                                    enabled = !payPalState.isBusy,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(stringResource(R.string.paypal_cancel_pending))
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showPayPalOrderDialog = true
+                                },
+                                enabled = !payPalState.isBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_ad_free_restore_paypal_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.paypal_restore_id_cta),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isAdFreeActive) {
+                val adManager = LocalInterstitialAdManager.current
+                val adStatus by (adManager?.adStatus ?: remember { kotlinx.coroutines.flow.MutableStateFlow<InterstitialAdStatus>(InterstitialAdStatus.Idle) })
+                    .collectAsStateWithLifecycle()
+                val cadenceInfo = remember(preferences.episodesWatchedForAds) {
+                    EpisodeAdCadence.evaluate(preferences.episodesWatchedForAds)
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.testTag("settings_ads_card")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_ads_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = if (cadenceInfo.totalEpisodesCount == 0) {
+                                        "1er ep."
+                                    } else {
+                                        "${cadenceInfo.episodesInCycle}/${EpisodeAdCadence.EPISODES_PER_AD}"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.settings_ads_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LinearProgressIndicator(
+                            progress = {
+                                if (cadenceInfo.totalEpisodesCount == 0) {
+                                    0f
+                                } else {
+                                    cadenceInfo.episodesInCycle / EpisodeAdCadence.EPISODES_PER_AD.toFloat()
+                                }
+                            },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                        )
+                        Text(
+                            text = if (cadenceInfo.totalEpisodesCount == 0) {
+                                stringResource(R.string.settings_ads_progress_first)
+                            } else {
+                                stringResource(R.string.settings_ads_progress, cadenceInfo.episodesInCycle)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        val adStatusText = when (val s = adStatus) {
+                            InterstitialAdStatus.Idle -> stringResource(R.string.settings_ads_status_idle)
+                            InterstitialAdStatus.Loading -> stringResource(R.string.settings_ads_status_loading)
+                            InterstitialAdStatus.Ready -> stringResource(R.string.settings_ads_status_ready)
+                            is InterstitialAdStatus.Failed -> stringResource(R.string.settings_ads_status_failed, s.code, s.message)
+                        }
+                        Text(
+                            text = adStatusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (adStatus is InterstitialAdStatus.Failed) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                adManager?.preload(preferredContext = activity ?: context, forceResetRetries = true)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_ads_reload_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_ads_reload),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
                 }
             }

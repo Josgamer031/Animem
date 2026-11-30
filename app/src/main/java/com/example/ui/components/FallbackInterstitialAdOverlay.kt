@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -69,7 +70,8 @@ private data class HousePromoCard(
 fun FallbackInterstitialAdOverlay(
     visible: Boolean,
     adErrorDetail: String? = null,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onRemoveAdsClick: (() -> Unit)? = null
 ) {
     var secondsRemaining by remember(visible) { mutableIntStateOf(4) }
     var promoSeed by remember { mutableIntStateOf(0) }
@@ -303,6 +305,28 @@ fun FallbackInterstitialAdOverlay(
                             },
                             fontWeight = FontWeight.Bold
                         )
+                    }
+
+                    if (onRemoveAdsClick != null) {
+                        OutlinedButton(
+                            onClick = onRemoveAdsClick,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("fallback_ad_remove_ads_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WorkspacePremium,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = stringResource(R.string.ad_free_overlay_cta),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }

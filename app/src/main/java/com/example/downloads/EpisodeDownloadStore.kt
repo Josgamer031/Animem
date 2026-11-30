@@ -5,18 +5,17 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.DownloadStatus
+import com.example.model.KitsuneJson
 import com.example.model.OfflineEpisodeDownload
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 private val Context.downloadsDataStore by preferencesDataStore(name = "kitsune_offline_downloads")
 
 class EpisodeDownloadStore(private val context: Context) {
 
-    private val json = Json { ignoreUnknownKeys = true }
     private val downloadsKey = stringPreferencesKey("offline_episodes_json")
 
     val downloadsFlow: Flow<List<OfflineEpisodeDownload>> =
@@ -40,7 +39,7 @@ class EpisodeDownloadStore(private val context: Context) {
             } else {
                 current.add(0, updated)
             }
-            prefs[downloadsKey] = json.encodeToString(current)
+            prefs[downloadsKey] = KitsuneJson.encodeToString(current)
         }
     }
 
@@ -69,7 +68,7 @@ class EpisodeDownloadStore(private val context: Context) {
                         prev.updatedAtMillis
                     }
                 )
-                prefs[downloadsKey] = json.encodeToString(current)
+                prefs[downloadsKey] = KitsuneJson.encodeToString(current)
             }
         }
     }
@@ -78,7 +77,7 @@ class EpisodeDownloadStore(private val context: Context) {
         context.downloadsDataStore.edit { prefs ->
             val current = decodeList(prefs[downloadsKey])
                 .filterNot { it.id == id }
-            prefs[downloadsKey] = json.encodeToString(current)
+            prefs[downloadsKey] = KitsuneJson.encodeToString(current)
         }
     }
 
@@ -91,7 +90,7 @@ class EpisodeDownloadStore(private val context: Context) {
     private fun decodeList(raw: String?): List<OfflineEpisodeDownload> {
         if (raw.isNullOrBlank()) return emptyList()
         return try {
-            json.decodeFromString<List<OfflineEpisodeDownload>>(raw)
+            KitsuneJson.decodeFromString<List<OfflineEpisodeDownload>>(raw)
         } catch (_: Throwable) {
             emptyList()
         }

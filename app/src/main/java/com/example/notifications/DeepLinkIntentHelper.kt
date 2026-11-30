@@ -189,6 +189,16 @@ object DeepLinkIntentHelper {
                         else -> null
                     }
                 }
+                "paypal-return" -> {
+                    val token = uri.getQueryParameter("token")?.trim().orEmpty()
+                    val validOrderId = token.takeIf { it.matches(Regex("""^[A-Za-z0-9_-]{8,64}$""")) }.orEmpty()
+                    LaunchDeepLink.PayPalReturn(orderId = validOrderId)
+                }
+                "paypal-cancel" -> {
+                    val token = uri.getQueryParameter("token")?.trim().orEmpty()
+                    val validOrderId = token.takeIf { it.matches(Regex("""^[A-Za-z0-9_-]{8,64}$""")) }.orEmpty()
+                    LaunchDeepLink.PayPalCancel(orderId = validOrderId)
+                }
                 else -> null
             }
         }

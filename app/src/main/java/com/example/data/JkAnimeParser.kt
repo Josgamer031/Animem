@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.model.AnimeDetail
 import com.example.model.AnimeProvider
+import com.example.model.AnimeRelation
 import com.example.model.AnimeSchedule
 import com.example.model.AnimeSummary
 import com.example.model.DirectoryPage
@@ -26,12 +27,15 @@ object JkAnimeParser {
     private const val BASE_URL = "https://jkanime.net"
 
     private val NON_ANIME_SLUGS = setOf(
-        "directorio", "buscar", "horario", "top", "genero", "letra",
-        "estrenos", "peliculas", "ovas", "onas", "especiales", "anime",
-        "animes", "emision", "finalizado", "finalizados", "calendario",
-        "noticias", "favoritos", "mi-lista", "login", "registro", "perfil",
-        "historia", "terminos", "terminos-y-condiciones", "privacidad",
-        "politica-de-privacidad", "dmca", "contacto", "user", "ajax", "cdn-cgi"
+        "directorio", "buscar", "horario", "top", "top-animes", "ultimos-animes",
+        "genero", "generos", "letra", "estrenos", "peliculas", "ovas", "onas",
+        "especiales", "anime", "animes", "emision", "finalizado", "finalizados",
+        "calendario", "noticias", "favoritos", "mi-lista", "login", "registro",
+        "perfil", "historia", "terminos", "terminos-y-condiciones", "privacidad",
+        "politica-de-privacidad", "dmca", "contacto", "user", "ajax", "cdn-cgi",
+        "temporada", "temporadas", "studio", "studios", "tag", "tags",
+        "idioma", "idiomas", "latino", "castellano", "relacionados", "cronologia",
+        "descargas", "foro", "comunidad", "ayuda", "faq"
     )
 
     private val GENERIC_ACTION_LABELS = setOf(
@@ -866,6 +870,8 @@ object JkAnimeParser {
                 }
             }
 
+        val relations = parseRelations(slug, doc)
+
         return AnimeDetail(
             slug = slug,
             animeId = animeId,
@@ -879,8 +885,174 @@ object JkAnimeParser {
             totalEpisodesText = totalEpisodesText,
             genres = genres,
             episodes = mergedDirect.values.sortedBy { it.number },
-            pageRanges = pageRanges.sortedBy { it.page }
+            pageRanges = pageRanges.sortedBy { it.page },
+            relations = relations
         )
+    }
+
+    private fun parseRelations(slug: String, doc: Document): List<AnimeRelation> {
+        val bySlug = LinkedHashMap<String, AnimeRelation>()
+
+        fun classifyRelationLabel(raw: String): String {
+            val l = raw.lowercase()
+                .replace("á", "a")
+                .replace("é", "e")
+                .replace("í", "i")
+                .replace("ó", "o")
+                .replace("ú", "u")
+            return when {
+                "precuela" in l || "prequel" in l || "antecesor" in l -> "Precuela"
+                "secuela" in l || "sequel" in l || "continuacion" in l -> "Secuela"
+                "spin-off" in l || "spinoff" in l || "historia paralela" in l || "side story" in l -> "Spin-off"
+                "pelicula" in l || "movie" in l -> "Película"
+                "ova" in l || "oad" in l || "especial" in l || "special" in l -> "OVA / Especial"
+                else -> "Relacionado"
+            }
+        }
+
+        fun addRelation(relSlug: String, relTitle: String, cover: String, rawType: String) {
+            if (relSlug.isBlank() || relSlug.equals(slug, ignoreCase = true) || relSlug in NON_ANIME_SLUGS) return
+            val cleanTitle = relTitle.trim().takeIf { !isGenericActionLabel(it) } ?: formatSlugTitle(relSlug)
+            val normalizedType = classifyRelationLabel(rawType)
+            val existing = bySlug[relSlug]
+            if (existing == null) {
+                bySlug[relSlug] = AnimeRelation(
+                    slug = relSlug,
+                    title = cleanTitle,
+                    coverUrl = cover,
+                    relationType = normalizedType,
+                    provider = AnimeProvider.JKANIME
+                )
+            } else {
+                bySlug[relSlug] = existing.copy(
+                    title = if (existing.title == formatSlugTitle(relSlug) && cleanTitle.isNotBlank()) cleanTitle else existing.title,
+                    coverUrl = existing.coverUrl.ifBlank { cover },
+                    relationType = if (existing.relationType == "Relacionado" && normalizedType != "Relacionado") {
+                        normalizedType
+                    } else {
+                        existing.relationType
+                    }
+                )
+            }
+        }
+
+        fun normalizeAccents(raw: String): String = raw.lowercase()
+            .replace("á", "a")
+            .replace("é", "e")
+            .replace("í", "i")
+            .replace("ó", "o")
+            .replace("ú", "u")
+            .replace("ñ", "n")
+
+        fun isValidHref(rawHref: String): Boolean {
+            val t = rawHref.trim()
+            return t.isNotBlank() &&
+                !t.startsWith("#") &&
+                !t.startsWith("javascript:", ignoreCase = true)
+        }
+
+        val excludedMetaLabels = listOf(
+            "titulo", "alternativ", "sinonim", "ingles", "japones", "romaji", "kanji",
+            "otro", "genero", "estudio", "studio", "productor", "duracion", "idioma",
+            "audio", "calidad", "estado", "tipo", "emitido", "fecha", "episodio",
+            "licencia", "fuente", "source", "temporada", "sinopsis"
+        )
+        val relationLabelRegex = Regex(
+            """\b(secuelas?|precuelas?|prequel|sequel|antecesor|continuacion|relacionad[oa]?s?|spin-?offs?|historia\s+paralela|side\s+story|peliculas?|movies?|ovas?|oads?|especiales?|specials?|cronolog[ia]*|franquicia|adaptacion)\b""",
+            RegexOption.IGNORE_CASE
+        )
+
+        // 1. Metadata list rows (e.g., "Precuela: ...", "Secuela: ...", "Relacionados: ...")
+        doc.select("div.anime__details__widget ul li, ul.anime_info li").forEach { li ->
+            val text = li.text().trim()
+            if (!text.contains(":")) return@forEach
+            val rowLabel = text.substringBefore(":").trim()
+            val rowLabelNorm = normalizeAccents(rowLabel)
+            if (excludedMetaLabels.any { it in rowLabelNorm }) return@forEach
+            if (!relationLabelRegex.containsMatchIn(rowLabelNorm)) return@forEach
+            li.select("a[href]").forEach { a ->
+                val rawHref = a.attr("href")
+                if (!isValidHref(rawHref)) return@forEach
+                val href = normalizeUrl(rawHref)
+                val relSlug = extractSlugFromAnimeUrl(href) ?: return@forEach
+                val relTitle = a.attr("title").trim().takeIf { !isGenericActionLabel(it) }
+                    ?: a.text().trim().takeIf { !isGenericActionLabel(it) }
+                    ?: formatSlugTitle(relSlug)
+                val cover = extractImageUrl(a)
+                addRelation(relSlug, relTitle, cover, rowLabel)
+            }
+        }
+
+        // 2. Related / Chronology sections and cards (never match anime titles or alternative-title boxes)
+        val sectionRegex = Regex(
+            """\b(secuelas?|precuelas?|relacionad[oa]?s?|cronolog[ií]a|franquicia|spin-?offs?|historia\s+paralela)\b""",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun collectFromContainer(container: Element, sectionLabel: String) {
+            if (container.selectFirst(".anime__details__text, .anime__details__widget, .anime__details__title") != null) {
+                return
+            }
+            val anchors = container.select("a[href]")
+            val distinctSlugs = anchors
+                .filter { isValidHref(it.attr("href")) }
+                .mapNotNull { extractSlugFromAnimeUrl(normalizeUrl(it.attr("href"))) }
+                .distinct()
+            if (distinctSlugs.isEmpty() || distinctSlugs.size > 24) return
+            anchors.forEach { a ->
+                val rawHref = a.attr("href")
+                if (!isValidHref(rawHref)) return@forEach
+                val href = normalizeUrl(rawHref)
+                val relSlug = extractSlugFromAnimeUrl(href) ?: return@forEach
+                if (relSlug.equals(slug, ignoreCase = true)) return@forEach
+                val scope = findSingleAnimeParent(a, relSlug) ?: a.parent() ?: a
+                val relTitle = scope.select("h5 a, h5, h4, h3, h6, .title, .card-title, strong")
+                    .map { it.text().trim() }
+                    .firstOrNull { !isGenericActionLabel(it) }
+                    ?: a.attr("title").trim().takeIf { !isGenericActionLabel(it) }
+                    ?: a.text().trim().takeIf { !isGenericActionLabel(it) }
+                    ?: formatSlugTitle(relSlug)
+                val badgeText = scope.select(".badge, .label, .type, .relation, span, small")
+                    .joinToString(" ") { it.text().trim() }
+                val cover = extractImageUrl(scope).ifBlank { extractImageUrl(a) }
+                addRelation(relSlug, relTitle, cover, "$badgeText $sectionLabel")
+            }
+        }
+
+        doc.select("section, div.row, div.anime__details__sidebar, div.card, div.box, ul.list-group, div.related, div.relaciones")
+            .forEach { container ->
+                val headingEl = container.selectFirst("h1, h2, h3, h4, h5, h6, .section-title, .card-header")
+                    ?: return@forEach
+                if (headingEl.parents().any { it.hasClass("anime__details__title") }) return@forEach
+                val heading = headingEl.text().trim()
+                val headingNorm = normalizeAccents(heading)
+                if ("alternativ" in headingNorm || "sinonim" in headingNorm || "titulo" in headingNorm) return@forEach
+                if (heading.isNotBlank() && sectionRegex.containsMatchIn(heading)) {
+                    collectFromContainer(container, heading)
+                }
+            }
+
+        // 3. Sibling heading pattern: <h4>Relacionados</h4><div class="row">...</div>
+        doc.select("h2, h3, h4, h5").forEach { heading ->
+            if (heading.parents().any { it.hasClass("anime__details__title") }) return@forEach
+            val headingText = heading.text().trim()
+            val headingNorm = normalizeAccents(headingText)
+            if ("alternativ" in headingNorm || "sinonim" in headingNorm || "titulo" in headingNorm) return@forEach
+            if (!sectionRegex.containsMatchIn(headingText)) return@forEach
+            var sibling = heading.nextElementSibling()
+            var steps = 0
+            while (sibling != null && steps < 3) {
+                if (sibling.tagName() in listOf("h2", "h3", "h4", "h5")) break
+                if (sibling.select("a[href]").isNotEmpty()) {
+                    collectFromContainer(sibling, headingText)
+                    break
+                }
+                sibling = sibling.nextElementSibling()
+                steps++
+            }
+        }
+
+        return bySlug.values.toList()
     }
 
     data class EpisodePageResult(

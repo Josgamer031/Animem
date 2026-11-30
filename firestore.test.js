@@ -132,6 +132,22 @@ function buildValidCommunityReplyPayload(uid, postId, overrides = {}) {
   };
 }
 
+function buildValidProfilePayload(uid, profileId = "default", overrides = {}) {
+  const now = new Date(Date.now() - 1000);
+  return {
+    userId: uid,
+    profileId,
+    name: "Kitsune",
+    avatarKey: "kitsune",
+    preferredProviderId: "jkanime",
+    createdAtMillis: 1700000000000,
+    updatedAtMillis: 1700000005000,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
 test("Unauthenticated user cannot list, get, or write episode comments", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const commentsCol = unauthDb
@@ -494,3 +510,201 @@ test("Community posts and replies enforce auth, PII absence, bounded like toggli
   await assertSucceeds(bobPosts.doc("post_1").collection("replies").doc("reply_1").delete());
   await assertSucceeds(alicePosts.doc("post_1").delete());
 });
+
+test("Cloud Profiles enforce strict per-user ownership, schema bounds, and immutable fields", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const aliceProfiles = aliceDb.collection("users").doc(ALICE_UID).collection("profiles");
+  const bobViewAliceProfiles = bobDb.collection("users").doc(ALICE_UID).collection("profiles");
+
+  // Unauthenticated access is denied
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("profiles").get()
+  );
+  await assertFails(
+    unauthDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("profiles")
+      .doc("default")
+      .set(buildValidProfilePayload(ALICE_UID))
+  );
+
+  // Owner create, list, get, and update succeed
+  await assertSucceeds(
+    aliceProfiles.doc("default").set(buildValidProfilePayload(ALICE_UID, "default"))
+  );
+  await assertSucceeds(
+    aliceProfiles
+      .doc("p_1234abcd")
+      .set(buildValidProfilePayload(ALICE_UID, "p_1234abcd", { name: "Sakura", avatarKey: "mage" }))
+  );
+  await assertSucceeds(aliceProfiles.get());
+  await assertSucceeds(aliceProfiles.doc("p_1234abcd").get());
+  await assertSucceeds(
+    aliceProfiles.doc("p_1234abcd").update({
+      name: "Sakura Chan",
+      avatarKey: "neko",
+      preferredProviderId: "latanime",
+      updatedAtMillis: 1700000099000,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Cross-user access is denied
+  await assertFails(bobViewAliceProfiles.get());
+  await assertFails(bobViewAliceProfiles.doc("default").get());
+  await assertFails(
+    bobViewAliceProfiles
+      .doc("bob_injected")
+      .set(buildValidProfilePayload(ALICE_UID, "bob_injected"))
+  );
+  await assertFails(
+    bobViewAliceProfiles.doc("p_1234abcd").update({
+      name: "Hijacked",
+      updatedAtMillis: 1700000199000,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(bobViewAliceProfiles.doc("p_1234abcd").delete());
+
+  // Schema validation rejects @DocumentId id, mismatched profileId, long names, bad provider, negative timestamps
+  await assertFails(
+    aliceProfiles
+      .doc("bad_id_field")
+      .set(buildValidProfilePayload(ALICE_UID, "bad_id_field", { id: "bad_id_field" }))
+  );
+  await assertFails(
+    aliceProfiles
+      .doc("mismatch_doc")
+      .set(buildValidProfilePayload(ALICE_UID, "other_id"))
+  );
+  await assertFails(
+    aliceProfiles
+      .doc("long_name")
+      .set(buildValidProfilePayload(ALICE_UID, "long_name", { name: "A".repeat(25) }))
+  );
+  await assertFails(
+    aliceProfiles
+      .doc("bad_provider")
+      .set(buildValidProfilePayload(ALICE_UID, "bad_provider", { preferredProviderId: "crunchy" }))
+  );
+  await assertFails(
+    aliceProfiles
+      .doc("bad_millis")
+      .set(
+        buildValidProfilePayload(ALICE_UID, "bad_millis", {
+          createdAtMillis: 2000,
+          updatedAtMillis: 1000,
+        })
+      )
+  );
+
+  // Immutable fields cannot change on update
+  await assertFails(
+    aliceProfiles.doc("p_1234abcd").update({
+      createdAtMillis: 123456,
+      updatedAtMillis: 1700000299000,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(
+    aliceProfiles.doc("p_1234abcd").update({
+      createdAt: new Date(Date.now() - 100),
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Owner can delete custom profile
+  await assertSucceeds(aliceProfiles.doc("p_1234abcd").delete());
+});
+
+function buildValidEntitlementPayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 1000);
+  return {
+    userId: uid,
+    entitlementId: "ad_free",
+    adFree: true,
+    paymentMethod: "paypal",
+    orderId: "5O190127TN364715T",
+    amountUsd: "2.99",
+    currencyCode: "USD",
+    verifiedAtMillis: 1700000000000,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+test("Cloud Entitlements enforce owner-only access, valid PayPal/Play schema, and non-deletable receipts", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const aliceEntitlements = aliceDb.collection("users").doc(ALICE_UID).collection("entitlements");
+  const bobViewAlice = bobDb.collection("users").doc(ALICE_UID).collection("entitlements");
+
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("entitlements").doc("ad_free").get()
+  );
+  await assertFails(
+    unauthDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("entitlements")
+      .doc("ad_free")
+      .set(buildValidEntitlementPayload(ALICE_UID))
+  );
+
+  await assertSucceeds(
+    aliceEntitlements.doc("ad_free").set(buildValidEntitlementPayload(ALICE_UID))
+  );
+  await assertSucceeds(aliceEntitlements.doc("ad_free").get());
+  await assertSucceeds(aliceEntitlements.get());
+
+  await assertFails(bobViewAlice.get());
+  await assertFails(bobViewAlice.doc("ad_free").get());
+  await assertFails(
+    bobViewAlice.doc("ad_free").set(buildValidEntitlementPayload(ALICE_UID))
+  );
+
+  // Invalid entitlement ID, payment method, short orderId, or non-USD currency fails
+  await assertFails(
+    aliceEntitlements
+      .doc("other_doc")
+      .set(buildValidEntitlementPayload(ALICE_UID, { entitlementId: "other_doc" }))
+  );
+  await assertFails(
+    aliceEntitlements
+      .doc("ad_free")
+      .set(buildValidEntitlementPayload(ALICE_UID, { paymentMethod: "crypto" }))
+  );
+  await assertFails(
+    aliceEntitlements
+      .doc("ad_free")
+      .set(buildValidEntitlementPayload(ALICE_UID, { orderId: "123" }))
+  );
+  await assertFails(
+    aliceEntitlements
+      .doc("ad_free")
+      .set(buildValidEntitlementPayload(ALICE_UID, { currencyCode: "EUR" }))
+  );
+
+  // Valid update succeeds, delete is denied
+  await assertSucceeds(
+    aliceEntitlements.doc("ad_free").update({
+      paymentMethod: "paypal",
+      orderId: "8AB12345CD678901E",
+      amountUsd: "2.99",
+      currencyCode: "USD",
+      adFree: true,
+      verifiedAtMillis: 1700000050000,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(aliceEntitlements.doc("ad_free").delete());
+});
+
+

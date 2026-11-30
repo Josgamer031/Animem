@@ -6,6 +6,9 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+val KitsuneJson: Json = Json { ignoreUnknownKeys = true }
 
 @Serializable
 enum class AnimeProvider(
@@ -177,7 +180,8 @@ data class UserProfile(
     val name: String,
     val avatarKey: String = "kitsune",
     val preferredProviderId: String = AnimeProvider.JKANIME.id,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = createdAtMillis
 )
 
 data class ScheduleItem(
@@ -294,6 +298,14 @@ sealed interface LaunchDeepLink {
     data class OpenTab(
         val tabId: String
     ) : LaunchDeepLink
+
+    data class PayPalReturn(
+        val orderId: String
+    ) : LaunchDeepLink
+
+    data class PayPalCancel(
+        val orderId: String
+    ) : LaunchDeepLink
 }
 
 @Serializable
@@ -316,6 +328,7 @@ data class CloudSyncState(
     val userName: String = "",
     val isSyncing: Boolean = false,
     val lastSyncedAtMillis: Long = 0L,
+    val syncedProfilesCount: Int = 0,
     val syncedFavoritesCount: Int = 0,
     val syncedHistoryCount: Int = 0,
     val errorMessage: String? = null
@@ -386,7 +399,10 @@ data class UserPreferences(
     val colorTheme: AppColorTheme = AppColorTheme.KITSUNE_RED,
     val amoledBlack: Boolean = false,
     val episodesWatchedForAds: Int = 0,
+    val isAdFree: Boolean = false,
+    val payPalOrderId: String = "",
     val downloadsWifiOnly: Boolean = false,
+    val hasSeenAdFreeWelcome: Boolean = false,
     val followedPremiereAnimes: List<String> = emptyList(),
     val seenCommunityPostReplies: Map<String, Int> = emptyMap()
 )

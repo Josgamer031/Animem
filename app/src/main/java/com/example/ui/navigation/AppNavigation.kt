@@ -369,6 +369,8 @@ private fun KitsuneMainShell(
                     restoreState = true
                 }
             }
+            is LaunchDeepLink.PayPalReturn,
+            is LaunchDeepLink.PayPalCancel -> Unit
         }
     }
 
@@ -410,13 +412,26 @@ private fun KitsuneMainShell(
     }
 
     var lastDetailNavAtMs by remember { mutableLongStateOf(0L) }
+    var lastDetailNavKey by remember { mutableStateOf("") }
     fun navigateToAnimeDetail(slug: String, providerId: String) {
+        val cleanSlug = slug.trim().trim('/')
+        if (cleanSlug.isBlank()) return
+        val targetKey = "${providerId.lowercase()}:$cleanSlug"
         val now = System.currentTimeMillis()
-        if (now - lastDetailNavAtMs < 450L) return
-        lastDetailNavAtMs = now
-        navController.navigate(AnimeDetailRoute(slug, providerId)) {
-            launchSingleTop = true
+        if (targetKey == lastDetailNavKey && now - lastDetailNavAtMs < 450L) return
+        val topEntry = navController.currentBackStackEntry
+        if (topEntry?.destination?.hasRoute<AnimeDetailRoute>() == true) {
+            val currentRoute = runCatching { topEntry.toRoute<AnimeDetailRoute>() }.getOrNull()
+            if (currentRoute != null &&
+                currentRoute.slug.equals(cleanSlug, ignoreCase = true) &&
+                currentRoute.providerId.equals(providerId, ignoreCase = true)
+            ) {
+                return
+            }
         }
+        lastDetailNavKey = targetKey
+        lastDetailNavAtMs = now
+        navController.navigate(AnimeDetailRoute(cleanSlug, providerId))
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -451,7 +466,7 @@ private fun KitsuneMainShell(
                                 shape = RoundedCornerShape(26.dp),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                                 tonalElevation = 6.dp,
-                                shadowElevation = 12.dp,
+                                shadowElevation = 0.dp,
                                 border = BorderStroke(
                                     width = 1.dp,
                                     brush = Brush.horizontalGradient(
@@ -732,6 +747,7 @@ private fun KitsuneMainShell(
                                     CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                         val route: AnimeDetailRoute = entry.toRoute()
                                         val vm: AnimeDetailViewModel = viewModel(
+                                            key = "anime_detail_${route.providerId}_${route.slug}",
                                             factory = JkAnimeViewModelFactory(
                                                 repository = repository,
                                                 slug = route.slug,

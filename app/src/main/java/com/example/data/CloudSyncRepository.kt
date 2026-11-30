@@ -5,6 +5,7 @@ import androidx.annotation.Keep
 import com.example.R
 import com.example.model.AnimeProvider
 import com.example.model.FavoriteAnime
+import com.example.model.UserProfile
 import com.example.model.WatchHistoryEntry
 import com.example.model.WatchStatus
 import com.google.firebase.Timestamp
@@ -89,11 +90,64 @@ data class CloudHistoryDoc(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudProfileDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val profileId: String = "",
+    val name: String = "",
+    val avatarKey: String = "kitsune",
+    val preferredProviderId: String = AnimeProvider.JKANIME.id,
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toDomain(): UserProfile? {
+        val resolvedId = profileId.ifBlank { id }.trim()
+        if (resolvedId.isBlank() || name.isBlank()) return null
+        val safeCreated = createdAtMillis.coerceAtLeast(0L)
+        val safeUpdated = updatedAtMillis.coerceAtLeast(safeCreated)
+        return UserProfile(
+            id = resolvedId.take(64),
+            name = name.trim().take(24),
+            avatarKey = avatarKey.trim().ifBlank { "kitsune" }.take(32),
+            preferredProviderId = if (preferredProviderId == AnimeProvider.LATANIME.id) {
+                AnimeProvider.LATANIME.id
+            } else {
+                AnimeProvider.JKANIME.id
+            },
+            createdAtMillis = safeCreated,
+            updatedAtMillis = safeUpdated
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudEntitlementDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val entitlementId: String = "ad_free",
+    val adFree: Boolean = false,
+    val paymentMethod: String = "",
+    val orderId: String = "",
+    val amountUsd: String = "",
+    val currencyCode: String = "USD",
+    val verifiedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 data class CloudSyncResult(
+    val mergedProfiles: List<UserProfile>,
     val mergedFavorites: List<FavoriteAnime>,
     val mergedHistory: List<WatchHistoryEntry>,
+    val totalProfiles: Int,
     val totalFavorites: Int,
-    val totalHistory: Int
+    val totalHistory: Int,
+    val cloudAdFreeEntitlement: CloudEntitlementDoc? = null
 )
 
 class CloudSyncRepository(context: Context) {
@@ -101,14 +155,23 @@ class CloudSyncRepository(context: Context) {
     private val db: FirebaseFirestore =
         FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
 
+    private fun profilesCol(userId: String) =
+        db.collection("users").document(userId).collection("profiles")
+
     private fun favoritesCol(userId: String) =
         db.collection("users").document(userId).collection("favorites")
 
     private fun historyCol(userId: String) =
         db.collection("users").document(userId).collection("history")
 
+    private fun entitlementsCol(userId: String) =
+        db.collection("users").document(userId).collection("entitlements")
+
     private fun sanitizeId(raw: String): String =
         raw.trim().replace(Regex("""[^a-zA-Z0-9_-]"""), "_").ifBlank { "item" }.take(128)
+
+    private fun buildProfileDocId(profileId: String): String =
+        sanitizeId(profileId).take(64)
 
     private fun buildFavoriteDocId(profileId: String, providerId: String, slug: String): String =
         sanitizeId("${profileId}__${providerId}__${slug}")
@@ -118,14 +181,32 @@ class CloudSyncRepository(context: Context) {
 
     suspend fun syncAll(
         userId: String,
+        localProfiles: List<UserProfile>,
         localFavorites: List<FavoriteAnime>,
         localHistory: List<WatchHistoryEntry>
     ): Result<CloudSyncResult> {
+        val profilesPath = "users/$userId/profiles"
         val favPath = "users/$userId/favorites"
         val histPath = "users/$userId/history"
+        var currentPath = profilesPath
+        var currentOp = OperationType.LIST
         return try {
+            val cloudProfilesSnap = profilesCol(userId).get().await()
+            currentPath = favPath
             val cloudFavSnap = favoritesCol(userId).get().await()
+            currentPath = histPath
             val cloudHistSnap = historyCol(userId).get().await()
+            currentPath = "users/$userId/entitlements/ad_free"
+            currentOp = OperationType.GET
+            val cloudEntitlement = entitlementsCol(userId).document("ad_free").get().await()
+                .toObject(CloudEntitlementDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.takeIf { it.adFree && it.orderId.isNotBlank() }
+
+            val cloudProfilesByDocId = LinkedHashMap<String, CloudProfileDoc>()
+            cloudProfilesSnap.documents.forEach { doc ->
+                doc.toObject(CloudProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?.let { cloudProfilesByDocId[doc.id] = it }
+            }
 
             val cloudFavByDocId = LinkedHashMap<String, CloudFavoriteDoc>()
             cloudFavSnap.documents.forEach { doc ->
@@ -137,6 +218,29 @@ class CloudSyncRepository(context: Context) {
             cloudHistSnap.documents.forEach { doc ->
                 doc.toObject(CloudHistoryDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?.let { cloudHistByDocId[doc.id] = it }
+            }
+
+            // Merge profiles (cloud <-> local) and push missing/newer local profiles
+            val mergedProfilesMap = LinkedHashMap<String, UserProfile>()
+            cloudProfilesByDocId.values.mapNotNull { it.toDomain() }.forEach { profile ->
+                mergedProfilesMap[buildProfileDocId(profile.id)] = profile
+            }
+            val profilesToPush = mutableListOf<Pair<String, UserProfile>>()
+            localProfiles.forEach { local ->
+                val docId = buildProfileDocId(local.id)
+                val cloud = mergedProfilesMap[docId]
+                if (cloud == null || local.updatedAtMillis > cloud.updatedAtMillis) {
+                    val normalizedLocal = if (local.id == docId) local else local.copy(id = docId)
+                    mergedProfilesMap[docId] = normalizedLocal
+                    profilesToPush += docId to normalizedLocal
+                }
+            }
+
+            profilesToPush.forEach { (docId, profile) ->
+                val exists = cloudProfilesByDocId.containsKey(docId)
+                currentPath = "$profilesPath/$docId"
+                currentOp = if (exists) OperationType.UPDATE else OperationType.CREATE
+                writeProfileInternal(userId, docId, profile, exists)
             }
 
             // Merge favorites (cloud <-> local) and push missing/newer local items
@@ -158,6 +262,8 @@ class CloudSyncRepository(context: Context) {
 
             favToPush.forEach { (docId, item) ->
                 val exists = cloudFavByDocId.containsKey(docId)
+                currentPath = "$favPath/$docId"
+                currentOp = if (exists) OperationType.UPDATE else OperationType.CREATE
                 writeFavoriteInternal(userId, docId, item, exists)
             }
 
@@ -178,22 +284,110 @@ class CloudSyncRepository(context: Context) {
 
             histToPush.forEach { (docId, entry) ->
                 val exists = cloudHistByDocId.containsKey(docId)
+                currentPath = "$histPath/$docId"
+                currentOp = if (exists) OperationType.UPDATE else OperationType.CREATE
                 writeHistoryInternal(userId, docId, entry, exists)
             }
 
+            val sortedProfiles = mergedProfilesMap.values.sortedWith(
+                compareBy<UserProfile> { it.id != ProfileStore.DEFAULT_PROFILE_ID }
+                    .thenBy { it.createdAtMillis }
+            )
+
             Result.success(
                 CloudSyncResult(
+                    mergedProfiles = sortedProfiles,
                     mergedFavorites = mergedFavMap.values.sortedByDescending { it.addedAtMillis },
                     mergedHistory = mergedHistMap.values.sortedByDescending { it.updatedAtMillis },
+                    totalProfiles = sortedProfiles.size,
                     totalFavorites = mergedFavMap.size,
-                    totalHistory = mergedHistMap.size
+                    totalHistory = mergedHistMap.size,
+                    cloudAdFreeEntitlement = cloudEntitlement
                 )
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val path = if (e.message?.contains("history", true) == true) histPath else favPath
-            Result.failure(Exception(handleFirestoreError(e, OperationType.LIST, path)))
+            Result.failure(Exception(handleFirestoreError(e, currentOp, currentPath)))
+        }
+    }
+
+    suspend fun upsertProfile(userId: String, profile: UserProfile): Result<Unit> {
+        val docId = buildProfileDocId(profile.id)
+        val path = "users/$userId/profiles/$docId"
+        return try {
+            val snap = profilesCol(userId).document(docId).get().await()
+            writeProfileInternal(userId, docId, profile, snap.exists())
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path)))
+        }
+    }
+
+    suspend fun deleteProfile(userId: String, profileId: String): Result<Unit> {
+        val docId = buildProfileDocId(profileId)
+        val path = "users/$userId/profiles/$docId"
+        return try {
+            profilesCol(userId).document(docId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.DELETE, path)))
+        }
+    }
+
+    suspend fun upsertAdFreeEntitlement(
+        userId: String,
+        paymentMethod: String,
+        orderId: String,
+        amountUsd: String,
+        currencyCode: String = "USD"
+    ): Result<Unit> {
+        val path = "users/$userId/entitlements/ad_free"
+        val cleanMethod = if (paymentMethod == "google_play") "google_play" else "paypal"
+        val cleanOrderId = sanitizeId(orderId).let {
+            if (it.length >= 6) it else "${it}_receipt".take(128)
+        }
+        val cleanAmount = amountUsd.trim().ifBlank { "2.99" }.take(16)
+        val cleanCurrency = if (currencyCode.equals("USD", ignoreCase = true)) "USD" else "USD"
+        val nowMillis = System.currentTimeMillis().coerceAtLeast(0L)
+        return try {
+            val ref = entitlementsCol(userId).document("ad_free")
+            val exists = ref.get().await().exists()
+            if (!exists) {
+                val createMap = hashMapOf<String, Any>(
+                    "userId" to userId,
+                    "entitlementId" to "ad_free",
+                    "adFree" to true,
+                    "paymentMethod" to cleanMethod,
+                    "orderId" to cleanOrderId,
+                    "amountUsd" to cleanAmount,
+                    "currencyCode" to cleanCurrency,
+                    "verifiedAtMillis" to nowMillis,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                ref.set(createMap).await()
+            } else {
+                val updateMap = hashMapOf<String, Any>(
+                    "adFree" to true,
+                    "paymentMethod" to cleanMethod,
+                    "orderId" to cleanOrderId,
+                    "amountUsd" to cleanAmount,
+                    "currencyCode" to cleanCurrency,
+                    "verifiedAtMillis" to nowMillis,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                ref.update(updateMap).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path)))
         }
     }
 
@@ -274,6 +468,62 @@ class CloudSyncRepository(context: Context) {
             throw e
         } catch (e: Exception) {
             Result.failure(Exception(handleFirestoreError(e, OperationType.DELETE, path)))
+        }
+    }
+
+    suspend fun clearProfileFavorites(userId: String, profileId: String): Result<Unit> {
+        val path = "users/$userId/favorites"
+        return try {
+            val docs = favoritesCol(userId).whereEqualTo("profileId", profileId).get().await()
+            docs.documents.forEach { doc ->
+                doc.reference.delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.DELETE, path)))
+        }
+    }
+
+    private suspend fun writeProfileInternal(
+        userId: String,
+        docId: String,
+        profile: UserProfile,
+        exists: Boolean
+    ) {
+        val validProvider = if (profile.preferredProviderId == AnimeProvider.LATANIME.id) {
+            AnimeProvider.LATANIME.id
+        } else {
+            AnimeProvider.JKANIME.id
+        }
+        val cleanName = profile.name.trim().ifBlank { "Perfil" }.take(24)
+        val cleanAvatar = profile.avatarKey.trim().ifBlank { "kitsune" }.take(32)
+        val safeCreatedAtMillis = profile.createdAtMillis.coerceAtLeast(0L)
+        val safeUpdatedAtMillis = profile.updatedAtMillis.coerceAtLeast(safeCreatedAtMillis)
+        val ref = profilesCol(userId).document(docId)
+        if (!exists) {
+            val createMap = hashMapOf<String, Any>(
+                "userId" to userId,
+                "profileId" to docId,
+                "name" to cleanName,
+                "avatarKey" to cleanAvatar,
+                "preferredProviderId" to validProvider,
+                "createdAtMillis" to safeCreatedAtMillis,
+                "updatedAtMillis" to safeUpdatedAtMillis,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.set(createMap).await()
+        } else {
+            val updateMap = hashMapOf<String, Any>(
+                "name" to cleanName,
+                "avatarKey" to cleanAvatar,
+                "preferredProviderId" to validProvider,
+                "updatedAtMillis" to safeUpdatedAtMillis,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.update(updateMap).await()
         }
     }
 

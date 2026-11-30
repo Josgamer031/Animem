@@ -278,14 +278,18 @@ fun PlayerScreen(
     var pendingAdSeq by rememberSaveable { mutableIntStateOf(0) }
     var consumedAdSeq by rememberSaveable { mutableIntStateOf(0) }
 
-    LaunchedEffect(state.adTriggerSeq) {
-        if (state.adTriggerSeq > pendingAdSeq) {
+    LaunchedEffect(state.adTriggerSeq, userPreferences.isAdFree) {
+        if (!userPreferences.isAdFree && state.adTriggerSeq > pendingAdSeq) {
             pendingAdSeq = state.adTriggerSeq
             adManager?.preload(preferredContext = activity, forceResetRetries = true)
         }
     }
 
-    LaunchedEffect(pendingAdSeq, consumedAdSeq, isAdReady, adStatus, isInPipMode, lifecycleState, activity) {
+    LaunchedEffect(pendingAdSeq, consumedAdSeq, isAdReady, adStatus, isInPipMode, lifecycleState, activity, userPreferences.isAdFree) {
+        if (userPreferences.isAdFree) {
+            consumedAdSeq = pendingAdSeq
+            return@LaunchedEffect
+        }
         if (pendingAdSeq > consumedAdSeq &&
             !isInPipMode &&
             lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
@@ -296,7 +300,7 @@ fun PlayerScreen(
             } else if (adManager != null) {
                 // If AdMob stays loading/stalled without callback on restricted emulators, show fallback after 3.5s
                 delay(3_500L)
-                if (pendingAdSeq > consumedAdSeq && !isInPipMode) {
+                if (pendingAdSeq > consumedAdSeq && !isInPipMode && !userPreferences.isAdFree) {
                     val retried = adManager.showIfReadyOrFallback(activity) || adManager.showFallbackNow()
                     if (retried) {
                         consumedAdSeq = pendingAdSeq
@@ -901,13 +905,15 @@ fun PlayerScreen(
                                 itemsIndexed(state.servers) { idx, server ->
                                     val key = server.decodedEmbedUrl.ifBlank { "${server.name}_${server.rawUrl}" }
                                     val selected = key == state.selectedServerUrl || idx == state.selectedServerIndex
-                                    val support = state.serverSupportMap[key] ?: ServerPlaybackSupport.CHECKING
+                                    val support = state.serverSupportMap[key] ?: ServerPlaybackSupport.AVAILABLE
                                     val tagText = when (support) {
+                                        ServerPlaybackSupport.AVAILABLE -> "Disponible"
                                         ServerPlaybackSupport.CHECKING -> "Verificando"
                                         ServerPlaybackSupport.NATIVE_STREAM -> "Nativo"
                                         ServerPlaybackSupport.UNAVAILABLE -> "No disp."
                                     }
                                     val badgeColor = when (support) {
+                                        ServerPlaybackSupport.AVAILABLE -> MaterialTheme.colorScheme.secondary
                                         ServerPlaybackSupport.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
                                         ServerPlaybackSupport.NATIVE_STREAM -> Color(0xFF22C55E)
                                         ServerPlaybackSupport.UNAVAILABLE -> MaterialTheme.colorScheme.error
@@ -924,12 +930,17 @@ fun PlayerScreen(
                                                         color = if (selected) Color.White else MaterialTheme.colorScheme.primary
                                                     )
                                                 }
+                                                ServerPlaybackSupport.AVAILABLE,
                                                 ServerPlaybackSupport.NATIVE_STREAM,
                                                 ServerPlaybackSupport.UNAVAILABLE -> {
                                                     Icon(
                                                         imageVector = Icons.Rounded.SmartDisplay,
-                                                        contentDescription = "Nativo",
-                                                        tint = if (selected) Color.White else Color(0xFF4ADE80),
+                                                        contentDescription = tagText,
+                                                        tint = when {
+                                                            selected -> Color.White
+                                                            support == ServerPlaybackSupport.NATIVE_STREAM -> Color(0xFF4ADE80)
+                                                            else -> MaterialTheme.colorScheme.secondary
+                                                        },
                                                         modifier = Modifier.size(17.dp)
                                                     )
                                                 }
@@ -1079,12 +1090,12 @@ private fun NativeExoPlayerBox(
             .setEnableDecoderFallback(true)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                12_000, // minBufferMs
-                35_000, // maxBufferMs
-                750,    // bufferForPlaybackMs (faster initial start)
-                1_500   // bufferForPlaybackAfterRebufferMs
+                8_000,  // minBufferMs
+                22_000, // maxBufferMs
+                600,    // bufferForPlaybackMs (faster initial start)
+                1_200   // bufferForPlaybackAfterRebufferMs
             )
-            .setBackBuffer(12_000, true)
+            .setBackBuffer(5_000, false)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         val audioAttributes = AudioAttributes.Builder()
@@ -1380,30 +1391,37 @@ private fun NativeExoPlayerBox(
     // Periodic UI position, buffered fraction & watch history sync (isolated in clockState)
     LaunchedEffect(exoPlayer) {
         var tick = 0
+        var lastSavedPosMs = -1L
         while (true) {
+            val playing = exoPlayer.isPlaying
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
             val dur = exoPlayer.duration.coerceAtLeast(0L)
-            clockState.positionMs = pos
-            clockState.bufferedMs = buf
-            clockState.durationMs = dur
-
-            if (currentAutoSkipOpening &&
-                !autoSkippedOpening &&
-                exoPlayer.isPlaying &&
-                dur > 120_000L &&
-                pos in 5_000L..88_000L
-            ) {
-                autoSkippedOpening = true
-                performSkipOpEd()
-                autoSkipBadgeVisible = true
+            if (playing || clockState.durationMs <= 0L || kotlin.math.abs(clockState.positionMs - pos) >= 250L) {
+                clockState.positionMs = pos
+                clockState.bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                clockState.durationMs = dur
             }
 
-            tick++
-            if (tick % 10 == 0 && dur > 0L) {
-                currentOnSaveProgress(pos, dur)
+            if (playing) {
+                if (currentAutoSkipOpening &&
+                    !autoSkippedOpening &&
+                    dur > 120_000L &&
+                    pos in 5_000L..88_000L
+                ) {
+                    autoSkippedOpening = true
+                    performSkipOpEd()
+                    autoSkipBadgeVisible = true
+                }
+
+                tick++
+                if (tick % 10 == 0 && dur > 0L && (lastSavedPosMs < 0L || kotlin.math.abs(pos - lastSavedPosMs) >= 3_000L)) {
+                    lastSavedPosMs = pos
+                    currentOnSaveProgress(pos, dur)
+                }
+                delay(500L)
+            } else {
+                delay(1_000L)
             }
-            delay(500L)
         }
     }
 
@@ -3438,13 +3456,15 @@ private fun PlayerServersBottomSheet(
                 itemsIndexed(servers) { idx, server ->
                     val key = server.decodedEmbedUrl.ifBlank { "${server.name}_${server.rawUrl}" }
                     val selected = key == selectedServerUrl || idx == selectedServerIndex
-                    val support = serverSupportMap[key] ?: ServerPlaybackSupport.CHECKING
+                    val support = serverSupportMap[key] ?: ServerPlaybackSupport.AVAILABLE
                     val tagText = when (support) {
+                        ServerPlaybackSupport.AVAILABLE -> "Disponible"
                         ServerPlaybackSupport.CHECKING -> "Verificando"
                         ServerPlaybackSupport.NATIVE_STREAM -> "Nativo"
                         ServerPlaybackSupport.UNAVAILABLE -> "No disp."
                     }
                     val badgeColor = when (support) {
+                        ServerPlaybackSupport.AVAILABLE -> MaterialTheme.colorScheme.secondary
                         ServerPlaybackSupport.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
                         ServerPlaybackSupport.NATIVE_STREAM -> Color(0xFF22C55E)
                         ServerPlaybackSupport.UNAVAILABLE -> MaterialTheme.colorScheme.error
@@ -3487,12 +3507,17 @@ private fun PlayerServersBottomSheet(
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
+                                    ServerPlaybackSupport.AVAILABLE,
                                     ServerPlaybackSupport.NATIVE_STREAM,
                                     ServerPlaybackSupport.UNAVAILABLE -> {
                                         Icon(
                                             imageVector = Icons.Rounded.SmartDisplay,
                                             contentDescription = null,
-                                            tint = if (selected) MaterialTheme.colorScheme.primary else Color(0xFF4ADE80),
+                                            tint = when {
+                                                selected -> MaterialTheme.colorScheme.primary
+                                                support == ServerPlaybackSupport.NATIVE_STREAM -> Color(0xFF4ADE80)
+                                                else -> MaterialTheme.colorScheme.secondary
+                                            },
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }

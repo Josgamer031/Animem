@@ -83,7 +83,27 @@ class InterstitialAdManager(private val appContext: Context) {
     private val _adStatus = MutableStateFlow<InterstitialAdStatus>(InterstitialAdStatus.Idle)
     val adStatus: StateFlow<InterstitialAdStatus> = _adStatus.asStateFlow()
 
+    private val _isAdFree = MutableStateFlow(false)
+    val isAdFree: StateFlow<Boolean> = _isAdFree.asStateFlow()
+
+    fun setAdFree(adFree: Boolean) {
+        _isAdFree.value = adFree
+        if (adFree) {
+            runOnMain {
+                retryRunnable?.let { mainHandler.removeCallbacks(it) }
+                retryRunnable = null
+                interstitialAd = null
+                isLoading.set(false)
+                _isAdReady.value = false
+                _showFallbackAd.value = false
+                _isAdShowing.value = false
+                _adStatus.value = InterstitialAdStatus.Idle
+            }
+        }
+    }
+
     fun initializeAndPreload() {
+        if (_isAdFree.value) return
         if (initialized.get()) {
             preload()
             return
@@ -122,7 +142,9 @@ class InterstitialAdManager(private val appContext: Context) {
     }
 
     fun preload(preferredContext: Context? = null, forceResetRetries: Boolean = false) {
+        if (_isAdFree.value) return
         runOnMain {
+            if (_isAdFree.value) return@runOnMain
             if (!initStarted.get()) {
                 initializeAndPreload()
                 return@runOnMain
@@ -207,6 +229,10 @@ class InterstitialAdManager(private val appContext: Context) {
         activity: Activity?,
         onCompleted: () -> Unit = {}
     ): Boolean {
+        if (_isAdFree.value) {
+            onCompleted()
+            return false
+        }
         if (activity == null || activity.isFinishing || activity.isDestroyed) {
             preload()
             onCompleted()
@@ -275,6 +301,10 @@ class InterstitialAdManager(private val appContext: Context) {
         activity: Activity?,
         onCompleted: () -> Unit = {}
     ): Boolean {
+        if (_isAdFree.value) {
+            onCompleted()
+            return false
+        }
         if (_isAdShowing.value) return false
         if (interstitialAd != null) {
             return showIfReady(activity, onCompleted)
@@ -287,7 +317,7 @@ class InterstitialAdManager(private val appContext: Context) {
     }
 
     fun showFallbackNow(): Boolean {
-        if (_isAdShowing.value) return false
+        if (_isAdFree.value || _isAdShowing.value) return false
         _isAdShowing.value = true
         _showFallbackAd.value = true
         return true

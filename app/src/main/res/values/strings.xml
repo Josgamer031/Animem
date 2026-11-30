@@ -168,11 +168,11 @@
     <string name="settings_amoled_desc">Usa negro absoluto (#000000) en fondos y paneles para pantallas OLED.</string>
     <string name="settings_color_theme_title">Color de acento</string>
     <string name="cloud_sync_title">Respaldo y sincronización en la nube</string>
-    <string name="cloud_sync_desc_signed_out">Conecta Google para respaldar y sincronizar Mi Lista y tu Historial entre dispositivos.</string>
+    <string name="cloud_sync_desc_signed_out">Conecta Google para respaldar y sincronizar tus perfiles, Mi Lista y tu Historial entre dispositivos.</string>
     <string name="cloud_sync_now">Sincronizar ahora</string>
     <string name="cloud_sync_syncing">Sincronizando…</string>
     <string name="cloud_sync_disconnected">Respaldo en espera · Inicia sesión con Google</string>
-    <string name="cloud_sync_synced_counts">Sincronizado: %1$d favoritos · %2$d historial</string>
+    <string name="cloud_sync_synced_counts">Sincronizado: %1$d perfiles · %2$d favoritos · %3$d historial</string>
     <string name="section_similar_animes">Recomendados · Animes similares</string>
     <string name="player_floating_next_ep">Siguiente · Ep. %1$d</string>
     <string name="admob_app_id" translatable="false">ca-app-pub-8561997306978289~5020872201</string>
@@ -211,7 +211,7 @@
     <string name="onboarding_next">Siguiente</string>
     <string name="onboarding_back">Atrás</string>
     <string name="onboarding_google_ask_title">¿Quieres iniciar sesión con Google?</string>
-    <string name="onboarding_google_ask_subtitle">Respalda automáticamente tu historial y Mi Lista en la nube, y únete a los comentarios con respuestas y reacciones. También puedes hacerlo después desde Historial.</string>
+    <string name="onboarding_google_ask_subtitle">Respalda automáticamente tus perfiles, historial y Mi Lista en la nube, y únete a los comentarios con respuestas y reacciones. También puedes hacerlo después desde Historial.</string>
     <string name="onboarding_google_signin">Iniciar sesión con Google</string>
     <string name="onboarding_google_later">Ahora no, hacerlo después</string>
     <string name="onboarding_google_continue">Continuar</string>
@@ -253,5 +253,26 @@
     <string name="community_badge_new_replies">Nueva respuesta</string>
     <string name="community_badge_mentioned">Te mencionaron</string>
     <string name="community_reply_author_action">Mencionar</string>
+    <string name="section_sequels_prequels">Secuelas y precuelas</string>
+    <string name="ad_free_title">Eliminar anuncios para siempre</string>
+    <string name="ad_free_desc">Disfruta todos tus episodios sin interrupciones con un pago único mediante PayPal o Google Play.</string>
+    <string name="ad_free_cta">Quitar anuncios</string>
+    <string name="ad_free_cta_with_price">Quitar anuncios · %1$s</string>
+    <string name="ad_free_restore">Restaurar compra</string>
+    <string name="ad_free_active_title">Sin anuncios activo</string>
+    <string name="ad_free_active_badge">Sin anuncios</string>
+    <string name="ad_free_active_desc">Gracias por apoyar KitsuneStream. Reproduces todos los episodios sin interrupciones.</string>
+    <string name="ad_free_verify">Verificar compra</string>
+    <string name="ad_free_overlay_cta">Quitar anuncios con PayPal</string>
+    <string name="paypal_pay_cta">Pagar con PayPal · $%1$s USD</string>
+    <string name="paypal_verify_payment">Verificar pago de PayPal</string>
+    <string name="paypal_reopen_checkout">Abrir PayPal</string>
+    <string name="paypal_cancel_pending">Cancelar</string>
+    <string name="paypal_restore_id_cta">Verificar ID PayPal</string>
+    <string name="paypal_restore_dialog_title">Verificar pedido de PayPal</string>
+    <string name="paypal_restore_dialog_desc">Ingresa el ID de pedido de PayPal (por ejemplo 5O190127TN364715T) para validar tu compra y desactivar los anuncios.</string>
+    <string name="paypal_restore_dialog_hint">ID de pedido PayPal</string>
+    <string name="paypal_active_order_info">Activado con PayPal · Pedido: %1$s</string>
+    <string name="google_play_pay_cta">Google Play</string>
 </resources>
 

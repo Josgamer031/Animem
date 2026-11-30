@@ -24,7 +24,9 @@ import com.example.model.OfflineStorageStats
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
 object OfflineMediaEngine {
@@ -136,7 +138,9 @@ object OfflineMediaEngine {
             getDatabaseProvider(appContext),
             getDownloadCache(appContext),
             buildDynamicUpstreamDataSourceFactory(client),
-            Executors.newFixedThreadPool(3)
+            ThreadPoolExecutor(2, 2, 30L, TimeUnit.SECONDS, LinkedBlockingQueue()).apply {
+                allowCoreThreadTimeOut(true)
+            }
         ).apply {
             maxParallelDownloads = 2
         }

@@ -194,6 +194,68 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudProfile": {
+      "title": "CloudProfile",
+      "description": "Synced user viewing profile belonging to the authenticated Google account.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "profileId": { "type": "string" },
+        "name": { "type": "string" },
+        "avatarKey": { "type": "string" },
+        "preferredProviderId": {
+          "type": "string",
+          "enum": ["jkanime", "latanime"]
+        },
+        "createdAtMillis": { "type": "integer" },
+        "updatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "profileId",
+        "name",
+        "avatarKey",
+        "preferredProviderId",
+        "createdAtMillis",
+        "updatedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudEntitlement": {
+      "title": "CloudEntitlement",
+      "description": "Synced ad-free purchase entitlement belonging to the authenticated Google user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "entitlementId": { "type": "string" },
+        "adFree": { "type": "boolean" },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["paypal", "google_play"]
+        },
+        "orderId": { "type": "string" },
+        "amountUsd": { "type": "string" },
+        "currencyCode": { "type": "string" },
+        "verifiedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "entitlementId",
+        "adFree",
+        "paymentMethod",
+        "orderId",
+        "amountUsd",
+        "currencyCode",
+        "verifiedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -226,6 +288,18 @@
         "$ref": "#/entities/CommunityReply"
       },
       "description": "Replies scoped under each community post."
+    },
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/CloudProfile"
+      },
+      "description": "Per-user synced viewing profiles."
+    },
+    "/users/{userId}/entitlements/{entitlementId}": {
+      "schema": {
+        "$ref": "#/entities/CloudEntitlement"
+      },
+      "description": "Per-user synced ad-free purchase receipt."
     }
   }
 }

@@ -885,4 +885,88 @@ class JkAnimeParserTest {
         assertEquals("Anime", jsonPage.items.first().type)
         assertEquals("Concluido", jsonPage.items.first().status)
     }
+
+    @Test
+    fun parseAnimeDetail_extractsSequelPrequelAndRelatedEntries() {
+        val html = """
+            <html><body>
+              <div class="anime__details__title"><h3>Solo Leveling 2</h3></div>
+              <div class="anime__details__pic" data-setbg="https://cdn.jkdesu.com/sl2.jpg"></div>
+              <div class="anime__details__widget">
+                <ul>
+                  <li>Tipo: Anime</li>
+                  <li>Precuela: <a href="https://jkanime.net/solo-leveling/">Solo Leveling</a></li>
+                  <li>Secuela: <a href="https://jkanime.net/solo-leveling-3/">Solo Leveling 3</a></li>
+                  <li>Spin-off: <a href="https://jkanime.net/solo-leveling-side/">Solo Leveling Side</a></li>
+                </ul>
+              </div>
+              <section class="related">
+                <h4>Relacionados</h4>
+                <div class="row">
+                  <div class="card">
+                    <a href="https://jkanime.net/solo-leveling/"><img src="https://cdn.jkdesu.com/sl1.jpg"></a>
+                    <h5>Solo Leveling</h5>
+                  </div>
+                  <div class="card">
+                    <a href="https://jkanime.net/solo-leveling-2/"><img src="https://cdn.jkdesu.com/sl2.jpg"></a>
+                    <h5>Solo Leveling 2</h5>
+                  </div>
+                  <div class="card">
+                    <a href="https://jkanime.net/solo-leveling-movie/">
+                      <img src="https://cdn.jkdesu.com/slm.jpg">
+                    </a>
+                    <h5>Solo Leveling: ReAwakening</h5>
+                    <span class="badge">Película</span>
+                  </div>
+                  <div class="card">
+                    <a href="https://jkanime.net/directorio/">Directorio</a>
+                  </div>
+                </div>
+              </section>
+            </body></html>
+        """.trimIndent()
+
+        val detail = JkAnimeParser.parseAnimeDetail("solo-leveling-2", html)
+        val bySlug = detail.relations.associateBy { it.slug }
+
+        assertEquals(4, detail.relations.size)
+        assertEquals("Precuela", bySlug["solo-leveling"]?.relationType)
+        assertEquals("https://cdn.jkdesu.com/sl1.jpg", bySlug["solo-leveling"]?.coverUrl)
+        assertEquals("Secuela", bySlug["solo-leveling-3"]?.relationType)
+        assertEquals("Spin-off", bySlug["solo-leveling-side"]?.relationType)
+        assertEquals("Película", bySlug["solo-leveling-movie"]?.relationType)
+        assertEquals(null, bySlug["solo-leveling-2"])
+        assertEquals(null, bySlug["directorio"])
+    }
+
+    @Test
+    fun parseAnimeDetail_ignoresAlternativeTitlesAndMetadataInRelations() {
+        val html = """
+            <html><body>
+              <div class="row">
+                <div class="anime__details__title">
+                  <h3>Vinland Saga</h3>
+                  <span>Planetes / Vinland</span>
+                </div>
+                <div class="anime__details__text">
+                  <p>Historia de Thorfinn.</p>
+                </div>
+                <div class="anime__details__widget">
+                  <ul>
+                    <li><span>Títulos Alternativos:</span> <a href="https://jkanime.net/vinland-saga-alt/">Vinland Saga Parte 1</a></li>
+                    <li><span>Sinónimos:</span> <a href="https://jkanime.net/vinland-syn/">Saga de Vinland</a></li>
+                    <li><span>Temporada:</span> <a href="https://jkanime.net/verano-2019/">Verano 2019</a></li>
+                    <li><span>Secuela:</span> <a href="https://jkanime.net/vinland-saga-season-2/">Vinland Saga Season 2</a></li>
+                    <li><span>Relacionados:</span> <a href="#tab">Tab</a> <a href="javascript:void(0)">JS</a></li>
+                  </ul>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val detail = JkAnimeParser.parseAnimeDetail("vinland-saga", html)
+        assertEquals(1, detail.relations.size)
+        assertEquals("vinland-saga-season-2", detail.relations.first().slug)
+        assertEquals("Secuela", detail.relations.first().relationType)
+    }
 }

@@ -30,7 +30,7 @@ data class CoverPalette(
 )
 
 private object CoverPaletteCache {
-    val cache = LruCache<String, Int>(96)
+    val cache = LruCache<String, Int>(64)
 }
 
 @Composable
@@ -113,22 +113,21 @@ private fun extractVibrantAccentArgb(bitmap: Bitmap): Int? {
     var bestScore = -1f
     var bestColor: Int? = null
 
-    for (y in 0 until scaled.height) {
-        for (x in 0 until scaled.width) {
-            val pixel = scaled.getPixel(x, y)
-            if (AndroidColor.alpha(pixel) < 200) continue
-            AndroidColor.colorToHSV(pixel, hsv)
-            val saturation = hsv[1]
-            val value = hsv[2]
-            if (value < 0.22f || value > 0.96f) continue
-            if (saturation < 0.18f) continue
-            // Favor mid-bright saturated colors for crisp dark-UI accents
-            val valueWeight = 1f - kotlin.math.abs(value - 0.65f)
-            val score = saturation * 1.4f + valueWeight * 0.6f
-            if (score > bestScore) {
-                bestScore = score
-                bestColor = pixel
-            }
+    val pixels = IntArray(scaled.width * scaled.height)
+    scaled.getPixels(pixels, 0, scaled.width, 0, 0, scaled.width, scaled.height)
+    for (pixel in pixels) {
+        if (AndroidColor.alpha(pixel) < 200) continue
+        AndroidColor.colorToHSV(pixel, hsv)
+        val saturation = hsv[1]
+        val value = hsv[2]
+        if (value < 0.22f || value > 0.96f) continue
+        if (saturation < 0.18f) continue
+        // Favor mid-bright saturated colors for crisp dark-UI accents
+        val valueWeight = 1f - kotlin.math.abs(value - 0.65f)
+        val score = saturation * 1.4f + valueWeight * 0.6f
+        if (score > bestScore) {
+            bestScore = score
+            bestColor = pixel
         }
     }
 

@@ -77,6 +77,8 @@
 
                 <data android:scheme="kitsunestream" android:host="anime" />
                 <data android:scheme="kitsunestream" android:host="episode" />
+                <data android:scheme="kitsunestream" android:host="paypal-return" />
+                <data android:scheme="kitsunestream" android:host="paypal-cancel" />
             </intent-filter>
 
             <intent-filter>

@@ -121,16 +121,17 @@ fun AnimePosterCard(
                     shape = MaterialTheme.shapes.medium
                 )
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
             if (coverUrl.isNotBlank()) {
                 AsyncImage(
                     model = coverUrl,
                     contentDescription = stringResource(R.string.cd_poster, title),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
+                    contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -251,16 +252,17 @@ fun LatestEpisodeCard(
                     .fillMaxWidth()
                     .aspectRatio(16f / 10f)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
                 if (coverUrl.isNotBlank()) {
                     AsyncImage(
                         model = coverUrl,
                         contentDescription = stringResource(R.string.cd_poster, animeTitle),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
+                        contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )

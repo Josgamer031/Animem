@@ -723,6 +723,7 @@ private fun CloudSyncCompactBanner(
                                 cloudSyncState.errorMessage != null -> cloudSyncState.errorMessage.orEmpty()
                                 else -> stringResource(
                                     R.string.cloud_sync_synced_counts,
+                                    cloudSyncState.syncedProfilesCount,
                                     cloudSyncState.syncedFavoritesCount,
                                     cloudSyncState.syncedHistoryCount
                                 )

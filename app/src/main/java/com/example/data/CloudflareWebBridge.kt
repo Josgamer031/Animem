@@ -200,24 +200,32 @@ class CloudflareWebBridge(
             if (rendererDisabled) return@withLock null
 
             val wv = ensureWebViewAttached() ?: return@withLock null
+            try {
+                // 1. Fast path: if origin already passed Cloudflare, try in-page window.fetch()
+                if (hasVerifiedOrigin && isSameOrigin(wv, url)) {
+                    val fastResult = executeInPageFetch(wv, url)
+                    if (!fastResult.isCloudflare) {
+                        return@withLock fastResult.body.takeIf { fastResult.status in 200..299 && it.isNotBlank() }
+                    }
+                }
 
-            // 1. Fast path: if origin already passed Cloudflare, try in-page window.fetch()
-            if (hasVerifiedOrigin && isSameOrigin(wv, url)) {
-                val fastResult = executeInPageFetch(wv, url)
-                if (!fastResult.isCloudflare) {
-                    return@withLock fastResult.body.takeIf { fastResult.status in 200..299 && it.isNotBlank() }
+                hasVerifiedOrigin = false
+                // 2. Navigate WebView to url and wait for Cloudflare challenge to clear automatically
+                val navigatedHtml = navigateAndAwaitClearance(wv, url, referer)
+                if (navigatedHtml != null) {
+                    hasVerifiedOrigin = true
+                    syncCookiesAndUa(wv, url)
+                }
+                _needsInteractiveChallenge.value = false
+                navigatedHtml
+            } finally {
+                withContext(Dispatchers.Main) {
+                    runCatching {
+                        wv.onPause()
+                        wv.pauseTimers()
+                    }
                 }
             }
-
-            hasVerifiedOrigin = false
-            // 2. Navigate WebView to url and wait for Cloudflare challenge to clear automatically
-            val navigatedHtml = navigateAndAwaitClearance(wv, url, referer)
-            if (navigatedHtml != null) {
-                hasVerifiedOrigin = true
-                syncCookiesAndUa(wv, url)
-            }
-            _needsInteractiveChallenge.value = false
-            navigatedHtml
         }
 
     suspend fun fetchRenderedPageHtml(
@@ -228,18 +236,27 @@ class CloudflareWebBridge(
         if (rendererDisabled) return@withLock null
 
         val wv = ensureWebViewAttached() ?: return@withLock null
-        val renderedHtml = navigateAndAwaitClearance(
-            wv = wv,
-            url = url,
-            referer = referer,
-            hasRenderedContent = hasRenderedContent
-        )
-        if (renderedHtml != null) {
-            hasVerifiedOrigin = true
-            syncCookiesAndUa(wv, url)
+        try {
+            val renderedHtml = navigateAndAwaitClearance(
+                wv = wv,
+                url = url,
+                referer = referer,
+                hasRenderedContent = hasRenderedContent
+            )
+            if (renderedHtml != null) {
+                hasVerifiedOrigin = true
+                syncCookiesAndUa(wv, url)
+            }
+            _needsInteractiveChallenge.value = false
+            renderedHtml
+        } finally {
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    wv.onPause()
+                    wv.pauseTimers()
+                }
+            }
         }
-        _needsInteractiveChallenge.value = false
-        renderedHtml
     }
 
     suspend fun sniffDirectMediaUrl(
@@ -258,6 +275,7 @@ class CloudflareWebBridge(
             withContext(Dispatchers.Main) {
                 try {
                     wv.onResume()
+                    wv.resumeTimers()
                     val headers = if (referer.isNotBlank()) mapOf("Referer" to referer) else emptyMap()
                     wv.loadUrl(embedUrl, headers)
                 } catch (_: Throwable) {
@@ -290,7 +308,9 @@ class CloudflareWebBridge(
             withContext(Dispatchers.Main) {
                 try {
                     wv.loadUrl("about:blank")
+                    wv.clearHistory()
                     wv.onPause()
+                    wv.pauseTimers()
                 } catch (_: Throwable) {
                 }
             }
@@ -425,6 +445,8 @@ class CloudflareWebBridge(
 
         withContext(Dispatchers.Main) {
             try {
+                wv.onResume()
+                wv.resumeTimers()
                 wv.evaluateJavascript(script, null)
             } catch (_: Throwable) {
                 pendingJsFetches.remove(reqId)
@@ -451,6 +473,7 @@ class CloudflareWebBridge(
         withContext(Dispatchers.Main) {
             try {
                 wv.onResume()
+                wv.resumeTimers()
                 val headers = if (referer.isNotBlank()) mapOf("Referer" to referer) else emptyMap()
                 wv.loadUrl(url, headers)
             } catch (_: Throwable) {

@@ -5,6 +5,7 @@ import com.example.ads.EpisodeAdCadence
 import com.example.ads.EpisodeAdCadenceResult
 import com.example.model.AnimeDetail
 import com.example.model.AnimeProvider
+import com.example.model.AnimeRelation
 import com.example.model.AnimeSchedule
 import com.example.model.AnimeSummary
 import com.example.model.AppColorTheme
@@ -222,13 +223,24 @@ class JkAnimeRepository(context: Context? = null) {
     private var cachedLatanimeEmisionSlugs: Pair<Long, Set<String>>? = null
     private data class TimedCacheEntry<T>(val value: T, val cachedAtMs: Long)
 
-    private val supplementarySectionsCache = ConcurrentHashMap<AnimeProvider, HomeSupplementarySections>()
+    private val supplementarySectionsCache = ConcurrentHashMap<AnimeProvider, TimedCacheEntry<HomeSupplementarySections>>()
     private val homeFeedCache = ConcurrentHashMap<AnimeProvider, TimedCacheEntry<HomeFeed>>()
     private val animeDetailCache = ConcurrentHashMap<String, TimedCacheEntry<AnimeDetail>>()
+    private val episodesPageCache = ConcurrentHashMap<String, TimedCacheEntry<JkAnimeParser.EpisodePageResult>>()
+    private val relationsCache = ConcurrentHashMap<String, TimedCacheEntry<List<AnimeRelation>>>()
     private val hasHandledFirstEpisodeInSession = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun getCachedHomeSupplementarySections(provider: AnimeProvider): HomeSupplementarySections? =
-        supplementarySectionsCache[provider]
+        supplementarySectionsCache[provider]?.value
+
+    fun trimMemoryCaches() {
+        coverCache.clear()
+        animeDetailCache.clear()
+        episodesPageCache.clear()
+        relationsCache.clear()
+        latanimeEpisodeUrlCache.clear()
+        httpClient.clearUnlockedHtmlCache()
+    }
 
     init {
         if (cloudSyncRepo != null) {
@@ -277,15 +289,27 @@ class JkAnimeRepository(context: Context? = null) {
             isSyncing = true,
             errorMessage = null
         )
+        val localProfiles = profileStore?.profilesFlow?.firstOrNull().orEmpty()
         val localFavs = favoritesStore?.favoritesFlow?.firstOrNull().orEmpty()
         val localHist = historyStore?.historyFlow?.firstOrNull().orEmpty()
-        val result = repo.syncAll(user.uid, localFavs, localHist)
+        val result = repo.syncAll(user.uid, localProfiles, localFavs, localHist)
         result.onSuccess { syncRes ->
+            profileStore?.mergeFromCloud(syncRes.mergedProfiles)
             favoritesStore?.mergeFromCloud(syncRes.mergedFavorites)
             historyStore?.mergeFromCloud(syncRes.mergedHistory)
+            syncRes.cloudAdFreeEntitlement?.let { cloudEnt ->
+                if (cloudEnt.adFree) {
+                    if (cloudEnt.paymentMethod == "paypal" && cloudEnt.orderId.isNotBlank()) {
+                        preferencesStore?.setPayPalAdFreeVerified(cloudEnt.orderId)
+                    } else {
+                        preferencesStore?.setAdFreePurchased(true)
+                    }
+                }
+            }
             _cloudSyncState.value = _cloudSyncState.value.copy(
                 isSyncing = false,
                 lastSyncedAtMillis = System.currentTimeMillis(),
+                syncedProfilesCount = syncRes.totalProfiles,
                 syncedFavoritesCount = syncRes.totalFavorites,
                 syncedHistoryCount = syncRes.totalHistory,
                 errorMessage = null
@@ -407,7 +431,60 @@ class JkAnimeRepository(context: Context? = null) {
         preferencesStore?.clearSearchQueries()
     }
 
+    suspend fun setAdFreeWelcomeSeen(seen: Boolean = true) {
+        preferencesStore?.setAdFreeWelcomeSeen(seen)
+    }
+
+    suspend fun setAdFreePurchased(enabled: Boolean) {
+        preferencesStore?.setAdFreePurchased(enabled)
+        if (enabled) {
+            val uid = currentSignedInUserId()
+            val syncRepo = cloudSyncRepo
+            if (uid != null && syncRepo != null) {
+                repositoryScope.launch {
+                    syncRepo.upsertAdFreeEntitlement(
+                        userId = uid,
+                        paymentMethod = "google_play",
+                        orderId = "google_play_entitlement",
+                        amountUsd = "2.99",
+                        currencyCode = "USD"
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun recordVerifiedPayPalPurchase(
+        orderId: String,
+        amountUsd: String,
+        currencyCode: String = "USD"
+    ) {
+        preferencesStore?.setPayPalAdFreeVerified(orderId)
+        val uid = currentSignedInUserId()
+        val syncRepo = cloudSyncRepo
+        if (uid != null && syncRepo != null) {
+            repositoryScope.launch {
+                syncRepo.upsertAdFreeEntitlement(
+                    userId = uid,
+                    paymentMethod = "paypal",
+                    orderId = orderId,
+                    amountUsd = amountUsd,
+                    currencyCode = currencyCode
+                )
+            }
+        }
+    }
+
     suspend fun recordEpisodeStartedForAdCadence(): EpisodeAdCadenceResult {
+        val isAdFree = preferencesStore?.preferencesFlow?.firstOrNull()?.isAdFree == true
+        if (isAdFree) {
+            return EpisodeAdCadenceResult(
+                totalEpisodesCount = 0,
+                shouldShowAd = false,
+                episodesInCycle = 0,
+                episodesUntilNextAd = 0
+            )
+        }
         val isFirstInSession = hasHandledFirstEpisodeInSession.compareAndSet(false, true)
         val nextCount = if (isFirstInSession) {
             preferencesStore?.resetEpisodesWatchedForAdsToFirst() ?: 1
@@ -528,11 +605,35 @@ class JkAnimeRepository(context: Context? = null) {
         }
     }
 
-    suspend fun createProfile(name: String, avatarKey: String): UserProfile? =
-        profileStore?.createProfile(name, avatarKey, _selectedProvider.value.id)
+    suspend fun createProfile(name: String, avatarKey: String): UserProfile? {
+        val created = profileStore?.createProfile(name, avatarKey, _selectedProvider.value.id)
+        if (created != null) {
+            val uid = currentSignedInUserId()
+            val syncRepo = cloudSyncRepo
+            if (uid != null && syncRepo != null) {
+                repositoryScope.launch {
+                    syncRepo.upsertProfile(uid, created).onSuccess {
+                        refreshSyncedProfileCount()
+                    }
+                }
+            }
+        }
+        return created
+    }
 
     suspend fun updateProfile(profileId: String, name: String, avatarKey: String) {
-        profileStore?.updateProfile(profileId, name, avatarKey)
+        val updated = profileStore?.updateProfile(profileId, name, avatarKey)
+        if (updated != null) {
+            val uid = currentSignedInUserId()
+            val syncRepo = cloudSyncRepo
+            if (uid != null && syncRepo != null) {
+                repositoryScope.launch {
+                    syncRepo.upsertProfile(uid, updated).onSuccess {
+                        refreshSyncedProfileCount()
+                    }
+                }
+            }
+        }
     }
 
     suspend fun switchProfile(profileId: String) {
@@ -546,8 +647,27 @@ class JkAnimeRepository(context: Context? = null) {
             historyStore?.clearProfile(profileId)
             favoritesStore?.clearProfile(profileId)
             collectionsStore?.clearProfile(profileId)
+            val uid = currentSignedInUserId()
+            val syncRepo = cloudSyncRepo
+            if (uid != null && syncRepo != null) {
+                repositoryScope.launch {
+                    syncRepo.deleteProfile(uid, profileId).onSuccess {
+                        refreshSyncedProfileCount()
+                    }
+                    syncRepo.clearProfileFavorites(uid, profileId)
+                    syncRepo.clearProfileHistory(uid, profileId)
+                }
+            }
         }
         return deleted
+    }
+
+    private suspend fun refreshSyncedProfileCount() {
+        val count = profileStore?.profilesFlow?.firstOrNull()?.size ?: return
+        _cloudSyncState.value = _cloudSyncState.value.copy(
+            syncedProfilesCount = count,
+            lastSyncedAtMillis = System.currentTimeMillis()
+        )
     }
 
     suspend fun getHomeFeed(
@@ -786,8 +906,15 @@ class JkAnimeRepository(context: Context? = null) {
     }
 
     suspend fun getHomeSupplementarySections(
-        provider: AnimeProvider = _selectedProvider.value
+        provider: AnimeProvider = _selectedProvider.value,
+        forceRefresh: Boolean = false
     ): HomeSupplementarySections {
+        if (!forceRefresh) {
+            val cached = supplementarySectionsCache[provider]
+            if (cached != null && System.currentTimeMillis() - cached.cachedAtMs < 300_000L) {
+                return cached.value
+            }
+        }
         val todayIndex = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK)
         val todayKey = when (todayIndex) {
             java.util.Calendar.MONDAY -> "lunes"
@@ -878,7 +1005,7 @@ class JkAnimeRepository(context: Context? = null) {
             )
         }
 
-        val previous = supplementarySectionsCache[provider]
+        val previous = supplementarySectionsCache[provider]?.value
         val merged = HomeSupplementarySections(
             todayDayLabel = fresh.todayDayLabel.ifBlank { previous?.todayDayLabel.orEmpty() },
             todaySchedule = fresh.todaySchedule.ifEmpty { previous?.todaySchedule.orEmpty() },
@@ -890,7 +1017,7 @@ class JkAnimeRepository(context: Context? = null) {
         if (merged.todaySchedule.isNotEmpty() || merged.movies.isNotEmpty() ||
             merged.ovas.isNotEmpty() || merged.completed.isNotEmpty()
         ) {
-            supplementarySectionsCache[provider] = merged
+            supplementarySectionsCache[provider] = TimedCacheEntry(merged, System.currentTimeMillis())
         }
         return merged
     }
@@ -1758,6 +1885,236 @@ class JkAnimeRepository(context: Context? = null) {
             .take(12)
     }
 
+    suspend fun getRelatedChronology(detail: AnimeDetail): List<AnimeRelation> {
+        val cacheKey = "${detail.provider.id}:${detail.slug}"
+        relationsCache[cacheKey]?.let { cached ->
+            if (System.currentTimeMillis() - cached.cachedAtMs < 600_000L) {
+                return cached.value
+            }
+        }
+
+        val pid = detail.provider.id
+        val bySlug = LinkedHashMap<String, AnimeRelation>()
+
+        fun extractYearHint(vararg texts: String): Int? {
+            for (t in texts) {
+                val match = Regex("""\b(19[7-9]\d|20[0-3]\d)\b""").find(t)
+                val y = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (y != null) return y
+            }
+            return null
+        }
+
+        fun normalizeAccents(raw: String): String = raw.lowercase()
+            .replace("á", "a").replace("é", "e").replace("í", "i")
+            .replace("ó", "o").replace("ú", "u").replace("ñ", "n")
+
+        fun canonicalCoreTitle(raw: String): String {
+            return normalizeAccents(raw)
+                .replace(Regex("""\(\s*(?:español\s+|espanol\s+|audio\s+)?(?:latino|castellano|sub\s+espanol|subtitulado|doblado|dub|sin\s+censura|uncensored|remastered|remasterizado|tv|hd)\s*\)"""), " ")
+                .replace(Regex("""\[\s*(?:español\s+|espanol\s+|audio\s+)?(?:latino|castellano|sub\s+espanol|sin\s+censura|uncensored|hd|tv)\s*\]"""), " ")
+                .replace(Regex("""\b(?:espanol\s+latino|audio\s+latino|latino|castellano|sub\s+espanol|sin\s+censura|uncensored|remastered|remasterizado)\b"""), " ")
+                .replace(Regex("""[^a-z0-9\s]"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
+
+        val knownSameAnimeCores = buildSet {
+            canonicalCoreTitle(detail.title).takeIf { it.length >= 3 }?.let(::add)
+            canonicalCoreTitle(detail.slug.replace('-', ' ')).takeIf { it.length >= 3 }?.let(::add)
+            detail.alternativeTitle
+                .split(',', '/', ';', '|')
+                .forEach { part ->
+                    canonicalCoreTitle(part).takeIf { it.length >= 3 }?.let(::add)
+                }
+        }
+
+        fun normalizeTitleWords(raw: String): List<String> = normalizeAccents(raw)
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .split(Regex("""\s+"""))
+            .filter { it.length >= 2 }
+
+        fun stripFranchiseBaseQuery(rawTitle: String): String {
+            var q = rawTitle
+                .replace(Regex("""\(\s*(?:español\s+|espanol\s+|audio\s+)?(?:latino|castellano|sub\s+espa[nñ]ol|sin\s+censura)\s*\)""", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("""\b(?:final\s+season|the\s+final\s+chapters?)\b""", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("""\b(?:\d+(?:st|nd|rd|th)\s+season|season\s+\d+|temporada\s+\d+|parte?\s+\d+|cour\s+\d+|s\d+)\b""", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("""\b(?:shippuden|brotherhood|super|kai|next\s+generations?|zero)\b""", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("""\b(?:latino|castellano|sub\s+espanol|sub\s+español|movie|pelicula|película|ova|oad)\b""", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("""\s+(?:II|III|IV|V|VI)\b"""), " ")
+                .replace(Regex("""\s+\d{1,2}\s*$"""), " ")
+                .replace(Regex("""[:\-–]+\s*$"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            val words = q.split(' ').filter { it.isNotBlank() }
+            if (words.size > 4) {
+                q = words.take(3).joinToString(" ")
+            }
+            return q
+        }
+
+        fun computeChronologyRank(title: String, typeText: String = ""): Int {
+            val l = normalizeAccents(title)
+            val t = normalizeAccents(typeText)
+            if ("spin" in t || "historia paralela" in t || Regex("""\b(?:spin-?off|gaiden|alternative|side\s+story|junior\s+high|chibi|mini)\b""").containsMatchIn(l)) {
+                return 600
+            }
+            if ("pel" in t || "movie" in t || Regex("""\b(?:pelicula|movie|film|gekijouban)\b""").containsMatchIn(l)) return 500
+            if ("ova" in t || "oad" in t || "especial" in t || Regex("""\b(?:ova|oad|especial|special)\b""").containsMatchIn(l)) return 550
+            if (Regex("""\b(?:zero|episode\s*0|episodio\s*0|origin|first|beginning|precuela)\b|\s+0\s*$""").containsMatchIn(l)) return 20
+            var rank = when {
+                Regex("""\bfinal\s+season\b|\bthe\s+final\b|\bfinal\s+chapters?\b""").containsMatchIn(l) -> 900
+                Regex("""\b(?:5th\s+season|season\s*5|temporada\s*5|s5|v)\b|\s+5\s*$""").containsMatchIn(l) -> 450
+                Regex("""\b(?:4th\s+season|season\s*4|temporada\s*4|s4|iv)\b|\s+4\s*$""").containsMatchIn(l) -> 400
+                Regex("""\b(?:3rd\s+season|season\s*3|temporada\s*3|s3|iii)\b|\s+3\s*$""").containsMatchIn(l) -> 300
+                Regex("""\b(?:2nd\s+season|second\s+season|season\s*2|temporada\s*2|s2|ii|shippuden|brotherhood|after\s+story|next\s+generations?|thousand[- ]year\s+blood\s+war|sennen\s+kessen[- ]hen|arise\s+from\s+the\s+shadow|zoku|super|kai|daima)\b|\s+2\s*$""").containsMatchIn(l) -> 200
+                Regex("""\b[a-z]+-hen\b""").containsMatchIn(l) -> 220
+                else -> 100
+            }
+            if (Regex("""\b(?:part\s*2|parte\s*2|cour\s*2|2nd\s+cour)\b""").containsMatchIn(l)) {
+                rank += 15
+            }
+            return rank
+        }
+
+        val currentRank = computeChronologyRank(detail.title, detail.type)
+
+        fun isSameAnimeDuplicate(candTitle: String, candSlug: String, candRank: Int): Boolean {
+            if (candRank != currentRank) return false
+            val titleCore = canonicalCoreTitle(candTitle)
+            val slugCore = canonicalCoreTitle(candSlug.replace('-', ' '))
+            return titleCore in knownSameAnimeCores || slugCore in knownSameAnimeCores
+        }
+
+        // Seed with relations already scraped from the detail page HTML
+        detail.relations.forEach { rel ->
+            val cleanRelSlug = rel.slug.trim().trim('/')
+            if (cleanRelSlug.isBlank() || cleanRelSlug.equals(detail.slug, ignoreCase = true)) return@forEach
+            val rank = computeChronologyRank(rel.title, rel.relationType)
+            if (rel.relationType == "Relacionado" && isSameAnimeDuplicate(rel.title, cleanRelSlug, rank)) {
+                return@forEach
+            }
+            val cachedCover = rel.coverUrl.ifBlank { coverCache["$pid:$cleanRelSlug"].orEmpty() }
+            bySlug[cleanRelSlug] = rel.copy(
+                slug = cleanRelSlug,
+                coverUrl = cachedCover,
+                chronologyOrder = rank
+            )
+        }
+
+        val hasExplicitPrequelOrSequel = bySlug.values.any {
+            it.relationType == "Precuela" || it.relationType == "Secuela"
+        }
+
+        if (!hasExplicitPrequelOrSequel) {
+            val baseQuery = stripFranchiseBaseQuery(detail.title)
+            val baseWords = normalizeTitleWords(baseQuery).filter { it.length >= 3 }
+            if (baseQuery.length >= 3 && baseWords.isNotEmpty()) {
+                val searchResults = withTimeoutOrNull(8_000L) {
+                    runCatching {
+                        browseDirectory(
+                            DirectoryFilter(
+                                query = baseQuery,
+                                provider = detail.provider,
+                                page = 1
+                            )
+                        ).getOrNull()?.items.orEmpty()
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+
+                val currentYear = extractYearHint(detail.airedInfo, detail.title, detail.status)
+                val baseCorePrefix = canonicalCoreTitle(baseQuery)
+
+                searchResults.forEach { item ->
+                    val itemSlug = item.slug.trim().trim('/')
+                    if (itemSlug.isBlank() || itemSlug.equals(detail.slug, ignoreCase = true)) return@forEach
+
+                    val candCore = canonicalCoreTitle(item.title)
+                    val candWords = (normalizeTitleWords(item.title) + normalizeTitleWords(itemSlug.replace('-', ' '))).toSet()
+                    val firstMatch = baseWords.first() in candWords
+                    val matchCount = baseWords.count { it in candWords }
+                    val strongOverlap = when {
+                        baseWords.size == 1 -> candCore == baseCorePrefix || candCore.startsWith("$baseCorePrefix ")
+                        baseWords.size <= 3 -> matchCount == baseWords.size
+                        else -> firstMatch && matchCount >= ((baseWords.size * 3) / 5).coerceAtLeast(2)
+                    }
+                    if (!strongOverlap) return@forEach
+
+                    val candRank = computeChronologyRank(item.title, item.type)
+                    if (isSameAnimeDuplicate(item.title, itemSlug, candRank)) return@forEach
+
+                    val candYear = extractYearHint(item.episodeBadge, item.status, item.title)
+
+                    val classifiedType = when {
+                        candRank == 600 -> "Spin-off"
+                        candRank == 500 -> "Película"
+                        candRank == 550 -> "OVA / Especial"
+                        candRank < currentRank -> "Precuela"
+                        candRank > currentRank -> "Secuela"
+                        candYear != null && currentYear != null && candYear < currentYear -> "Precuela"
+                        candYear != null && currentYear != null && candYear > currentYear -> "Secuela"
+                        else -> "Relacionado"
+                    }
+
+                    // Never pollute "Secuelas y precuelas" with generic search-only "Relacionado" entries
+                    // (which are almost always alternative titles or dub variants).
+                    if (classifiedType == "Relacionado") return@forEach
+
+                    val existing = bySlug[itemSlug]
+                    val resolvedCover = item.coverUrl.ifBlank { coverCache["$pid:$itemSlug"].orEmpty() }
+                    if (existing == null) {
+                        bySlug[itemSlug] = AnimeRelation(
+                            slug = itemSlug,
+                            title = item.title,
+                            coverUrl = resolvedCover,
+                            relationType = classifiedType,
+                            chronologyOrder = candRank,
+                            yearHint = candYear,
+                            provider = detail.provider
+                        )
+                    } else {
+                        bySlug[itemSlug] = existing.copy(
+                            coverUrl = existing.coverUrl.ifBlank { resolvedCover },
+                            yearHint = existing.yearHint ?: candYear,
+                            relationType = if (existing.relationType == "Relacionado") {
+                                classifiedType
+                            } else {
+                                existing.relationType
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        val typePriority = mapOf(
+            "Precuela" to 0,
+            "Secuela" to 1,
+            "Película" to 2,
+            "Spin-off" to 3,
+            "OVA / Especial" to 4,
+            "Relacionado" to 5
+        )
+        val sorted = bySlug.values
+            .sortedWith(
+                compareBy<AnimeRelation>(
+                    { typePriority[it.relationType] ?: 6 },
+                    { it.chronologyOrder },
+                    { it.yearHint ?: Int.MAX_VALUE },
+                    { it.title }
+                )
+            )
+            .take(12)
+
+        if (relationsCache.size >= 32) {
+            relationsCache.entries.minByOrNull { it.value.cachedAtMs }?.key?.let { oldest ->
+                relationsCache.remove(oldest)
+            }
+        }
+        relationsCache[cacheKey] = TimedCacheEntry(sorted, System.currentTimeMillis())
+        return sorted
+    }
+
     private suspend fun getLatanimeDetail(slug: String): AnimeDetail {
         val base = AnimeProvider.LATANIME.baseUrl
         val detailUrl = "$base/anime/$slug"
@@ -1965,44 +2322,60 @@ class JkAnimeRepository(context: Context? = null) {
         slug: String,
         animeId: String,
         page: Int
-    ): Result<JkAnimeParser.EpisodePageResult> = runCatching {
-        if (animeId.isBlank()) return@runCatching JkAnimeParser.EpisodePageResult(emptyList())
-        val base = httpClient.baseUrl
-        val referer = "$base/$slug/"
-        val ajaxCandidates = listOf(
-            "$base/ajax/pagination_episodes/$animeId/$page/",
-            "$base/ajax/pagination_episodes/$animeId/$page",
-            "$base/ajax/episodes/$animeId/$page/"
-        )
-        var bestResult = JkAnimeParser.EpisodePageResult(emptyList())
-        var lastCf: CloudflareBlockedException? = null
-        for (ajaxUrl in ajaxCandidates) {
-            val body = try {
-                httpClient.fetchJsonOrText(ajaxUrl, referer = referer)
-            } catch (cf: CloudflareBlockedException) {
-                lastCf = cf
-                continue
-            } catch (_: Throwable) {
-                continue
-            }
-            val res = JkAnimeParser.parseEpisodesPageResult(slug, body)
-            if (res.episodes.isNotEmpty() || res.lastPage != null || res.total != null) {
-                bestResult = res
-                break
+    ): Result<JkAnimeParser.EpisodePageResult> {
+        if (animeId.isBlank()) return Result.success(JkAnimeParser.EpisodePageResult(emptyList()))
+        val pageCacheKey = "$slug:$animeId:$page"
+        episodesPageCache[pageCacheKey]?.let { cached ->
+            if (System.currentTimeMillis() - cached.cachedAtMs < 300_000L) {
+                return Result.success(cached.value)
             }
         }
-        if (bestResult.episodes.isEmpty() && lastCf != null) {
-            throw lastCf
+        return runCatching {
+            val base = httpClient.baseUrl
+            val referer = "$base/$slug/"
+            val ajaxCandidates = listOf(
+                "$base/ajax/pagination_episodes/$animeId/$page/",
+                "$base/ajax/pagination_episodes/$animeId/$page",
+                "$base/ajax/episodes/$animeId/$page/"
+            )
+            var bestResult = JkAnimeParser.EpisodePageResult(emptyList())
+            var lastCf: CloudflareBlockedException? = null
+            for (ajaxUrl in ajaxCandidates) {
+                val body = try {
+                    httpClient.fetchJsonOrText(ajaxUrl, referer = referer)
+                } catch (cf: CloudflareBlockedException) {
+                    lastCf = cf
+                    continue
+                } catch (_: Throwable) {
+                    continue
+                }
+                val res = JkAnimeParser.parseEpisodesPageResult(slug, body)
+                if (res.episodes.isNotEmpty() || res.lastPage != null || res.total != null) {
+                    bestResult = res
+                    break
+                }
+            }
+            if (bestResult.episodes.isEmpty() && lastCf != null) {
+                throw lastCf
+            }
+            val jkKey = "${AnimeProvider.JKANIME.id}:$slug"
+            val pageMax = bestResult.episodes.maxOfOrNull { it.number } ?: 0
+            if (pageMax > 0) {
+                maxEpisodeCache[jkKey] = maxOf(maxEpisodeCache[jkKey] ?: 0, pageMax)
+            }
+            if (bestResult.lastPage != null && page >= bestResult.lastPage) {
+                detailKnownExhaustiveCache[jkKey] = true
+            }
+            if (bestResult.episodes.isNotEmpty()) {
+                if (episodesPageCache.size >= 60) {
+                    episodesPageCache.entries.minByOrNull { it.value.cachedAtMs }?.key?.let { oldest ->
+                        episodesPageCache.remove(oldest)
+                    }
+                }
+                episodesPageCache[pageCacheKey] = TimedCacheEntry(bestResult, System.currentTimeMillis())
+            }
+            bestResult
         }
-        val jkKey = "${AnimeProvider.JKANIME.id}:$slug"
-        val pageMax = bestResult.episodes.maxOfOrNull { it.number } ?: 0
-        if (pageMax > 0) {
-            maxEpisodeCache[jkKey] = maxOf(maxEpisodeCache[jkKey] ?: 0, pageMax)
-        }
-        if (bestResult.lastPage != null && page >= bestResult.lastPage) {
-            detailKnownExhaustiveCache[jkKey] = true
-        }
-        bestResult
     }
 
     suspend fun resolveEpisodeUrl(

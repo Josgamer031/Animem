@@ -226,7 +226,7 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
                         )
                     } else {
                         _uiState.value = HomeUiState.Success(feed)
-                        loadSupplementarySections(provider)
+                        loadSupplementarySections(provider, forceRefresh = isRefresh)
                     }
                 }
                 .onFailure { error ->
@@ -246,7 +246,10 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
         }
     }
 
-    private fun loadSupplementarySections(provider: AnimeProvider) {
+    private fun loadSupplementarySections(
+        provider: AnimeProvider,
+        forceRefresh: Boolean = false
+    ) {
         repository.getCachedHomeSupplementarySections(provider)?.let { cached ->
             val current = _supplementarySections.value
             val cachedHasContent = cached.movies.isNotEmpty() || cached.ovas.isNotEmpty() ||
@@ -259,7 +262,7 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
         }
         supplementaryJob?.cancel()
         supplementaryJob = viewModelScope.launch {
-            val sections = repository.getHomeSupplementarySections(provider)
+            val sections = repository.getHomeSupplementarySections(provider, forceRefresh = forceRefresh)
             if (repository.selectedProvider.value == provider) {
                 _supplementarySections.value = sections
             }

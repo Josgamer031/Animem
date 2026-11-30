@@ -1,16 +1,95 @@
 package com.example
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Build
 import android.webkit.WebView
+import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import com.example.data.JkAnimeRepository
 import java.io.File
 
 class KitsuneApplication : Application() {
+
+    @Volatile
+    private var sharedRepository: JkAnimeRepository? = null
+
+    @Volatile
+    private var imageLoaderInitialized = false
+
+    val repository: JkAnimeRepository
+        get() = sharedRepository ?: synchronized(this) {
+            sharedRepository ?: JkAnimeRepository(applicationContext).also {
+                sharedRepository = it
+            }
+        }
+
     override fun onCreate() {
         super.onCreate()
         WebViewCacheSanitizer.configureProcessSuffixIfNeeded(this)
         WebViewCacheSanitizer.prepare(this)
+    }
+
+    fun ensureImageLoaderConfigured() {
+        if (imageLoaderInitialized) return
+        synchronized(this) {
+            if (imageLoaderInitialized) return
+            val repo = repository
+            val imageClient = repo.httpClient.okHttpClient.newBuilder()
+                .addInterceptor { chain ->
+                    val reqUrl = chain.request().url.toString()
+                    val referer = if (reqUrl.contains("latanime", ignoreCase = true)) {
+                        "https://latanime.org/"
+                    } else {
+                        "${repo.httpClient.baseUrl}/"
+                    }
+                    val req = chain.request().newBuilder()
+                        .header("User-Agent", repo.httpClient.activeUserAgent)
+                        .header("Referer", referer)
+                        .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                        .build()
+                    chain.proceed(req)
+                }
+                .build()
+            Coil.setImageLoader(
+                ImageLoader.Builder(applicationContext)
+                    .okHttpClient(imageClient)
+                    .memoryCache {
+                        MemoryCache.Builder(applicationContext)
+                            .maxSizePercent(0.12)
+                            .build()
+                    }
+                    .diskCache {
+                        DiskCache.Builder()
+                            .directory(applicationContext.cacheDir.resolve("image_cache"))
+                            .maxSizeBytes(60L * 1024L * 1024L)
+                            .build()
+                    }
+                    .respectCacheHeaders(false)
+                    .allowRgb565(true)
+                    .allowHardware(true)
+                    .crossfade(140)
+                    .build()
+            )
+            imageLoaderInitialized = true
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+            sharedRepository?.trimMemoryCaches()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+        sharedRepository?.trimMemoryCaches()
     }
 }
 

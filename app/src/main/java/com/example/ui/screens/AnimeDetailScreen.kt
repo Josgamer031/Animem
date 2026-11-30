@@ -25,6 +25,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -138,6 +140,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.AnimeDetail
 import com.example.model.AnimeProvider
+import com.example.model.AnimeRelation
 import com.example.model.AnimeSummary
 import com.example.model.CustomAnimeCollection
 import com.example.model.DownloadStatus
@@ -392,6 +395,7 @@ fun AnimeDetailScreen(
                         sortDescending = state.sortDescending,
                         similarAnimes = state.similarAnimes,
                         isLoadingSimilar = state.isLoadingSimilar,
+                        isLoadingRelations = state.isLoadingRelations,
                         isFavorite = isFavorite,
                         favoriteStatus = favoriteStatus,
                         isPremiereFollowed = isPremiereFollowed,
@@ -607,6 +611,7 @@ private fun AnimeDetailContent(
     sortDescending: Boolean,
     similarAnimes: List<AnimeSummary>,
     isLoadingSimilar: Boolean,
+    isLoadingRelations: Boolean,
     isFavorite: Boolean,
     favoriteStatus: WatchStatus?,
     isPremiereFollowed: Boolean,
@@ -748,14 +753,6 @@ private fun AnimeDetailContent(
                             alpha = (1f - (offset / 560f)).coerceIn(0.15f, 1f)
                         }
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(0.38f)
-                    )
                     if (detail.coverUrl.isNotBlank()) {
                         AsyncImage(
                             model = detail.coverUrl,
@@ -764,6 +761,15 @@ private fun AnimeDetailContent(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .alpha(0.42f)
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .alpha(0.38f)
                         )
                     }
                 }
@@ -1191,6 +1197,59 @@ private fun AnimeDetailContent(
             }
         }
 
+        // Sequels / Prequels / Related Franchise Entries
+        if (isLoadingRelations || detail.relations.isNotEmpty()) {
+            item(key = "sequels_prequels_section", contentType = "sequels_prequels") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SectionHeader(
+                        title = stringResource(R.string.section_sequels_prequels),
+                        accentLabel = if (detail.relations.isNotEmpty()) "${detail.relations.size}" else ""
+                    )
+                    if (isLoadingRelations && detail.relations.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = coverPalette.vibrant
+                            )
+                        }
+                    } else {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.testTag("detail_relations_row")
+                        ) {
+                            items(
+                                items = detail.relations,
+                                key = { rel -> "rel_${rel.provider.id}_${rel.slug}" }
+                            ) { rel ->
+                                AnimeRelationCard(
+                                    relation = rel,
+                                    accentColor = coverPalette.vibrant,
+                                    onClick = {
+                                        val targetSlug = rel.slug.trim().trim('/')
+                                        if (targetSlug.isNotBlank()) {
+                                            onOpenSimilarAnime(targetSlug, rel.provider.id)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Episodes Header + Episode Number Search + Pagination Range Tabs
         item(key = "detail_episodes_header", contentType = "detail_episodes_header") {
             Spacer(modifier = Modifier.height(14.dp))
@@ -1584,6 +1643,148 @@ private fun AnimeDetailContent(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AnimeRelationCard(
+    relation: AnimeRelation,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    val badgeBg = when (relation.relationType) {
+        "Precuela" -> MaterialTheme.colorScheme.secondary
+        "Secuela" -> accentColor
+        "Película" -> MaterialTheme.colorScheme.tertiary
+        "Spin-off" -> MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val badgeFg = if (relation.relationType == "Relacionado" || relation.relationType == "OVA / Especial") {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        Color.White
+    }
+
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "relation_press_scale"
+    )
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 4.dp,
+        modifier = Modifier
+            .width(136.dp)
+            .tvFocusHighlight(shape = MaterialTheme.shapes.medium, focusedScale = 1.03f)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
+            .testTag("relation_card_${relation.slug}")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.72f)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    shape = MaterialTheme.shapes.medium
+                )
+        ) {
+            if (relation.coverUrl.isNotBlank()) {
+                AsyncImage(
+                    model = relation.coverUrl,
+                    contentDescription = stringResource(R.string.cd_poster, relation.title),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color(0x18090B12),
+                                0.48f to Color.Transparent,
+                                0.78f to Color(0xC2090B12),
+                                1.0f to Color(0xF5090B12)
+                            )
+                        )
+                    )
+            )
+
+            Surface(
+                color = badgeBg,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = relation.relationType,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = badgeFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+
+            if (relation.yearHint != null) {
+                Surface(
+                    color = Color(0xCC0B0D14),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = "${relation.yearHint}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = relation.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+            )
         }
     }
 }

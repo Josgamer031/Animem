@@ -172,6 +172,58 @@ service cloud.firestore {
         data.updatedAt <= request.time;
     }
 
+    function isValidCloudProfile(data, userId, profileId) {
+      return data.userId is string &&
+        data.userId == userId &&
+        data.profileId is string &&
+        data.profileId == profileId &&
+        data.profileId.size() >= 1 &&
+        data.profileId.size() <= 64 &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 24 &&
+        data.avatarKey is string &&
+        data.avatarKey.size() >= 1 &&
+        data.avatarKey.size() <= 32 &&
+        data.preferredProviderId is string &&
+        data.preferredProviderId in ['jkanime', 'latanime'] &&
+        data.createdAtMillis is int &&
+        data.createdAtMillis >= 0 &&
+        data.updatedAtMillis is int &&
+        data.updatedAtMillis >= data.createdAtMillis &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    function isValidCloudEntitlement(data, userId, entitlementId) {
+      return data.userId is string &&
+        data.userId == userId &&
+        data.entitlementId is string &&
+        data.entitlementId == entitlementId &&
+        data.entitlementId == 'ad_free' &&
+        data.adFree is bool &&
+        data.adFree == true &&
+        data.paymentMethod is string &&
+        data.paymentMethod in ['paypal', 'google_play'] &&
+        data.orderId is string &&
+        isValidId(data.orderId) &&
+        data.orderId.size() >= 6 &&
+        data.orderId.size() <= 128 &&
+        data.amountUsd is string &&
+        data.amountUsd.size() >= 1 &&
+        data.amountUsd.size() <= 16 &&
+        data.currencyCode is string &&
+        data.currencyCode == 'USD' &&
+        data.verifiedAtMillis is int &&
+        data.verifiedAtMillis >= 0 &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
     match /episodes/{episodeKey}/comments/{commentId} {
       allow get: if isSignedIn() && isValidId(episodeKey) && isValidId(commentId);
       allow list: if isSignedIn() && isValidId(episodeKey);
@@ -398,6 +450,84 @@ service cloud.firestore {
         request.auth.uid == userId &&
         isValidId(userId) &&
         isValidId(historyId);
+    }
+
+    match /users/{userId}/profiles/{profileId} {
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(userId) && isValidId(profileId);
+      allow list: if isSignedIn() && request.auth.uid == userId && isValidId(userId);
+
+      allow create: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        isValidId(profileId) &&
+        incoming().keys().hasAll([
+          'userId', 'profileId', 'name', 'avatarKey', 'preferredProviderId',
+          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'profileId', 'name', 'avatarKey', 'preferredProviderId',
+          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidCloudProfile(incoming(), userId, profileId);
+
+      allow update: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        isValidId(profileId) &&
+        isValidCloudProfile(incoming(), userId, profileId) &&
+        incoming().userId == existing().userId &&
+        incoming().profileId == existing().profileId &&
+        incoming().createdAtMillis == existing().createdAtMillis &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'avatarKey', 'preferredProviderId', 'updatedAtMillis', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        isValidId(profileId);
+    }
+
+    match /users/{userId}/entitlements/{entitlementId} {
+      allow get: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        entitlementId == 'ad_free';
+      allow list: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(userId);
+
+      allow create: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        entitlementId == 'ad_free' &&
+        incoming().keys().hasAll([
+          'userId', 'entitlementId', 'adFree', 'paymentMethod',
+          'orderId', 'amountUsd', 'currencyCode', 'verifiedAtMillis',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'entitlementId', 'adFree', 'paymentMethod',
+          'orderId', 'amountUsd', 'currencyCode', 'verifiedAtMillis',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidCloudEntitlement(incoming(), userId, entitlementId);
+
+      allow update: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(userId) &&
+        entitlementId == 'ad_free' &&
+        isValidCloudEntitlement(incoming(), userId, entitlementId) &&
+        incoming().userId == existing().userId &&
+        incoming().entitlementId == existing().entitlementId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'adFree', 'paymentMethod', 'orderId', 'amountUsd',
+          'currencyCode', 'verifiedAtMillis', 'updatedAt'
+        ]);
+
+      allow delete: if false;
     }
   }
 }

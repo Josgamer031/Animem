@@ -5,17 +5,16 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.FavoriteAnime
+import com.example.model.KitsuneJson
 import com.example.model.WatchStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 private val Context.favoritesDataStore by preferencesDataStore(name = "kitsune_favorites")
 
 class FavoritesStore(private val context: Context) {
 
-    private val json = Json { ignoreUnknownKeys = true }
     private val favoritesKey = stringPreferencesKey("favorite_animes")
 
     val favoritesFlow: Flow<List<FavoriteAnime>> = context.favoritesDataStore.data.map { prefs ->
@@ -42,7 +41,7 @@ class FavoritesStore(private val context: Context) {
                 isNowFavorite = true
                 listOf(entry.copy(addedAtMillis = System.currentTimeMillis())) + current
             }
-            prefs[favoritesKey] = json.encodeToString(updated)
+            prefs[favoritesKey] = KitsuneJson.encodeToString(updated)
         }
         return isNowFavorite
     }
@@ -65,7 +64,7 @@ class FavoritesStore(private val context: Context) {
                     item
                 }
             }
-            prefs[favoritesKey] = json.encodeToString(updated)
+            prefs[favoritesKey] = KitsuneJson.encodeToString(updated)
         }
     }
 
@@ -77,7 +76,7 @@ class FavoritesStore(private val context: Context) {
                     it.providerId == providerId &&
                     it.animeSlug == animeSlug
             }
-            prefs[favoritesKey] = json.encodeToString(updated)
+            prefs[favoritesKey] = KitsuneJson.encodeToString(updated)
         }
     }
 
@@ -93,7 +92,7 @@ class FavoritesStore(private val context: Context) {
                     mergedMap[key] = item
                 }
             }
-            prefs[favoritesKey] = json.encodeToString(
+            prefs[favoritesKey] = KitsuneJson.encodeToString(
                 mergedMap.values.sortedByDescending { it.addedAtMillis }
             )
         }
@@ -103,14 +102,14 @@ class FavoritesStore(private val context: Context) {
         context.favoritesDataStore.edit { prefs ->
             val current = decode(prefs[favoritesKey])
             val remaining = current.filterNot { it.profileId == profileId }
-            prefs[favoritesKey] = json.encodeToString(remaining)
+            prefs[favoritesKey] = KitsuneJson.encodeToString(remaining)
         }
     }
 
     private fun decode(raw: String?): List<FavoriteAnime> {
         if (raw.isNullOrBlank()) return emptyList()
         return try {
-            json.decodeFromString<List<FavoriteAnime>>(raw)
+            KitsuneJson.decodeFromString<List<FavoriteAnime>>(raw)
         } catch (_: Throwable) {
             emptyList()
         }

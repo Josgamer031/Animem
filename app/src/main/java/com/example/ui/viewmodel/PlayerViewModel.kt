@@ -12,10 +12,6 @@ import com.example.model.UserPreferences
 import com.example.model.VideoServer
 import com.example.model.WatchHistoryEntry
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -26,11 +22,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeoutOrNull
 
 enum class ServerPlaybackSupport {
+    AVAILABLE,
     CHECKING,
     NATIVE_STREAM,
     UNAVAILABLE
@@ -127,7 +121,6 @@ class PlayerViewModel(
 
     private var loadJob: Job? = null
     private var resolveJob: Job? = null
-    private var probeJob: Job? = null
     private var episodeListJob: Job? = null
     private var episodesLoadedForSlug: String? = null
     private var allCandidateServers: List<VideoServer> = emptyList()
@@ -206,7 +199,6 @@ class PlayerViewModel(
         if (episodeNumber < 1) return
         loadJob?.cancel()
         resolveJob?.cancel()
-        probeJob?.cancel()
         allCandidateServers = emptyList()
         resolvedCache.clear()
         sniffAttemptedServers.clear()
@@ -313,8 +305,11 @@ class PlayerViewModel(
                     } else {
                         val prepared = prepareServersForProvider(servers, provider)
                         allCandidateServers = prepared
-                        val initialSupport = prepared.associate { serverKey(it) to ServerPlaybackSupport.CHECKING }
                         val firstKey = serverKey(prepared.first())
+                        val initialSupport = prepared.associate { server ->
+                            val k = serverKey(server)
+                            k to if (k == firstKey) ServerPlaybackSupport.CHECKING else ServerPlaybackSupport.AVAILABLE
+                        }
                         _uiState.update {
                             it.copy(
                                 episodeUrl = info.resolvedEpisodeUrl.ifBlank { it.episodeUrl },
@@ -326,10 +321,7 @@ class PlayerViewModel(
                                 selectedServerIndex = 0
                             )
                         }
-                        resolveServerByKey(
-                            key = firstKey,
-                            triggerBackgroundProbe = true
-                        )
+                        resolveServerByKey(key = firstKey)
                     }
                 }
                 .onFailure { err ->
@@ -363,82 +355,6 @@ class PlayerViewModel(
             val prevNum = state.episodeNumber - 1
             val prevUrl = state.episodes.firstOrNull { it.number == prevNum }?.url.orEmpty()
             loadEpisode(prevNum, prevUrl)
-        }
-    }
-
-    private fun probeRemainingServers(
-        servers: List<VideoServer>,
-        slug: String,
-        episodeNumber: Int,
-        initialKey: String
-    ) {
-        val candidates = servers.filter { serverKey(it) != initialKey }
-        if (candidates.isEmpty()) return
-        val provider = _uiState.value.provider
-        val epUrl = _uiState.value.episodeUrl
-
-        probeJob = viewModelScope.launch {
-            // Give ExoPlayer ~1.8s of clean bandwidth to buffer initial playback before probing alternatives
-            delay(1_800L)
-            if (_uiState.value.episodeNumber != episodeNumber) return@launch
-
-            val probeSemaphore = Semaphore(3)
-            // Phase 1: Throttled parallel HTTP extraction for instant native servers
-            coroutineScope {
-                candidates.map { server ->
-                    async {
-                        probeSemaphore.withPermit {
-                            if (_uiState.value.episodeNumber != episodeNumber) return@withPermit
-                            val key = serverKey(server)
-                            val resolved = withTimeoutOrNull(6_000L) {
-                                repository.resolveServerVideo(
-                                    server = server,
-                                    slug = slug,
-                                    episodeNumber = episodeNumber,
-                                    provider = provider,
-                                    episodeUrl = epUrl,
-                                    allowWebSniff = false,
-                                    forceWebSniff = false
-                                ).getOrNull()
-                            }
-                            if (resolved != null && resolved.isDirectStream && !resolved.streamUrl.isNullOrBlank()) {
-                                resolvedCache[key] = resolved
-                                updateServerSupport(episodeNumber, key, ServerPlaybackSupport.NATIVE_STREAM)
-                            }
-                        }
-                    }
-                }.awaitAll()
-            }
-
-            // Phase 2: Sequential headless stream sniffer for any remaining servers
-            for (server in candidates) {
-                if (_uiState.value.episodeNumber != episodeNumber) return@launch
-                val key = serverKey(server)
-                if (resolvedCache[key]?.isDirectStream == true && !resolvedCache[key]?.streamUrl.isNullOrBlank()) {
-                    continue
-                }
-                if (key in sniffAttemptedServers) continue
-
-                sniffAttemptedServers.add(key)
-                val resolved = withTimeoutOrNull(12_000L) {
-                    repository.resolveServerVideo(
-                        server = server,
-                        slug = slug,
-                        episodeNumber = episodeNumber,
-                        provider = provider,
-                        episodeUrl = epUrl,
-                        allowWebSniff = true,
-                        forceWebSniff = false
-                    ).getOrNull()
-                }
-                if (resolved != null && resolved.isDirectStream && !resolved.streamUrl.isNullOrBlank()) {
-                    resolvedCache[key] = resolved
-                    updateServerSupport(episodeNumber, key, ServerPlaybackSupport.NATIVE_STREAM)
-                } else {
-                    failedServers.add(key)
-                    updateServerSupport(episodeNumber, key, ServerPlaybackSupport.UNAVAILABLE)
-                }
-            }
         }
     }
 
@@ -533,8 +449,7 @@ class PlayerViewModel(
 
     private fun resolveServerByKey(
         key: String,
-        forceWebSniff: Boolean = false,
-        triggerBackgroundProbe: Boolean = false
+        forceWebSniff: Boolean = false
     ) {
         val state = _uiState.value
         val server = allCandidateServers.firstOrNull { serverKey(it) == key }
@@ -555,9 +470,6 @@ class PlayerViewModel(
                             errorMessage = null
                         )
                     }
-                    if (triggerBackgroundProbe && probeJob == null) {
-                        probeRemainingServers(allCandidateServers, state.slug, state.episodeNumber, key)
-                    }
                     return
                 }
             }
@@ -569,6 +481,7 @@ class PlayerViewModel(
                 it.copy(
                     isResolvingStream = true,
                     resolvedVideo = null,
+                    serverSupportMap = it.serverSupportMap + (key to ServerPlaybackSupport.CHECKING),
                     errorMessage = null
                 )
             }
@@ -600,16 +513,10 @@ class PlayerViewModel(
                         errorMessage = null
                     )
                 }
-                if (triggerBackgroundProbe && (probeJob == null || probeJob?.isActive != true)) {
-                    probeRemainingServers(allCandidateServers, state.slug, state.episodeNumber, key)
-                }
             } else {
                 // Strictly native playback: mark unavailable & auto-advance to another server if possible
                 failedServers.add(key)
                 updateServerSupport(state.episodeNumber, key, ServerPlaybackSupport.UNAVAILABLE)
-                if (triggerBackgroundProbe && (probeJob == null || probeJob?.isActive != true)) {
-                    probeRemainingServers(allCandidateServers, state.slug, state.episodeNumber, key)
-                }
                 val latest = _uiState.value
                 val nextServer = latest.servers.firstOrNull { serverKey(it) !in failedServers }
                 if (nextServer != null) {
@@ -621,7 +528,7 @@ class PlayerViewModel(
                             selectedServerIndex = nextIdx
                         )
                     }
-                    resolveServerByKey(nextKey, triggerBackgroundProbe = false)
+                    resolveServerByKey(nextKey)
                 } else {
                     _uiState.update {
                         it.copy(

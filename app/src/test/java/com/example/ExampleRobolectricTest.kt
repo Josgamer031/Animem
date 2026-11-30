@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.model.LaunchDeepLink
 import com.example.notifications.DeepLinkIntentHelper
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -171,6 +173,145 @@ class ExampleRobolectricTest {
     assertTrue(blockingFile.exists())
     assertTrue(blockingFile.isDirectory)
     assertTrue(blockingFile.canWrite())
+  }
+
+  @Test
+  fun `ad-free entitlement persists in store and suppresses episode ad cadence`() = kotlinx.coroutines.test.runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = com.example.data.JkAnimeRepository(context)
+
+    repository.setAdFreePurchased(true)
+    val cadence = repository.recordEpisodeStartedForAdCadence()
+    assertEquals(false, cadence.shouldShowAd)
+    assertEquals(0, cadence.totalEpisodesCount)
+
+    repository.setAdFreePurchased(false)
+    val enabledCadence = repository.recordEpisodeStartedForAdCadence()
+    assertEquals(true, enabledCadence.shouldShowAd)
+    assertEquals(1, enabledCadence.totalEpisodesCount)
+  }
+
+  @Test
+  fun `interstitial ad manager suppresses ads and clears fallback when ad-free is enabled`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val manager = com.example.ads.InterstitialAdManager(context)
+
+    assertTrue(manager.showFallbackNow())
+    assertEquals(true, manager.showFallbackAd.value)
+
+    manager.setAdFree(true)
+    assertEquals(true, manager.isAdFree.value)
+    assertEquals(false, manager.showFallbackAd.value)
+    assertEquals(false, manager.isAdShowing.value)
+    assertEquals(false, manager.showFallbackNow())
+    assertEquals(false, manager.showIfReadyOrFallback(null))
+  }
+
+  @Test
+  fun `paypal deep links and url allowlist validate safely`() {
+    val ret = DeepLinkIntentHelper.parse(
+      Intent(Intent.ACTION_VIEW, Uri.parse("kitsunestream://paypal-return?token=5O190127TN364715T&PayerID=ABC123"))
+    )
+    assertEquals(LaunchDeepLink.PayPalReturn("5O190127TN364715T"), ret)
+
+    val cancel = DeepLinkIntentHelper.parse(
+      Intent(Intent.ACTION_VIEW, Uri.parse("kitsunestream://paypal-cancel?token=5O190127TN364715T"))
+    )
+    assertEquals(LaunchDeepLink.PayPalCancel("5O190127TN364715T"), cancel)
+
+    val invalidToken = DeepLinkIntentHelper.parse(
+      Intent(Intent.ACTION_VIEW, Uri.parse("kitsunestream://paypal-return?token=bad%20token!"))
+    )
+    assertEquals(LaunchDeepLink.PayPalReturn(""), invalidToken)
+
+    assertTrue(
+      com.example.billing.PayPalCheckoutManager.isAllowedPayPalUrl(
+        "https://www.sandbox.paypal.com/checkoutnow?token=5O190127TN364715T",
+        null
+      )
+    )
+    assertEquals(
+      false,
+      com.example.billing.PayPalCheckoutManager.isAllowedPayPalUrl(
+        "http://www.paypal.com/checkoutnow?token=5O190127TN364715T",
+        null
+      )
+    )
+    assertEquals(
+      false,
+      com.example.billing.PayPalCheckoutManager.isAllowedPayPalUrl(
+        "https://evil-phishing.example.com/paypal",
+        null
+      )
+    )
+
+    val placeholderCfg = com.example.billing.PayPalConfig(
+      clientId = "PAYPAL_CLIENT_ID_PLACEHOLDER",
+      clientSecret = "PAYPAL_CLIENT_SECRET_PLACEHOLDER",
+      environment = "sandbox",
+      priceUsd = "2.99",
+      backendBaseUrl = ""
+    )
+    assertEquals(false, placeholderCfg.isConfigured)
+  }
+
+  @Test
+  fun `paypal checkout manager captures completed order and persists ad-free entitlement`() = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = com.example.data.UserPreferencesStore(context)
+    val config = com.example.billing.PayPalConfig(
+      clientId = "test_client_id_123",
+      clientSecret = "test_client_secret_456",
+      environment = "sandbox",
+      priceUsd = "2.99",
+      backendBaseUrl = ""
+    )
+    val fakeClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val req = chain.request()
+        val url = req.url.toString()
+        val jsonBody = when {
+          url.endsWith("/v1/oauth2/token") -> """{"access_token":"tok_abc","expires_in":3600}"""
+          url.endsWith("/v2/checkout/orders/5O190127TN364715T") ->
+            """{"id":"5O190127TN364715T","status":"APPROVED","purchase_units":[{"amount":{"currency_code":"USD","value":"2.99"}}]}"""
+          url.endsWith("/v2/checkout/orders/5O190127TN364715T/capture") ->
+            """{"id":"5O190127TN364715T","status":"COMPLETED","purchase_units":[{"payments":{"captures":[{"status":"COMPLETED","amount":{"currency_code":"USD","value":"2.99"}}]}}]}"""
+          else -> "{}"
+        }
+        okhttp3.Response.Builder()
+          .request(req)
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(jsonBody.toResponseBody("application/json".toMediaType()))
+          .build()
+      }
+      .build()
+
+    var verifiedOrderId = ""
+    val manager = com.example.billing.PayPalCheckoutManager(
+      appContext = context,
+      config = config,
+      okHttpClient = fakeClient,
+      ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+      onPaymentVerified = { receipt ->
+        verifiedOrderId = receipt.orderId
+        store.setPayPalAdFreeVerified(receipt.orderId)
+      }
+    )
+
+    manager.handleReturnDeepLink("5O190127TN364715T")
+    val deadline = System.currentTimeMillis() + 5_000L
+    while (manager.uiState.value.isBusy && System.currentTimeMillis() < deadline) {
+      org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      Thread.sleep(20)
+    }
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+    assertEquals("5O190127TN364715T", verifiedOrderId)
+    assertEquals("5O190127TN364715T", manager.uiState.value.verifiedOrderId)
+    assertEquals(null, manager.uiState.value.pendingOrderId)
+    assertEquals(false, manager.uiState.value.isError)
   }
 }
 

@@ -3,12 +3,12 @@ package com.example.widget
 import android.content.Context
 import com.example.model.AnimeProvider
 import com.example.model.AppColorTheme
+import com.example.model.KitsuneJson
 import com.example.model.LatestEpisode
 import com.example.model.ScheduleItem
 import com.example.model.WatchHistoryEntry
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -47,13 +47,12 @@ data class WidgetSnapshot(
 object WidgetSnapshotStore {
     private const val PREFS_NAME = "kitsune_widget_snapshot"
     private const val KEY_SNAPSHOT_JSON = "snapshot_json"
-    private val json = Json { ignoreUnknownKeys = true }
 
     fun load(context: Context): WidgetSnapshot {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_SNAPSHOT_JSON, null) ?: return WidgetSnapshot()
         return try {
-            json.decodeFromString<WidgetSnapshot>(raw)
+            KitsuneJson.decodeFromString<WidgetSnapshot>(raw)
         } catch (_: Throwable) {
             WidgetSnapshot()
         }
@@ -70,7 +69,7 @@ object WidgetSnapshotStore {
         val updated = transform(current).copy(
             updatedAtLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         )
-        prefs.edit().putString(KEY_SNAPSHOT_JSON, json.encodeToString(updated)).apply()
+        prefs.edit().putString(KEY_SNAPSHOT_JSON, KitsuneJson.encodeToString(updated)).apply()
         KitsuneHomeWidgetProvider.requestUpdateAll(appContext)
         if (prefetchCovers) {
             WidgetBitmapCache.prefetchForSnapshotAsync(appContext, updated)

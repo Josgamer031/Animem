@@ -5,18 +5,17 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AnimeProvider
+import com.example.model.KitsuneJson
 import com.example.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.util.UUID
 
 private val Context.profilesDataStore by preferencesDataStore(name = "kitsune_profiles")
 
 class ProfileStore(private val context: Context) {
 
-    private val json = Json { ignoreUnknownKeys = true }
     private val profilesKey = stringPreferencesKey("user_profiles_list")
     private val activeProfileIdKey = stringPreferencesKey("active_profile_id")
 
@@ -24,7 +23,9 @@ class ProfileStore(private val context: Context) {
         id = DEFAULT_PROFILE_ID,
         name = "Otaku",
         avatarKey = "kitsune",
-        preferredProviderId = AnimeProvider.JKANIME.id
+        preferredProviderId = AnimeProvider.JKANIME.id,
+        createdAtMillis = 0L,
+        updatedAtMillis = 0L
     )
 
     val profilesFlow: Flow<List<UserProfile>> = context.profilesDataStore.data.map { prefs ->
@@ -43,35 +44,44 @@ class ProfileStore(private val context: Context) {
         preferredProviderId: String = AnimeProvider.JKANIME.id
     ): UserProfile {
         val cleanName = name.trim().take(24).ifBlank { "Perfil" }
+        val now = System.currentTimeMillis()
         val newProfile = UserProfile(
             id = "p_${UUID.randomUUID().toString().take(8)}",
             name = cleanName,
             avatarKey = avatarKey.ifBlank { "kitsune" },
             preferredProviderId = preferredProviderId,
-            createdAtMillis = System.currentTimeMillis()
+            createdAtMillis = now,
+            updatedAtMillis = now
         )
         context.profilesDataStore.edit { prefs ->
             val current = decodeProfiles(prefs[profilesKey])
             val updated = current + newProfile
-            prefs[profilesKey] = json.encodeToString(updated)
+            prefs[profilesKey] = KitsuneJson.encodeToString(updated)
             prefs[activeProfileIdKey] = newProfile.id
         }
         return newProfile
     }
 
-    suspend fun updateProfile(profileId: String, name: String, avatarKey: String) {
+    suspend fun updateProfile(profileId: String, name: String, avatarKey: String): UserProfile? {
         val cleanName = name.trim().take(24).ifBlank { "Perfil" }
+        val now = System.currentTimeMillis()
+        var updatedProfile: UserProfile? = null
         context.profilesDataStore.edit { prefs ->
             val current = decodeProfiles(prefs[profilesKey])
             val updated = current.map { profile ->
                 if (profile.id == profileId) {
-                    profile.copy(name = cleanName, avatarKey = avatarKey.ifBlank { profile.avatarKey })
+                    profile.copy(
+                        name = cleanName,
+                        avatarKey = avatarKey.ifBlank { profile.avatarKey },
+                        updatedAtMillis = now
+                    ).also { updatedProfile = it }
                 } else {
                     profile
                 }
             }
-            prefs[profilesKey] = json.encodeToString(updated)
+            prefs[profilesKey] = KitsuneJson.encodeToString(updated)
         }
+        return updatedProfile
     }
 
     suspend fun switchProfile(profileId: String) {
@@ -83,13 +93,37 @@ class ProfileStore(private val context: Context) {
         }
     }
 
-    suspend fun updatePreferredProvider(profileId: String, providerId: String) {
+    suspend fun updatePreferredProvider(profileId: String, providerId: String): UserProfile? {
+        val now = System.currentTimeMillis()
+        var updatedProfile: UserProfile? = null
         context.profilesDataStore.edit { prefs ->
             val current = decodeProfiles(prefs[profilesKey])
             val updated = current.map {
-                if (it.id == profileId) it.copy(preferredProviderId = providerId) else it
+                if (it.id == profileId) {
+                    it.copy(
+                        preferredProviderId = providerId,
+                        updatedAtMillis = now
+                    ).also { saved -> updatedProfile = saved }
+                } else {
+                    it
+                }
             }
-            prefs[profilesKey] = json.encodeToString(updated)
+            prefs[profilesKey] = KitsuneJson.encodeToString(updated)
+        }
+        return updatedProfile
+    }
+
+    suspend fun mergeFromCloud(cloudProfiles: List<UserProfile>) {
+        if (cloudProfiles.isEmpty()) return
+        context.profilesDataStore.edit { prefs ->
+            val current = decodeProfiles(prefs[profilesKey])
+            val result = mergeProfiles(current, cloudProfiles)
+                .ifEmpty { listOf(defaultProfile) }
+            prefs[profilesKey] = KitsuneJson.encodeToString(result)
+            val activeId = prefs[activeProfileIdKey]
+            if (activeId.isNullOrBlank() || result.none { it.id == activeId }) {
+                prefs[activeProfileIdKey] = result.first().id
+            }
         }
     }
 
@@ -101,7 +135,7 @@ class ProfileStore(private val context: Context) {
             val remaining = current.filterNot { it.id == profileId }
             if (remaining.size < current.size) {
                 deleted = true
-                prefs[profilesKey] = json.encodeToString(remaining)
+                prefs[profilesKey] = KitsuneJson.encodeToString(remaining)
                 val activeId = prefs[activeProfileIdKey]
                 if (activeId == profileId || remaining.none { it.id == activeId }) {
                     prefs[activeProfileIdKey] = remaining.first().id
@@ -114,7 +148,7 @@ class ProfileStore(private val context: Context) {
     private fun decodeProfiles(raw: String?): List<UserProfile> {
         if (raw.isNullOrBlank()) return listOf(defaultProfile)
         return try {
-            val parsed = json.decodeFromString<List<UserProfile>>(raw)
+            val parsed = KitsuneJson.decodeFromString<List<UserProfile>>(raw)
             parsed.ifEmpty { listOf(defaultProfile) }
         } catch (_: Throwable) {
             listOf(defaultProfile)
@@ -123,5 +157,31 @@ class ProfileStore(private val context: Context) {
 
     companion object {
         const val DEFAULT_PROFILE_ID = "default"
+
+        fun mergeProfiles(
+            localProfiles: List<UserProfile>,
+            cloudProfiles: List<UserProfile>
+        ): List<UserProfile> {
+            val mergedMap = LinkedHashMap<String, UserProfile>()
+            cloudProfiles.forEach { profile ->
+                val cleanId = profile.id.trim()
+                if (cleanId.isNotBlank()) {
+                    mergedMap[cleanId] = profile
+                }
+            }
+            localProfiles.forEach { local ->
+                val cleanId = local.id.trim()
+                if (cleanId.isNotBlank()) {
+                    val existing = mergedMap[cleanId]
+                    if (existing == null || local.updatedAtMillis > existing.updatedAtMillis) {
+                        mergedMap[cleanId] = local
+                    }
+                }
+            }
+            return mergedMap.values.sortedWith(
+                compareBy<UserProfile> { it.id != DEFAULT_PROFILE_ID }
+                    .thenBy { it.createdAtMillis }
+            )
+        }
     }
 }

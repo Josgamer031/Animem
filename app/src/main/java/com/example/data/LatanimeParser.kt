@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.model.AnimeDetail
 import com.example.model.AnimeProvider
+import com.example.model.AnimeRelation
 import com.example.model.AnimeSchedule
 import com.example.model.AnimeSummary
 import com.example.model.DirectoryPage
@@ -348,6 +349,7 @@ object LatanimeParser {
         }
 
         val sortedEpisodes = episodes.sortedBy { it.number }
+        val relations = parseRelations(slug, doc)
 
         return AnimeDetail(
             slug = slug,
@@ -363,8 +365,119 @@ object LatanimeParser {
             genres = genres,
             episodes = sortedEpisodes,
             pageRanges = emptyList(),
+            relations = relations,
             provider = AnimeProvider.LATANIME
         )
+    }
+
+    private fun parseRelations(slug: String, doc: org.jsoup.nodes.Document): List<AnimeRelation> {
+        val bySlug = LinkedHashMap<String, AnimeRelation>()
+
+        fun classifyRelation(raw: String): String {
+            val l = raw.lowercase()
+                .replace("á", "a")
+                .replace("é", "e")
+                .replace("í", "i")
+                .replace("ó", "o")
+                .replace("ú", "u")
+            return when {
+                "precuela" in l || "prequel" in l || "antecesor" in l -> "Precuela"
+                "secuela" in l || "sequel" in l || "continuacion" in l -> "Secuela"
+                "spin-off" in l || "spinoff" in l || "historia paralela" in l -> "Spin-off"
+                "pelicula" in l || "movie" in l -> "Película"
+                "ova" in l || "oad" in l || "especial" in l || "special" in l -> "OVA / Especial"
+                else -> "Relacionado"
+            }
+        }
+
+        fun addRel(relSlug: String, title: String, cover: String, rawLabel: String) {
+            if (relSlug.isBlank() || relSlug.equals(slug, ignoreCase = true)) return
+            val relType = classifyRelation(rawLabel)
+            val cleanTitle = title.trim().ifBlank { slugToTitle(relSlug) }
+            val existing = bySlug[relSlug]
+            if (existing == null) {
+                bySlug[relSlug] = AnimeRelation(
+                    slug = relSlug,
+                    title = cleanTitle,
+                    coverUrl = cover,
+                    relationType = relType,
+                    provider = AnimeProvider.LATANIME
+                )
+            } else {
+                bySlug[relSlug] = existing.copy(
+                    coverUrl = existing.coverUrl.ifBlank { cover },
+                    relationType = if (existing.relationType == "Relacionado" && relType != "Relacionado") {
+                        relType
+                    } else {
+                        existing.relationType
+                    }
+                )
+            }
+        }
+
+        fun normalizeAccents(raw: String): String = raw.lowercase()
+            .replace("á", "a")
+            .replace("é", "e")
+            .replace("í", "i")
+            .replace("ó", "o")
+            .replace("ú", "u")
+            .replace("ñ", "n")
+
+        val excludedMetaLabels = listOf(
+            "titulo", "alternativ", "sinonim", "genero", "estado", "tipo",
+            "ano", "fecha", "estreno", "idioma", "duracion", "episodio",
+            "sinopsis", "temporada"
+        )
+        val relRegex = Regex(
+            """\b(relacionad[oa]?s?|secuelas?|precuelas?|prequel|sequel|cronolog[ií]a|franquicia|spin-?offs?|historia\s+paralela)\b""",
+            RegexOption.IGNORE_CASE
+        )
+
+        // 1. Metadata lines containing explicit relation labels ("Precuela: ...", "Secuela: ...")
+        doc.select("div.col-md-8 p, div.serie_info li, ul li").forEach { el ->
+            val text = el.text().trim()
+            if (!text.contains(":")) return@forEach
+            val rowLabel = text.substringBefore(":").trim()
+            val rowLabelNorm = normalizeAccents(rowLabel)
+            if (excludedMetaLabels.any { it in rowLabelNorm }) return@forEach
+            if (!relRegex.containsMatchIn(rowLabelNorm)) return@forEach
+            el.select("a[href*='/anime/']").forEach { a ->
+                val rawHref = a.attr("href").trim()
+                if (rawHref.startsWith("#") || rawHref.startsWith("javascript:", true)) return@forEach
+                val relSlug = extractAnimeSlug(normalizeUrl(rawHref)) ?: return@forEach
+                val relTitle = a.attr("title").trim().ifBlank { a.text().trim() }
+                addRel(relSlug, relTitle, extractImageUrl(a), rowLabel)
+            }
+        }
+
+        // 2. Containers with explicit relation headings
+        doc.select("section, div.card, div.row, div.container, div.related").forEach { container ->
+            if (container.selectFirst(".serieimg, .my-2.opacity-75") != null) return@forEach
+            val heading = container.selectFirst("h1, h2, h3, h4, h5, h6, .section-title, .card-header")
+                ?.text()?.trim().orEmpty()
+            val headingNorm = normalizeAccents(heading)
+            if ("alternativ" in headingNorm || "sinonim" in headingNorm || "titulo" in headingNorm) return@forEach
+            if (heading.isBlank() || !relRegex.containsMatchIn(heading)) return@forEach
+            val links = container.select("a[href*='/anime/']")
+            if (links.isEmpty() || links.size > 24) return@forEach
+            links.forEach { a ->
+                val rawHref = a.attr("href").trim()
+                if (rawHref.startsWith("#") || rawHref.startsWith("javascript:", true)) return@forEach
+                val relSlug = extractAnimeSlug(normalizeUrl(rawHref)) ?: return@forEach
+                if (relSlug.equals(slug, ignoreCase = true)) return@forEach
+                val card = findCardContainer(a) ?: a
+                val summary = parseAnimeSummaryCard(a, card)
+                val badge = card.select("span.badge, .type, .relation, small").joinToString(" ") { it.text() }
+                addRel(
+                    relSlug = relSlug,
+                    title = summary?.title ?: a.text().trim(),
+                    cover = summary?.coverUrl.orEmpty().ifBlank { extractImageUrl(card) },
+                    rawLabel = "$badge $heading"
+                )
+            }
+        }
+
+        return bySlug.values.toList()
     }
 
     fun parseEpisodeServers(html: String, episodeUrl: String): List<VideoServer> {

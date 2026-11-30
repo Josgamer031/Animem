@@ -7,17 +7,16 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppColorTheme
+import com.example.model.KitsuneJson
 import com.example.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 private val Context.userPrefsDataStore by preferencesDataStore(name = "kitsune_user_prefs")
 
 class UserPreferencesStore(private val context: Context) {
 
-    private val json = Json { ignoreUnknownKeys = true }
     private val autoPlayNextKey = booleanPreferencesKey("auto_play_next")
     private val autoSkipOpeningKey = booleanPreferencesKey("auto_skip_opening")
     private val recentSearchesKey = stringPreferencesKey("recent_searches")
@@ -28,9 +27,12 @@ class UserPreferencesStore(private val context: Context) {
     private val amoledBlackKey = booleanPreferencesKey("amoled_black")
     private val episodesWatchedForAdsKey = intPreferencesKey("episodes_watched_for_ads")
     private val adCadenceV2MigratedKey = booleanPreferencesKey("ad_cadence_v2_migrated")
+    private val isAdFreeKey = booleanPreferencesKey("is_ad_free_purchased")
+    private val payPalOrderIdKey = stringPreferencesKey("paypal_order_id")
     private val downloadsWifiOnlyKey = booleanPreferencesKey("downloads_wifi_only")
     private val followedPremiereAnimesKey = stringPreferencesKey("followed_premiere_animes")
     private val seenCommunityPostRepliesKey = stringPreferencesKey("seen_community_post_replies")
+    private val hasSeenAdFreeWelcomeKey = booleanPreferencesKey("has_seen_ad_free_welcome")
 
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
         val rawTheme = prefs[colorThemeKey]
@@ -45,7 +47,10 @@ class UserPreferencesStore(private val context: Context) {
             colorTheme = parsedTheme,
             amoledBlack = prefs[amoledBlackKey] ?: false,
             episodesWatchedForAds = prefs[episodesWatchedForAdsKey] ?: 0,
+            isAdFree = prefs[isAdFreeKey] ?: false,
+            payPalOrderId = prefs[payPalOrderIdKey].orEmpty(),
             downloadsWifiOnly = prefs[downloadsWifiOnlyKey] ?: false,
+            hasSeenAdFreeWelcome = prefs[hasSeenAdFreeWelcomeKey] ?: false,
             followedPremiereAnimes = decodeStringList(prefs[followedPremiereAnimesKey]),
             seenCommunityPostReplies = decodeStringIntMap(prefs[seenCommunityPostRepliesKey])
         )
@@ -69,7 +74,7 @@ class UserPreferencesStore(private val context: Context) {
                 nowFollowed = true
                 (listOf(normalized) + current).distinct().take(150)
             }
-            prefs[followedPremiereAnimesKey] = json.encodeToString(updated)
+            prefs[followedPremiereAnimesKey] = KitsuneJson.encodeToString(updated)
         }
         return nowFollowed
     }
@@ -86,7 +91,7 @@ class UserPreferencesStore(private val context: Context) {
                 } else {
                     current
                 }
-                prefs[seenCommunityPostRepliesKey] = json.encodeToString(trimmed)
+                prefs[seenCommunityPostRepliesKey] = KitsuneJson.encodeToString(trimmed)
             }
         }
     }
@@ -106,6 +111,28 @@ class UserPreferencesStore(private val context: Context) {
     suspend fun setAmoledBlack(enabled: Boolean) {
         context.userPrefsDataStore.edit { prefs ->
             prefs[amoledBlackKey] = enabled
+        }
+    }
+
+    suspend fun setAdFreePurchased(enabled: Boolean) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[isAdFreeKey] = enabled
+        }
+    }
+
+    suspend fun setAdFreeWelcomeSeen(seen: Boolean = true) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[hasSeenAdFreeWelcomeKey] = seen
+        }
+    }
+
+    suspend fun setPayPalAdFreeVerified(orderId: String) {
+        val cleanId = orderId.trim()
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[isAdFreeKey] = true
+            if (cleanId.isNotBlank()) {
+                prefs[payPalOrderIdKey] = cleanId
+            }
         }
     }
 
@@ -143,7 +170,7 @@ class UserPreferencesStore(private val context: Context) {
         context.userPrefsDataStore.edit { prefs ->
             val current = decodeStringList(prefs[notifiedPremiereKeysKey])
             val merged = (newKeys + current).distinct().take(100)
-            prefs[notifiedPremiereKeysKey] = json.encodeToString(merged)
+            prefs[notifiedPremiereKeysKey] = KitsuneJson.encodeToString(merged)
         }
     }
 
@@ -167,7 +194,7 @@ class UserPreferencesStore(private val context: Context) {
             val updated = (listOf(cleaned) + current.filterNot {
                 it.equals(cleaned, ignoreCase = true)
             }).take(8)
-            prefs[recentSearchesKey] = json.encodeToString(updated)
+            prefs[recentSearchesKey] = KitsuneJson.encodeToString(updated)
         }
     }
 
@@ -175,7 +202,7 @@ class UserPreferencesStore(private val context: Context) {
         context.userPrefsDataStore.edit { prefs ->
             val current = decodeStringList(prefs[recentSearchesKey])
             val updated = current.filterNot { it.equals(query, ignoreCase = true) }
-            prefs[recentSearchesKey] = json.encodeToString(updated)
+            prefs[recentSearchesKey] = KitsuneJson.encodeToString(updated)
         }
     }
 
@@ -188,7 +215,7 @@ class UserPreferencesStore(private val context: Context) {
     private fun decodeStringList(raw: String?): List<String> {
         if (raw.isNullOrBlank()) return emptyList()
         return try {
-            json.decodeFromString<List<String>>(raw)
+            KitsuneJson.decodeFromString<List<String>>(raw)
         } catch (_: Throwable) {
             emptyList()
         }
@@ -197,7 +224,7 @@ class UserPreferencesStore(private val context: Context) {
     private fun decodeStringIntMap(raw: String?): Map<String, Int> {
         if (raw.isNullOrBlank()) return emptyMap()
         return try {
-            json.decodeFromString<Map<String, Int>>(raw)
+            KitsuneJson.decodeFromString<Map<String, Int>>(raw)
         } catch (_: Throwable) {
             emptyMap()
         }
