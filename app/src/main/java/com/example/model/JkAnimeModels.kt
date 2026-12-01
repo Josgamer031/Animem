@@ -401,6 +401,7 @@ data class UserPreferences(
     val episodesWatchedForAds: Int = 0,
     val isAdFree: Boolean = false,
     val payPalOrderId: String = "",
+    val adFreeOwnerUid: String = "",
     val downloadsWifiOnly: Boolean = false,
     val hasSeenAdFreeWelcome: Boolean = false,
     val followedPremiereAnimes: List<String> = emptyList(),

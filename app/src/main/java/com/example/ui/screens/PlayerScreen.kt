@@ -298,11 +298,16 @@ fun PlayerScreen(
             if (shown) {
                 consumedAdSeq = pendingAdSeq
             } else if (adManager != null) {
-                // If AdMob stays loading/stalled without callback on restricted emulators, show fallback after 3.5s
-                delay(3_500L)
+                // If Unity Ads stalls loading on slow internet, abort download after 2.2s and use lightweight local fallback
+                delay(2_200L)
                 if (pendingAdSeq > consumedAdSeq && !isInPipMode && !userPreferences.isAdFree) {
-                    val retried = adManager.showIfReadyOrFallback(activity) || adManager.showFallbackNow()
-                    if (retried) {
+                    val displayed = if (adManager.isAdReady.value) {
+                        adManager.showIfReady(activity) || adManager.showFallbackNow()
+                    } else {
+                        adManager.cancelPendingLoad()
+                        adManager.showFallbackNow()
+                    }
+                    if (displayed) {
                         consumedAdSeq = pendingAdSeq
                     }
                 }
@@ -1060,6 +1065,7 @@ private fun NativeExoPlayerBox(
         tvCastState.isSharingEnabled &&
         tvCastState.isVideoRoutedToTv
     val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
     val currentOnPrev by rememberUpdatedState(onPrevEpisode)
     val currentOnNext by rememberUpdatedState(onNextEpisode)
     val currentOnSaveProgress by rememberUpdatedState(onSaveProgress)
@@ -1307,14 +1313,14 @@ private fun NativeExoPlayerBox(
 
     var wasAdShowing by remember(exoPlayer) { mutableStateOf(isAdShowing) }
 
-    LaunchedEffect(isAdShowing, exoPlayer) {
+    LaunchedEffect(isAdShowing, exoPlayer, lifecycleState) {
         if (isAdShowing) {
             wasAdShowing = true
             exoPlayer.playWhenReady = false
             if (exoPlayer.isPlaying) {
                 exoPlayer.pause()
             }
-        } else if (wasAdShowing) {
+        } else if (wasAdShowing && lifecycleState.isAtLeast(Lifecycle.State.STARTED)) {
             wasAdShowing = false
             exoPlayer.playWhenReady = true
             exoPlayer.play()
@@ -1339,8 +1345,11 @@ private fun NativeExoPlayerBox(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 val nowInPip = pipController?.isInPictureInPictureMode?.value == true
-                if (!nowInPip && exoPlayer.isPlaying) {
-                    exoPlayer.pause()
+                if (!nowInPip) {
+                    exoPlayer.playWhenReady = false
+                    if (exoPlayer.isPlaying) {
+                        exoPlayer.pause()
+                    }
                 }
                 currentOnSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             }

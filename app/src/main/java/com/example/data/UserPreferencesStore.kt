@@ -29,6 +29,7 @@ class UserPreferencesStore(private val context: Context) {
     private val adCadenceV2MigratedKey = booleanPreferencesKey("ad_cadence_v2_migrated")
     private val isAdFreeKey = booleanPreferencesKey("is_ad_free_purchased")
     private val payPalOrderIdKey = stringPreferencesKey("paypal_order_id")
+    private val adFreeOwnerUidKey = stringPreferencesKey("ad_free_owner_uid")
     private val downloadsWifiOnlyKey = booleanPreferencesKey("downloads_wifi_only")
     private val followedPremiereAnimesKey = stringPreferencesKey("followed_premiere_animes")
     private val seenCommunityPostRepliesKey = stringPreferencesKey("seen_community_post_replies")
@@ -49,6 +50,7 @@ class UserPreferencesStore(private val context: Context) {
             episodesWatchedForAds = prefs[episodesWatchedForAdsKey] ?: 0,
             isAdFree = prefs[isAdFreeKey] ?: false,
             payPalOrderId = prefs[payPalOrderIdKey].orEmpty(),
+            adFreeOwnerUid = prefs[adFreeOwnerUidKey].orEmpty(),
             downloadsWifiOnly = prefs[downloadsWifiOnlyKey] ?: false,
             hasSeenAdFreeWelcome = prefs[hasSeenAdFreeWelcomeKey] ?: false,
             followedPremiereAnimes = decodeStringList(prefs[followedPremiereAnimesKey]),
@@ -126,13 +128,25 @@ class UserPreferencesStore(private val context: Context) {
         }
     }
 
-    suspend fun setPayPalAdFreeVerified(orderId: String) {
+    suspend fun setPayPalAdFreeVerified(orderId: String, ownerUid: String = "") {
         val cleanId = orderId.trim()
+        val cleanUid = ownerUid.trim()
         context.userPrefsDataStore.edit { prefs ->
             prefs[isAdFreeKey] = true
             if (cleanId.isNotBlank()) {
                 prefs[payPalOrderIdKey] = cleanId
             }
+            if (cleanUid.isNotBlank()) {
+                prefs[adFreeOwnerUidKey] = cleanUid
+            }
+        }
+    }
+
+    suspend fun clearAdFreeEntitlement() {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[isAdFreeKey] = false
+            prefs.remove(payPalOrderIdKey)
+            prefs.remove(adFreeOwnerUidKey)
         }
     }
 

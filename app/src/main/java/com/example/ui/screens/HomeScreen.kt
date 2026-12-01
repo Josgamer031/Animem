@@ -147,6 +147,7 @@ import com.example.R
 import com.example.ads.EpisodeAdCadence
 import com.example.ads.InterstitialAdStatus
 import com.example.ads.LocalInterstitialAdManager
+import com.example.billing.LocalAdFreeCheckoutLauncher
 import com.example.billing.LocalPayPalCheckoutManager
 import com.example.billing.PayPalCheckoutUiState
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -172,7 +173,6 @@ import com.example.ui.components.GoogleSignInOutcome
 import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.components.LatestEpisodeCard
 import com.example.ui.components.ProfileSwitcherDialog
-import com.example.ui.components.PayPalHostedButtonDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StaggeredReveal
 import com.example.ui.components.TvCastBottomSheet
@@ -2440,12 +2440,15 @@ private fun PlaybackSettingsBottomSheet(
                 }
             }
 
-            // Ad-free purchase card (PayPal) + ads cadence status card
+            // Ad-free purchase card (PayPal + Google account) + ads cadence status card
             val activity = context as? android.app.Activity
             val payPalManager = LocalPayPalCheckoutManager.current
+            val adFreeCheckoutLauncher = LocalAdFreeCheckoutLauncher.current
             val payPalState by (payPalManager?.uiState ?: remember { MutableStateFlow(PayPalCheckoutUiState()) })
                 .collectAsStateWithLifecycle()
             val isAdFreeActive = preferences.isAdFree
+            val isSignedInWithGoogle = cloudSyncState.isSignedIn ||
+                runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
             var showPayPalOrderDialog by remember { mutableStateOf(false) }
             var manualOrderIdInput by remember { mutableStateOf("") }
 
@@ -2494,17 +2497,6 @@ private fun PlaybackSettingsBottomSheet(
                     }
                 )
             }
-
-            PayPalHostedButtonDialog(
-                visible = payPalState.showHostedButtonDialog,
-                clientId = "BAAFMvYPvOh_Tt6WPGuBCTZrsL9RsqooSWeiXmVZmn5yR8_6PNmAwzL1icWy-Z5O1GRhsgeGVxDQg01pSA",
-                hostedButtonId = "GMBURZTRX3ANE",
-                onDismiss = { payPalManager?.dismissHostedButtonCheckout() },
-                onSuccess = { orderId ->
-                    payPalManager?.dismissHostedButtonCheckout()
-                    payPalManager?.verifyPendingOrExistingOrder(manualOrderId = orderId, captureIfApproved = true)
-                }
-            )
 
             Surface(
                 color = if (isAdFreeActive) {
@@ -2608,12 +2600,53 @@ private fun PlaybackSettingsBottomSheet(
                                 MaterialTheme.colorScheme.secondary
                             }
                         )
-                    } else {
+                    }
+
+                    if (!isAdFreeActive) {
+                        if (!isSignedInWithGoogle) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccountCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.paypal_signin_required_notice),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        } else if (cloudSyncState.userEmail.isNotBlank()) {
+                            Text(
+                                text = stringResource(R.string.paypal_linked_account_info, cloudSyncState.userEmail),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
                         Button(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-                                payPalManager?.startCheckout(activity, userId = currentUid)
+                                val launcher = adFreeCheckoutLauncher
+                                if (launcher != null) {
+                                    launcher()
+                                } else {
+                                    val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+                                    payPalManager?.startCheckout(activity, userId = currentUid)
+                                }
                             },
                             enabled = !payPalState.isBusy,
                             shape = RoundedCornerShape(12.dp),
@@ -2631,14 +2664,25 @@ private fun PlaybackSettingsBottomSheet(
                                 Spacer(modifier = Modifier.width(8.dp))
                             } else {
                                 Icon(
-                                    imageVector = Icons.Rounded.WorkspacePremium,
+                                    imageVector = if (isSignedInWithGoogle) {
+                                        Icons.Rounded.WorkspacePremium
+                                    } else {
+                                        Icons.Rounded.AccountCircle
+                                    },
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                             }
                             Text(
-                                text = stringResource(R.string.paypal_pay_cta, payPalState.priceUsd),
+                                text = stringResource(
+                                    if (isSignedInWithGoogle) {
+                                        R.string.paypal_pay_cta
+                                    } else {
+                                        R.string.paypal_signin_required_cta
+                                    },
+                                    payPalState.priceUsd
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 fontWeight = FontWeight.Bold
@@ -2694,7 +2738,11 @@ private fun PlaybackSettingsBottomSheet(
                             OutlinedButton(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showPayPalOrderDialog = true
+                                    if (!isSignedInWithGoogle) {
+                                        adFreeCheckoutLauncher?.invoke()
+                                    } else {
+                                        showPayPalOrderDialog = true
+                                    }
                                 },
                                 enabled = !payPalState.isBusy,
                                 shape = RoundedCornerShape(12.dp),
@@ -2806,27 +2854,29 @@ private fun PlaybackSettingsBottomSheet(
                         Text(
                             text = adStatusText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (adStatus is InterstitialAdStatus.Failed) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            color = when (adStatus) {
+                                is InterstitialAdStatus.Failed -> MaterialTheme.colorScheme.error
+                                InterstitialAdStatus.Ready -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
-                        OutlinedButton(
-                            onClick = {
-                                adManager?.preload(preferredContext = activity ?: context, forceResetRetries = true)
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_ads_reload_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_ads_reload),
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                        if (adStatus is InterstitialAdStatus.Failed) {
+                            OutlinedButton(
+                                onClick = {
+                                    adManager?.preload(preferredContext = activity ?: context, forceResetRetries = true)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_ads_reload_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_ads_reload),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
                         }
                     }
                 }

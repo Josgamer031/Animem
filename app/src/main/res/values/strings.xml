@@ -126,6 +126,7 @@
     <string name="widget_quick_search">Buscar anime</string>
     <string name="widget_quick_schedule">Ver horario</string>
     <string name="widget_premieres_empty">Toca Actualizar para cargar estrenos de hoy</string>
+    <string name="widget_default_profile">Perfil: Otaku</string>
     <string name="comments_title">Comentarios</string>
     <string name="comments_signin_title">Únete a la comunidad</string>
     <string name="comments_signin_subtitle">Inicia sesión con Google para leer, comentar y reaccionar en cada episodio.</string>
@@ -175,22 +176,22 @@
     <string name="cloud_sync_synced_counts">Sincronizado: %1$d perfiles · %2$d favoritos · %3$d historial</string>
     <string name="section_similar_animes">Recomendados · Animes similares</string>
     <string name="player_floating_next_ep">Siguiente · Ep. %1$d</string>
-    <string name="admob_app_id" translatable="false">ca-app-pub-8561997306978289~5020872201</string>
-    <string name="admob_interstitial_unit_id" translatable="false">ca-app-pub-8561997306978289/6205749337</string>
+    <string name="unity_ads_game_id" translatable="false">800458776</string>
+    <string name="unity_ads_placement_id" translatable="false">BP_Interstitial_Android</string>
     <string name="settings_ads_title">Anuncios y soporte</string>
     <string name="settings_ads_desc">Se muestra un anuncio intersticial en el primer episodio y luego cada 3 episodios para mantener el proyecto.</string>
     <string name="settings_ads_progress">Progreso actual: %1$d de 3 episodios para el próximo anuncio</string>
     <string name="settings_ads_progress_first">El próximo anuncio se mostrará al iniciar tu primer episodio.</string>
-    <string name="settings_ads_status_idle">Estado de AdMob: Esperando carga…</string>
-    <string name="settings_ads_status_loading">Estado de AdMob: Cargando anuncio…</string>
-    <string name="settings_ads_status_ready">Estado de AdMob: Anuncio listo</string>
-    <string name="settings_ads_status_failed">Estado de AdMob: No disponible (%1$d: %2$s) · Se mostrará anuncio de respaldo</string>
+    <string name="settings_ads_status_idle">Estado de Unity Ads: Preparando anuncio…</string>
+    <string name="settings_ads_status_loading">Estado de Unity Ads: Cargando anuncio…</string>
+    <string name="settings_ads_status_ready">Estado de Unity Ads: Anuncio listo</string>
+    <string name="settings_ads_status_failed">Estado de Unity Ads: No disponible (%1$d: %2$s) · Se mostrará anuncio de respaldo</string>
     <string name="settings_ads_reload">Recargar</string>
     <string name="fallback_ad_badge">Anuncio de respaldo</string>
     <string name="fallback_ad_countdown">Espera %1$d s…</string>
     <string name="fallback_ad_continue">Saltar</string>
     <string name="fallback_ad_continue_episode">Continuar al episodio</string>
-    <string name="fallback_ad_reason_default">Espacio de respaldo local · AdMob no está disponible en este dispositivo o emulador.</string>
+    <string name="fallback_ad_reason_default">Espacio de respaldo local · Unity Ads no está disponible en este dispositivo o emulador.</string>
     <string name="section_chronology_related">Orden cronológico y relacionados</string>
     <string name="chronology_current_badge">Actual</string>
     <string name="downloads_tab_label">Descargas</string>
@@ -255,7 +256,7 @@
     <string name="community_reply_author_action">Mencionar</string>
     <string name="section_sequels_prequels">Secuelas y precuelas</string>
     <string name="ad_free_title">Eliminar anuncios para siempre</string>
-    <string name="ad_free_desc">Disfruta todos tus episodios sin interrupciones con un pago único mediante PayPal o Google Play.</string>
+    <string name="ad_free_desc">Disfruta todos tus episodios sin interrupciones con un pago único de $2 USD mediante PayPal.</string>
     <string name="ad_free_cta">Quitar anuncios</string>
     <string name="ad_free_cta_with_price">Quitar anuncios · %1$s</string>
     <string name="ad_free_restore">Restaurar compra</string>
@@ -265,6 +266,9 @@
     <string name="ad_free_verify">Verificar compra</string>
     <string name="ad_free_overlay_cta">Quitar anuncios con PayPal</string>
     <string name="paypal_pay_cta">Pagar con PayPal · $%1$s USD</string>
+    <string name="paypal_signin_required_cta">Inicia sesión con Google para pagar · $%1$s USD</string>
+    <string name="paypal_signin_required_notice">Primero inicia sesión con Google para que tu pase sin anuncios quede guardado en tu cuenta y funcione en cualquier dispositivo.</string>
+    <string name="paypal_linked_account_info">Se guardará en tu cuenta de Google: %1$s</string>
     <string name="paypal_verify_payment">Verificar pago de PayPal</string>
     <string name="paypal_reopen_checkout">Abrir PayPal</string>
     <string name="paypal_cancel_pending">Cancelar</string>

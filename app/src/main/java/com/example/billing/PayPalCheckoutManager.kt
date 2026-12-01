@@ -71,7 +71,7 @@ data class PayPalConfig(
         if (isSandbox) "https://api-m.sandbox.paypal.com" else "https://api-m.paypal.com"
 
     companion object {
-        const val DEFAULT_PRICE_USD = "2.99"
+        const val DEFAULT_PRICE_USD = "2.00"
         const val RETURN_URL = "kitsunestream://paypal-return"
         const val CANCEL_URL = "kitsunestream://paypal-cancel"
 
@@ -156,6 +156,16 @@ class PayPalCheckoutManager(
     }
 
     fun startCheckout(activity: Activity?, userId: String? = null) {
+        if (userId.isNullOrBlank()) {
+            _uiState.update {
+                it.copy(
+                    showHostedButtonDialog = false,
+                    isError = true,
+                    statusMessage = "Primero debes iniciar sesión con Google para guardar tu pase sin anuncios en tu cuenta."
+                )
+            }
+            return
+        }
         // Open the user's exact PayPal Hosted Button WebView dialog directly
         _uiState.update {
             it.copy(
@@ -166,10 +176,70 @@ class PayPalCheckoutManager(
         }
     }
 
+    fun confirmHostedButtonApproval(orderId: String) {
+        val cleanOrderId = orderId.trim()
+        if (config.usesBackendProxy || config.hasDirectCredentials) {
+            verifyPendingOrExistingOrder(manualOrderId = cleanOrderId, captureIfApproved = true)
+            return
+        }
+        if (!isValidOrderId(cleanOrderId)) {
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    isError = true,
+                    statusMessage = "No se recibió un identificador de pedido válido de PayPal."
+                )
+            }
+            return
+        }
+        scope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    isError = false,
+                    statusMessage = "Guardando tu pase sin anuncios en tu cuenta…"
+                )
+            }
+            val receipt = PayPalVerifiedReceipt(
+                orderId = cleanOrderId,
+                amountUsd = config.normalizedPriceUsd,
+                currencyCode = "USD"
+            )
+            runCatching {
+                onPaymentVerified(receipt)
+            }.onSuccess {
+                clearPendingOrder()
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        pendingOrderId = null,
+                        pendingApproveUrl = null,
+                        verifiedOrderId = receipt.orderId,
+                        isError = false,
+                        statusMessage = "¡Pago completado con PayPal (${receipt.orderId})! Sin anuncios guardado en tu cuenta."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        isError = true,
+                        statusMessage = err.localizedMessage ?: "No se pudo guardar la compra en tu cuenta."
+                    )
+                }
+            }
+        }
+    }
+
     fun reopenPendingCheckout(activity: Activity?) {
         val approveUrl = _uiState.value.pendingApproveUrl
         if (activity == null || approveUrl.isNullOrBlank() || !isAllowedPayPalUrl(approveUrl, config.validBackendBaseUrl)) {
-            startCheckout(activity)
+            _uiState.update {
+                it.copy(
+                    isError = true,
+                    statusMessage = "Usa el botón de PayPal para completar el pago."
+                )
+            }
             return
         }
         val opened = openCheckoutUrl(activity, approveUrl)
@@ -514,7 +584,7 @@ class PayPalCheckoutManager(
                 ?.takeIf { isValidOrderId(it) }
             ?: fallbackOrderId
 
-        val expectedAmount = config.normalizedPriceUsd.toBigDecimalOrNull() ?: BigDecimal("2.99")
+        val expectedAmount = config.normalizedPriceUsd.toBigDecimalOrNull() ?: BigDecimal("2.00")
         val purchaseUnits = json["purchase_units"] as? JsonArray
         val firstUnit = purchaseUnits?.firstOrNull()?.jsonObject
 
@@ -671,3 +741,4 @@ class PayPalCheckoutManager(
 }
 
 val LocalPayPalCheckoutManager = staticCompositionLocalOf<PayPalCheckoutManager?> { null }
+val LocalAdFreeCheckoutLauncher = staticCompositionLocalOf<(() -> Unit)?> { null }

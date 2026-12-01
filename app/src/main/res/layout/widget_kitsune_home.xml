@@ -1,10 +1,12 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_kitsune_bg"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="12dp"
+    tools:ignore="UseAppTint">
 
     <!-- Header Row -->
     <LinearLayout
@@ -47,7 +49,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Perfil: Otaku"
+                android:text="@string/widget_default_profile"
                 android:textColor="#FFA8B2C8"
                 android:textSize="10.5sp" />
         </LinearLayout>

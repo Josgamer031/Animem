@@ -247,6 +247,7 @@ class JkAnimeRepository(context: Context? = null) {
             val auth = runCatching { Firebase.auth }.getOrNull()
             if (auth != null) {
                 repositoryScope.launch {
+                    var hadAuthenticatedUser = auth.currentUser != null
                     auth.authStateFlow().collect { user ->
                         if (user == null) {
                             _cloudSyncState.value = CloudSyncState(
@@ -254,7 +255,12 @@ class JkAnimeRepository(context: Context? = null) {
                                 userEmail = "",
                                 userName = ""
                             )
+                            if (hadAuthenticatedUser) {
+                                hadAuthenticatedUser = false
+                                preferencesStore?.clearAdFreeEntitlement()
+                            }
                         } else {
+                            hadAuthenticatedUser = true
                             _cloudSyncState.value = _cloudSyncState.value.copy(
                                 isSignedIn = true,
                                 userEmail = user.email.orEmpty(),
@@ -297,12 +303,27 @@ class JkAnimeRepository(context: Context? = null) {
             profileStore?.mergeFromCloud(syncRes.mergedProfiles)
             favoritesStore?.mergeFromCloud(syncRes.mergedFavorites)
             historyStore?.mergeFromCloud(syncRes.mergedHistory)
-            syncRes.cloudAdFreeEntitlement?.let { cloudEnt ->
-                if (cloudEnt.adFree) {
-                    if (cloudEnt.paymentMethod == "paypal" && cloudEnt.orderId.isNotBlank()) {
-                        preferencesStore?.setPayPalAdFreeVerified(cloudEnt.orderId)
+            val cloudEnt = syncRes.cloudAdFreeEntitlement
+            if (cloudEnt != null && cloudEnt.adFree) {
+                val restoredOrderId = cloudEnt.orderId.ifBlank { "paypal_restored" }
+                preferencesStore?.setPayPalAdFreeVerified(restoredOrderId, ownerUid = user.uid)
+            } else {
+                val localPrefs = preferencesStore?.preferencesFlow?.firstOrNull()
+                if (localPrefs?.isAdFree == true) {
+                    if (localPrefs.adFreeOwnerUid.isBlank() || localPrefs.adFreeOwnerUid == user.uid) {
+                        val orderIdToPush = localPrefs.payPalOrderId.ifBlank { "paypal_${user.uid.take(10)}" }
+                        val pushRes = repo.upsertAdFreeEntitlement(
+                            userId = user.uid,
+                            paymentMethod = "paypal",
+                            orderId = orderIdToPush,
+                            amountUsd = "2.00",
+                            currencyCode = "USD"
+                        )
+                        if (pushRes.isSuccess) {
+                            preferencesStore?.setPayPalAdFreeVerified(orderIdToPush, ownerUid = user.uid)
+                        }
                     } else {
-                        preferencesStore?.setAdFreePurchased(true)
+                        preferencesStore?.clearAdFreeEntitlement()
                     }
                 }
             }
@@ -446,7 +467,7 @@ class JkAnimeRepository(context: Context? = null) {
                         userId = uid,
                         paymentMethod = "google_play",
                         orderId = "google_play_entitlement",
-                        amountUsd = "2.99",
+                        amountUsd = "2.00",
                         currencyCode = "USD"
                     )
                 }
@@ -459,19 +480,17 @@ class JkAnimeRepository(context: Context? = null) {
         amountUsd: String,
         currencyCode: String = "USD"
     ) {
-        preferencesStore?.setPayPalAdFreeVerified(orderId)
-        val uid = currentSignedInUserId()
+        val uid = currentSignedInUserId().orEmpty()
+        preferencesStore?.setPayPalAdFreeVerified(orderId, ownerUid = uid)
         val syncRepo = cloudSyncRepo
-        if (uid != null && syncRepo != null) {
-            repositoryScope.launch {
-                syncRepo.upsertAdFreeEntitlement(
-                    userId = uid,
-                    paymentMethod = "paypal",
-                    orderId = orderId,
-                    amountUsd = amountUsd,
-                    currencyCode = currencyCode
-                )
-            }
+        if (uid.isNotBlank() && syncRepo != null) {
+            syncRepo.upsertAdFreeEntitlement(
+                userId = uid,
+                paymentMethod = "paypal",
+                orderId = orderId,
+                amountUsd = amountUsd,
+                currencyCode = currencyCode
+            )
         }
     }
 

@@ -149,9 +149,20 @@ class PremiereAlertWorker(
             .setContentIntent(pendingIntent)
             .build()
 
-        runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                applicationContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
+        try {
             NotificationManagerCompat.from(applicationContext)
                 .notify(NOTIFICATION_BASE_ID + offset + (ep.animeSlug.hashCode() and 0xFF), notification)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently
         }
     }
 

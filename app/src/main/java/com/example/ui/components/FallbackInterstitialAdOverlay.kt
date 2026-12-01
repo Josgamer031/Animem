@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
@@ -59,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import kotlinx.coroutines.delay
 
+private const val FALLBACK_COUNTDOWN_SECONDS = 3
+
 private data class HousePromoCard(
     val title: String,
     val subtitle: String,
@@ -73,7 +77,7 @@ fun FallbackInterstitialAdOverlay(
     onDismiss: () -> Unit,
     onRemoveAdsClick: (() -> Unit)? = null
 ) {
-    var secondsRemaining by remember(visible) { mutableIntStateOf(4) }
+    var secondsRemaining by remember(visible) { mutableIntStateOf(FALLBACK_COUNTDOWN_SECONDS) }
     var promoSeed by remember { mutableIntStateOf(0) }
 
     val promos = remember {
@@ -102,7 +106,7 @@ fun FallbackInterstitialAdOverlay(
     LaunchedEffect(visible) {
         if (visible) {
             promoSeed++
-            secondsRemaining = 4
+            secondsRemaining = FALLBACK_COUNTDOWN_SECONDS
             while (secondsRemaining > 0) {
                 delay(1_000L)
                 secondsRemaining--
@@ -127,7 +131,7 @@ fun FallbackInterstitialAdOverlay(
         val activePromo = promos[promoSeed % promos.size]
         val canClose = secondsRemaining <= 0
 
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
@@ -141,13 +145,12 @@ fun FallbackInterstitialAdOverlay(
                 )
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top bar with Ad disclosure + countdown/close button
+            // Top bar pinned cleanly above scrollable content so X / Saltar is never clipped in landscape
             Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -189,7 +192,7 @@ fun FallbackInterstitialAdOverlay(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.fallback_ad_continue),
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.size(6.dp))
@@ -217,115 +220,126 @@ fun FallbackInterstitialAdOverlay(
                 }
             }
 
-            // Center promotional card
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                tonalElevation = 8.dp,
+            // Scrollable promotional card so landscape phones and large fonts never hide actions
+            Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .widthIn(max = 520.dp)
+                    .weight(1f)
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    tonalElevation = 8.dp,
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth()
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                        modifier = Modifier.size(68.dp)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = activePromo.icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(34.dp)
-                            )
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier.size(54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = activePromo.icon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         }
-                    }
 
-                    Text(
-                        text = activePromo.badge,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-
-                    Text(
-                        text = activePromo.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Text(
-                        text = activePromo.subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-
-                    LinearProgressIndicator(
-                        progress = { (4 - secondsRemaining).coerceIn(0, 4) / 4f },
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape)
-                    )
-
-                    Text(
-                        text = adErrorDetail ?: stringResource(R.string.fallback_ad_reason_default),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                        textAlign = TextAlign.Center
-                    )
-
-                    Button(
-                        onClick = onDismiss,
-                        enabled = canClose,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("fallback_ad_primary_continue")
-                    ) {
                         Text(
-                            text = if (canClose) {
-                                stringResource(R.string.fallback_ad_continue_episode)
-                            } else {
-                                stringResource(R.string.fallback_ad_countdown, secondsRemaining)
-                            },
-                            fontWeight = FontWeight.Bold
+                            text = activePromo.badge,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary
                         )
-                    }
 
-                    if (onRemoveAdsClick != null) {
-                        OutlinedButton(
-                            onClick = onRemoveAdsClick,
+                        Text(
+                            text = activePromo.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Text(
+                            text = activePromo.subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+
+                        LinearProgressIndicator(
+                            progress = {
+                                (FALLBACK_COUNTDOWN_SECONDS - secondsRemaining)
+                                    .coerceIn(0, FALLBACK_COUNTDOWN_SECONDS) /
+                                    FALLBACK_COUNTDOWN_SECONDS.toFloat()
+                            },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+
+                        Text(
+                            text = adErrorDetail ?: stringResource(R.string.fallback_ad_reason_default),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            textAlign = TextAlign.Center
+                        )
+
+                        Button(
+                            onClick = onDismiss,
+                            enabled = canClose,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .testTag("fallback_ad_remove_ads_button")
+                                .testTag("fallback_ad_primary_continue")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WorkspacePremium,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
                             Text(
-                                text = stringResource(R.string.ad_free_overlay_cta),
-                                fontWeight = FontWeight.SemiBold
+                                text = if (canClose) {
+                                    stringResource(R.string.fallback_ad_continue_episode)
+                                } else {
+                                    stringResource(R.string.fallback_ad_countdown, secondsRemaining)
+                                },
+                                fontWeight = FontWeight.Bold
                             )
+                        }
+
+                        if (onRemoveAdsClick != null) {
+                            OutlinedButton(
+                                onClick = onRemoveAdsClick,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("fallback_ad_remove_ads_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WorkspacePremium,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text(
+                                    text = stringResource(R.string.ad_free_overlay_cta),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }

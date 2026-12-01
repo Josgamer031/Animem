@@ -8,6 +8,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -62,6 +63,11 @@ object GoogleAuthUiHelper {
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google sign-in cancelled by user or credential config", e)
             GoogleSignInOutcome.Cancelled
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "No Google credentials available on device", e)
+            GoogleSignInOutcome.Error(
+                "No hay ninguna cuenta de Google disponible en este dispositivo. Agrega una en Ajustes para continuar."
+            )
         } catch (e: GetCredentialException) {
             Log.w(TAG, "CredentialManager error during Google sign-in", e)
             GoogleSignInOutcome.Error(

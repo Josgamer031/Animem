@@ -351,7 +351,7 @@ class CloudSyncRepository(context: Context) {
         val cleanOrderId = sanitizeId(orderId).let {
             if (it.length >= 6) it else "${it}_receipt".take(128)
         }
-        val cleanAmount = amountUsd.trim().ifBlank { "2.99" }.take(16)
+        val cleanAmount = amountUsd.trim().ifBlank { "2.00" }.take(16)
         val cleanCurrency = if (currencyCode.equals("USD", ignoreCase = true)) "USD" else "USD"
         val nowMillis = System.currentTimeMillis().coerceAtLeast(0L)
         return try {

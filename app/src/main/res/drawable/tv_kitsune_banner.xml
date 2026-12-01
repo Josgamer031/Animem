@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Deep obsidian TV banner backdrop -->
+    <path
+        android:fillColor="#080B14"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Subtle crimson accent glow -->
+    <path
+        android:fillColor="#1AFF3B5C"
+        android:pathData="M0,0h320v76L0,130z" />
+    <!-- Left accent stripe -->
+    <path
+        android:fillColor="#FF3B5C"
+        android:pathData="M0,0h8v180h-8z" />
+    <!-- Stylized Kitsune fox emblem centered -->
+    <path
+        android:fillColor="#FF3B5C"
+        android:pathData="M114,52 L134,76 L160,64 L186,76 L206,52 L198,96 L160,126 L122,96 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M140,86 L152,92 L144,98 Z M180,86 L168,92 L176,98 Z" />
+    <path
+        android:fillColor="#080B14"
+        android:pathData="M155,108 L165,108 L160,115 Z" />
+</vector>

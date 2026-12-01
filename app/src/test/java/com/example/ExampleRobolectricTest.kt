@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.model.LaunchDeepLink
 import com.example.notifications.DeepLinkIntentHelper
+import kotlinx.coroutines.flow.first
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -24,8 +25,9 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
     assertEquals("KitsuneStream", appName)
-    assertEquals("ca-app-pub-8561997306978289~5020872201", context.getString(R.string.admob_app_id))
-    assertEquals("ca-app-pub-8561997306978289/6205749337", context.getString(R.string.admob_interstitial_unit_id))
+    assertEquals("800458776", context.getString(R.string.unity_ads_game_id))
+    assertEquals("BP_Interstitial_Android", context.getString(R.string.unity_ads_placement_id))
+    assertEquals(false, com.example.ads.InterstitialAdManager.UNITY_TEST_MODE)
   }
 
   @Test
@@ -143,7 +145,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `interstitial ad manager activates and dismisses fallback overlay when AdMob is unavailable`() {
+  fun `interstitial ad manager activates and dismisses fallback overlay when Unity Ads is unavailable`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val manager = com.example.ads.InterstitialAdManager(context)
 
@@ -249,7 +251,7 @@ class ExampleRobolectricTest {
       clientId = "PAYPAL_CLIENT_ID_PLACEHOLDER",
       clientSecret = "PAYPAL_CLIENT_SECRET_PLACEHOLDER",
       environment = "sandbox",
-      priceUsd = "2.99",
+      priceUsd = "2.00",
       backendBaseUrl = ""
     )
     assertEquals(false, placeholderCfg.isConfigured)
@@ -263,7 +265,7 @@ class ExampleRobolectricTest {
       clientId = "test_client_id_123",
       clientSecret = "test_client_secret_456",
       environment = "sandbox",
-      priceUsd = "2.99",
+      priceUsd = "2.00",
       backendBaseUrl = ""
     )
     val fakeClient = okhttp3.OkHttpClient.Builder()
@@ -273,9 +275,9 @@ class ExampleRobolectricTest {
         val jsonBody = when {
           url.endsWith("/v1/oauth2/token") -> """{"access_token":"tok_abc","expires_in":3600}"""
           url.endsWith("/v2/checkout/orders/5O190127TN364715T") ->
-            """{"id":"5O190127TN364715T","status":"APPROVED","purchase_units":[{"amount":{"currency_code":"USD","value":"2.99"}}]}"""
+            """{"id":"5O190127TN364715T","status":"APPROVED","purchase_units":[{"amount":{"currency_code":"USD","value":"2.00"}}]}"""
           url.endsWith("/v2/checkout/orders/5O190127TN364715T/capture") ->
-            """{"id":"5O190127TN364715T","status":"COMPLETED","purchase_units":[{"payments":{"captures":[{"status":"COMPLETED","amount":{"currency_code":"USD","value":"2.99"}}]}}]}"""
+            """{"id":"5O190127TN364715T","status":"COMPLETED","purchase_units":[{"payments":{"captures":[{"status":"COMPLETED","amount":{"currency_code":"USD","value":"2.00"}}]}}]}"""
           else -> "{}"
         }
         okhttp3.Response.Builder()
@@ -312,6 +314,80 @@ class ExampleRobolectricTest {
     assertEquals("5O190127TN364715T", manager.uiState.value.verifiedOrderId)
     assertEquals(null, manager.uiState.value.pendingOrderId)
     assertEquals(false, manager.uiState.value.isError)
+  }
+
+  @Test
+  fun `paypal checkout requires google sign-in and hosted button approval persists owner uid`() = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = com.example.data.UserPreferencesStore(context)
+    val hostedOnlyConfig = com.example.billing.PayPalConfig(
+      clientId = "BAAFMvYPvOh_Tt6WPGuBCTZrsL9RsqooSWeiXmVZmn5yR8_6PNmAwzL1icWy-Z5O1GRhsgeGVxDQg01pSA",
+      clientSecret = "PAYPAL_CLIENT_SECRET_PLACEHOLDER",
+      environment = "live",
+      priceUsd = "2.00",
+      backendBaseUrl = ""
+    )
+
+    var savedOrder = ""
+    val manager = com.example.billing.PayPalCheckoutManager(
+      appContext = context,
+      config = hostedOnlyConfig,
+      ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+      onPaymentVerified = { receipt ->
+        savedOrder = receipt.orderId
+        store.setPayPalAdFreeVerified(receipt.orderId, ownerUid = "google_uid_abc")
+      }
+    )
+
+    // Without signed-in Google userId, checkout must be blocked
+    manager.startCheckout(activity = null, userId = null)
+    assertEquals(false, manager.uiState.value.showHostedButtonDialog)
+    assertEquals(true, manager.uiState.value.isError)
+
+    // With signed-in Google userId, hosted button checkout opens and approves cleanly
+    manager.startCheckout(activity = null, userId = "google_uid_abc")
+    assertEquals(true, manager.uiState.value.showHostedButtonDialog)
+    assertEquals(false, manager.uiState.value.isError)
+
+    manager.confirmHostedButtonApproval("HOSTED_ORDER_987654")
+    val deadline = System.currentTimeMillis() + 5_000L
+    while (manager.uiState.value.isBusy && System.currentTimeMillis() < deadline) {
+      org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      Thread.sleep(20)
+    }
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+    assertEquals("HOSTED_ORDER_987654", savedOrder)
+    assertEquals("HOSTED_ORDER_987654", manager.uiState.value.verifiedOrderId)
+    val prefs = store.preferencesFlow.first()
+    assertEquals(true, prefs.isAdFree)
+    assertEquals("google_uid_abc", prefs.adFreeOwnerUid)
+
+    store.clearAdFreeEntitlement()
+    val cleared = store.preferencesFlow.first()
+    assertEquals(false, cleared.isAdFree)
+    assertEquals("", cleared.adFreeOwnerUid)
+  }
+
+  @Test
+  fun `unity ads manager starts loading immediately on app entry and cancels pending load cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val manager = com.example.ads.InterstitialAdManager(context)
+
+    // Entry initialization immediately transitions out of Idle toward Loading/Ready/Failed without manual reload
+    manager.initializeAndPreload()
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    assertTrue(manager.adStatus.value != com.example.ads.InterstitialAdStatus.Idle)
+
+    // Pure SDK-only mode remains available without eager load
+    val passiveManager = com.example.ads.InterstitialAdManager(context)
+    passiveManager.initializeSdkOnly(preloadWhenReady = false)
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    assertEquals(com.example.ads.InterstitialAdStatus.Idle, passiveManager.adStatus.value)
+
+    manager.cancelPendingLoad()
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    assertEquals(false, manager.isAdReady.value)
   }
 }
 
