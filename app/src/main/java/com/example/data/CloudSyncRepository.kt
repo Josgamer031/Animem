@@ -98,6 +98,7 @@ data class CloudProfileDoc(
     val profileId: String = "",
     val name: String = "",
     val avatarKey: String = "kitsune",
+    val pinHash: String = "",
     val preferredProviderId: String = AnimeProvider.JKANIME.id,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L,
@@ -109,6 +110,9 @@ data class CloudProfileDoc(
         if (resolvedId.isBlank() || name.isBlank()) return null
         val safeCreated = createdAtMillis.coerceAtLeast(0L)
         val safeUpdated = updatedAtMillis.coerceAtLeast(safeCreated)
+        val safePinHash = pinHash.trim().take(128)
+            .takeIf { ProfilePinHelper.isValidPinHash(it) }
+            .orEmpty()
         return UserProfile(
             id = resolvedId.take(64),
             name = name.trim().take(24),
@@ -119,7 +123,8 @@ data class CloudProfileDoc(
                 AnimeProvider.JKANIME.id
             },
             createdAtMillis = safeCreated,
-            updatedAtMillis = safeUpdated
+            updatedAtMillis = safeUpdated,
+            pinHash = safePinHash
         )
     }
 }
@@ -233,6 +238,8 @@ class CloudSyncRepository(context: Context) {
                     val normalizedLocal = if (local.id == docId) local else local.copy(id = docId)
                     mergedProfilesMap[docId] = normalizedLocal
                     profilesToPush += docId to normalizedLocal
+                } else if (local.customAvatarPath.isNotBlank() && cloud.avatarKey == local.avatarKey) {
+                    mergedProfilesMap[docId] = cloud.copy(customAvatarPath = local.customAvatarPath)
                 }
             }
 
@@ -499,6 +506,9 @@ class CloudSyncRepository(context: Context) {
         }
         val cleanName = profile.name.trim().ifBlank { "Perfil" }.take(24)
         val cleanAvatar = profile.avatarKey.trim().ifBlank { "kitsune" }.take(32)
+        val cleanPinHash = profile.pinHash.trim().take(128)
+            .takeIf { ProfilePinHelper.isValidPinHash(it) }
+            .orEmpty()
         val safeCreatedAtMillis = profile.createdAtMillis.coerceAtLeast(0L)
         val safeUpdatedAtMillis = profile.updatedAtMillis.coerceAtLeast(safeCreatedAtMillis)
         val ref = profilesCol(userId).document(docId)
@@ -508,6 +518,7 @@ class CloudSyncRepository(context: Context) {
                 "profileId" to docId,
                 "name" to cleanName,
                 "avatarKey" to cleanAvatar,
+                "pinHash" to cleanPinHash,
                 "preferredProviderId" to validProvider,
                 "createdAtMillis" to safeCreatedAtMillis,
                 "updatedAtMillis" to safeUpdatedAtMillis,
@@ -519,6 +530,7 @@ class CloudSyncRepository(context: Context) {
             val updateMap = hashMapOf<String, Any>(
                 "name" to cleanName,
                 "avatarKey" to cleanAvatar,
+                "pinHash" to cleanPinHash,
                 "preferredProviderId" to validProvider,
                 "updatedAtMillis" to safeUpdatedAtMillis,
                 "updatedAt" to FieldValue.serverTimestamp()

@@ -624,8 +624,19 @@ class JkAnimeRepository(context: Context? = null) {
         }
     }
 
-    suspend fun createProfile(name: String, avatarKey: String): UserProfile? {
-        val created = profileStore?.createProfile(name, avatarKey, _selectedProvider.value.id)
+    suspend fun createProfile(
+        name: String,
+        avatarKey: String,
+        customAvatarPath: String = "",
+        pin: String = ""
+    ): UserProfile? {
+        val created = profileStore?.createProfile(
+            name = name,
+            avatarKey = avatarKey,
+            preferredProviderId = _selectedProvider.value.id,
+            customAvatarPath = customAvatarPath,
+            pin = pin
+        )
         if (created != null) {
             val uid = currentSignedInUserId()
             val syncRepo = cloudSyncRepo
@@ -640,8 +651,20 @@ class JkAnimeRepository(context: Context? = null) {
         return created
     }
 
-    suspend fun updateProfile(profileId: String, name: String, avatarKey: String) {
-        val updated = profileStore?.updateProfile(profileId, name, avatarKey)
+    suspend fun updateProfile(
+        profileId: String,
+        name: String,
+        avatarKey: String,
+        customAvatarPath: String = "",
+        pinUpdate: com.example.model.ProfilePinUpdate = com.example.model.ProfilePinUpdate.Keep
+    ) {
+        val updated = profileStore?.updateProfile(
+            profileId = profileId,
+            name = name,
+            avatarKey = avatarKey,
+            customAvatarPath = customAvatarPath,
+            pinUpdate = pinUpdate
+        )
         if (updated != null) {
             val uid = currentSignedInUserId()
             val syncRepo = cloudSyncRepo

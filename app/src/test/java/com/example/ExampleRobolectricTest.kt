@@ -389,5 +389,118 @@ class ExampleRobolectricTest {
     org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
     assertEquals(false, manager.isAdReady.value)
   }
+
+  @Test
+  fun `http client uses secure IPv4 DoH DNS and sorts IPv4 addresses first`() {
+    val httpClient = com.example.data.JkAnimeHttpClient()
+    assertTrue(httpClient.okHttpClient.dns is com.example.data.SecureIpv4DohDns)
+
+    val sampleDohJson = """
+      {
+        "Status": 0,
+        "Answer": [
+          {"name": "example.com", "type": 28, "TTL": 300, "data": "2606:2800:220:1:248:1893:25c8:1946"},
+          {"name": "example.com", "type": 1, "TTL": 120, "data": "93.184.216.34"}
+        ]
+      }
+    """.trimIndent()
+    val (parsedIps, ttl) = com.example.data.SecureIpv4DohDns.parseDohIpv4Json(sampleDohJson)
+    assertEquals(1, parsedIps.size)
+    assertEquals("93.184.216.34", parsedIps.first().hostAddress)
+    assertEquals(120L, ttl)
+
+    val v6 = java.net.InetAddress.getByName("2606:4700:4700::1111")
+    val v4 = java.net.InetAddress.getByName("1.1.1.1")
+    val sorted = com.example.data.SecureIpv4DohDns.sortIpv4First(listOf(v6, v4))
+    assertEquals(listOf(v4, v6), sorted)
+  }
+
+  @Test
+  fun `unity ads DI network client uses OkHttp3Client with SecureIpv4DohDns and guards AdServices`() = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    com.unity3d.services.core.properties.ClientProperties.setApplicationContext(context)
+
+    val applied = com.example.ads.UnityAdsNetworkConfigurator.installSecureDohDns(
+      context = context,
+      forceReapply = true
+    )
+    assertEquals(null, com.example.ads.UnityAdsNetworkConfigurator.lastError)
+    assertTrue(applied)
+    assertEquals(null, System.getProperty("java.net.preferIPv6Addresses"))
+    assertTrue(com.example.ads.UnityAdsNetworkConfigurator.okHttpClient.dns is com.example.data.SecureIpv4DohDns)
+    assertTrue(com.example.ads.UnityAdsNetworkConfigurator.shouldDisableAdServicesMeasurement(context))
+
+    val registry = com.unity3d.services.core.di.ServiceProvider.getRegistry()
+    val httpClient = registry.resolveService<com.unity3d.services.core.network.core.HttpClient>(
+      com.unity3d.services.core.di.ServiceKey("", com.unity3d.services.core.network.core.HttpClient::class)
+    )
+    assertEquals("com.unity3d.services.core.network.core.OkHttp3Client", httpClient.javaClass.name)
+    assertEquals(com.example.ads.UnityAdsNetworkConfigurator.installedHttpClient, httpClient)
+
+    val clientField = httpClient.javaClass
+      .getDeclaredField("client")
+      .apply { isAccessible = true }
+    val internalOkHttp = clientField.get(httpClient) as okhttp3.OkHttpClient
+    assertTrue(internalOkHttp.dns is com.example.data.SecureIpv4DohDns)
+
+    val provider = registry.resolveService<com.unity3d.ads.core.domain.HttpClientProvider>(
+      com.unity3d.services.core.di.ServiceKey("", com.unity3d.ads.core.domain.HttpClientProvider::class)
+    )
+    val providedClient = provider.invoke()
+    assertEquals(httpClient, providedClient)
+
+    assertEquals(
+      android.content.pm.PackageManager.PERMISSION_DENIED,
+      context.checkSelfPermission("android.permission.ACCESS_ADSERVICES_ATTRIBUTION")
+    )
+
+    val attrClass = Class.forName("com.unity3d.ads.core.domain.attribution.AndroidAttribution")
+    val attrKey = com.unity3d.services.core.di.ServiceKey("", attrClass.kotlin)
+    val attrInstance = registry.resolveServiceOrNull<Any>(attrKey)
+    org.junit.Assert.assertNotNull(attrInstance)
+    val mmDelegate = attrClass.getDeclaredField("measurementManager\$delegate")
+      .apply { isAccessible = true }
+      .get(attrInstance!!) as Lazy<*>
+    assertEquals(null, mmDelegate.value)
+  }
+
+  @Test
+  fun `interstitial ad manager auto-closes stuck ad within 15 seconds and finishes tracked ad activity`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val manager = com.example.ads.InterstitialAdManager(context)
+    assertEquals(15_000L, com.example.ads.InterstitialAdManager.ACTIVE_SHOW_TIMEOUT_MS)
+
+    val hostController = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).create().start().resume()
+    val adActivityController = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).create().start().resume()
+    val adActivity = adActivityController.get()
+
+    manager.setHasLoadedPlacementForTest(true)
+    manager.unityShowLauncher = { _, placementId, _, listener ->
+      manager.trackUnityAdActivityForTest(adActivity)
+      listener.onUnityAdsShowStart(placementId)
+    }
+
+    var completed = false
+    val started = manager.showIfReady(hostController.get()) {
+      completed = true
+    }
+    assertTrue(started)
+    assertEquals(true, manager.isAdShowing.value)
+
+    // Still showing at 14s
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+      .idleFor(java.time.Duration.ofMillis(14_000L))
+    assertEquals(false, completed)
+    assertEquals(true, manager.isAdShowing.value)
+    assertEquals(false, adActivity.isFinishing)
+
+    // Auto-closed after 15s
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+      .idleFor(java.time.Duration.ofMillis(1_500L))
+    assertTrue(completed)
+    assertEquals(false, manager.isAdShowing.value)
+    assertTrue(adActivity.isFinishing)
+  }
 }
+
 

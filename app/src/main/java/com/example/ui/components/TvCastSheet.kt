@@ -67,9 +67,14 @@ fun TvCastIconButton(
             MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
         },
         shape = CircleShape,
-        border = if (connected) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f))
-        } else null,
+        border = BorderStroke(
+            1.dp,
+            if (connected) {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            }
+        ),
         modifier = modifier
     ) {
         IconButton(

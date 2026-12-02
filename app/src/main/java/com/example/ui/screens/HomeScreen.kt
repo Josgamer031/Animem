@@ -68,6 +68,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
@@ -179,7 +180,6 @@ import com.example.ui.components.TvCastBottomSheet
 import com.example.ui.components.TvCastIconButton
 import com.example.ui.components.kitsuneSharedPoster
 import com.example.ui.components.posterSharedKey
-import com.example.ui.components.profileAvatarDrawable
 import com.example.ui.components.rememberCoverPalette
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.viewmodel.HomeUiState
@@ -339,13 +339,13 @@ fun HomeScreen(
             ) { _ ->
                 when (val state = uiState) {
                     is HomeUiState.Loading -> HomeLoadingSkeleton(
-                        modifier = Modifier.padding(top = 118.dp)
+                        modifier = Modifier.padding(top = 130.dp)
                     )
                     is HomeUiState.Error -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = 118.dp),
+                                .padding(top = 130.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             ErrorStateView(
@@ -406,16 +406,47 @@ fun HomeScreen(
                 onCastTvClick = { showTvCastSheet = true },
                 onAvatarClick = { showProfileDialog = true },
                 onSearchClick = onOpenSearch,
-                onSettingsClick = { showSettingsSheet = true },
-                onRefreshClick = { viewModel.loadHome(isRefresh = true, provider = selectedProvider) }
+                onSettingsClick = { showSettingsSheet = true }
             )
 
-            AnimatedProviderSwitcher(
-                selectedProvider = selectedProvider,
-                onSelectProvider = viewModel::selectProvider,
-                tagPrefix = "provider_chip",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AnimatedProviderSwitcher(
+                    selectedProvider = selectedProvider,
+                    onSelectProvider = viewModel::selectProvider,
+                    tagPrefix = "provider_chip",
+                    modifier = Modifier.weight(1f)
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                    ),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    IconButton(
+                        onClick = { viewModel.loadHome(isRefresh = true, provider = selectedProvider) },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("home_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.cd_refresh),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(4.dp))
             AnimatedVisibility(visible = isHeaderScrolled) {
@@ -435,8 +466,7 @@ private fun HomeTopHeader(
     onCastTvClick: () -> Unit,
     onAvatarClick: () -> Unit,
     onSearchClick: () -> Unit,
-    onSettingsClick: () -> Unit,
-    onRefreshClick: () -> Unit
+    onSettingsClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -454,24 +484,44 @@ private fun HomeTopHeader(
                 .padding(end = 8.dp, top = 2.dp, bottom = 2.dp)
                 .testTag("home_avatar_button")
         ) {
-            Image(
-                painter = painterResource(id = profileAvatarDrawable(activeProfile.avatarKey)),
-                contentDescription = stringResource(R.string.cd_app_avatar),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .border(
-                        width = 2.dp,
-                        brush = Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondary
-                            )
-                        ),
-                        shape = CircleShape
-                    )
-            )
+            Box {
+                com.example.ui.components.ProfileAvatarImage(
+                    avatarKey = activeProfile.avatarKey,
+                    customAvatarPath = activeProfile.customAvatarPath,
+                    contentDescription = stringResource(R.string.cd_app_avatar),
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .border(
+                            width = 2.dp,
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.secondary
+                                )
+                            ),
+                            shape = CircleShape
+                        )
+                )
+                if (activeProfile.hasPin) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(9.dp)
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.width(10.dp))
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -504,6 +554,10 @@ private fun HomeTopHeader(
             }
         }
 
+        val actionBorder = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        )
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -513,8 +567,9 @@ private fun HomeTopHeader(
                 testTagName = "home_cast_tv_button"
             )
             Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                shape = CircleShape
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                shape = CircleShape,
+                border = actionBorder
             ) {
                 IconButton(
                     onClick = onSearchClick,
@@ -530,8 +585,9 @@ private fun HomeTopHeader(
                 }
             }
             Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                shape = CircleShape
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                shape = CircleShape,
+                border = actionBorder
             ) {
                 IconButton(
                     onClick = onSettingsClick,
@@ -542,23 +598,6 @@ private fun HomeTopHeader(
                     Icon(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = stringResource(R.string.settings_title),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                shape = CircleShape
-            ) {
-                IconButton(
-                    onClick = onRefreshClick,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("home_refresh_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.cd_refresh),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -664,7 +703,7 @@ private fun HomeFeedContent(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 122.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(top = 130.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
         if (feed.featured.isNotEmpty()) {

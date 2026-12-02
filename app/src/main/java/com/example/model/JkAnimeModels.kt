@@ -181,8 +181,22 @@ data class UserProfile(
     val avatarKey: String = "kitsune",
     val preferredProviderId: String = AnimeProvider.JKANIME.id,
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val updatedAtMillis: Long = createdAtMillis
-)
+    val updatedAtMillis: Long = createdAtMillis,
+    val customAvatarPath: String = "",
+    val pinHash: String = ""
+) {
+    val hasPin: Boolean
+        get() = pinHash.isNotBlank()
+
+    val hasCustomAvatar: Boolean
+        get() = customAvatarPath.isNotBlank()
+}
+
+sealed interface ProfilePinUpdate {
+    data object Keep : ProfilePinUpdate
+    data object Clear : ProfilePinUpdate
+    data class Set(val pin: String) : ProfilePinUpdate
+}
 
 data class ScheduleItem(
     val slug: String,

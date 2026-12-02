@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.view.KeyEvent as AndroidKeyEvent
@@ -92,7 +91,6 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SmartDisplay
@@ -199,7 +197,6 @@ import com.example.downloads.OfflineMediaEngine
 import com.example.model.AnimeProvider
 import com.example.model.DownloadStatus
 import com.example.model.EpisodeItem
-import com.example.notifications.DeepLinkIntentHelper
 import com.example.player.EpisodeMediaSessionManager
 import com.example.tvcast.LocalTvCastController
 import com.example.tvcast.TvCastUiState
@@ -298,14 +295,13 @@ fun PlayerScreen(
             if (shown) {
                 consumedAdSeq = pendingAdSeq
             } else if (adManager != null) {
-                // If Unity Ads stalls loading on slow internet, abort download after 2.2s and use lightweight local fallback
-                delay(2_200L)
+                // Wait up to 4.5s for Unity Ads to finish loading, then show fallback without canceling background load
+                delay(4_500L)
                 if (pendingAdSeq > consumedAdSeq && !isInPipMode && !userPreferences.isAdFree) {
                     val displayed = if (adManager.isAdReady.value) {
-                        adManager.showIfReady(activity) || adManager.showFallbackNow()
+                        adManager.showIfReady(activity) || adManager.showFallbackNow(keepPendingLoad = true)
                     } else {
-                        adManager.cancelPendingLoad()
-                        adManager.showFallbackNow()
+                        adManager.showFallbackNow(keepPendingLoad = true)
                     }
                     if (displayed) {
                         consumedAdSeq = pendingAdSeq
@@ -313,23 +309,6 @@ fun PlayerScreen(
                 }
             }
         }
-    }
-
-    val shareEpisode: () -> Unit = {
-        val shareText = DeepLinkIntentHelper.buildEpisodeShareText(
-            title = state.animeTitle,
-            episodeNumber = state.episodeNumber,
-            slug = state.slug,
-            provider = state.provider,
-            explicitEpisodeUrl = state.episodeUrl
-        )
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, shareText)
-        }
-        context.startActivity(
-            Intent.createChooser(shareIntent, context.getString(R.string.share_episode_chooser))
-        )
     }
 
     if (showCommentsSheet && !isInPipMode) {
@@ -497,7 +476,6 @@ fun PlayerScreen(
                             onOpenServers = { showServersSheet = true },
                             onOpenComments = { showCommentsSheet = true },
                             onOpenTvCast = { showTvCastSheet = true },
-                            onShareEpisode = shareEpisode,
                             onToggleFullscreen = { isFullscreen = !isFullscreen },
                             onBack = onBack,
                             onPrevEpisode = viewModel::skipToPreviousEpisodeIfAvailable,
@@ -557,11 +535,15 @@ fun PlayerScreen(
                         if (state.servers.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = { showServersSheet = true },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color(0x990A0E18),
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("player_fullscreen_servers_button")
                             ) {
                                 Icon(
@@ -638,6 +620,7 @@ fun PlayerScreen(
                                 }
                             }
                         }
+                        Spacer(modifier = Modifier.width(4.dp))
                         IconButton(
                             onClick = { requestDownloadCurrent() },
                             modifier = Modifier
@@ -710,17 +693,6 @@ fun PlayerScreen(
                                 } else {
                                     MaterialTheme.colorScheme.onBackground
                                 }
-                            )
-                        }
-                        IconButton(
-                            onClick = shareEpisode,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("player_share_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = stringResource(R.string.cd_share)
                             )
                         }
                     }
@@ -1046,7 +1018,6 @@ private fun NativeExoPlayerBox(
     onOpenServers: () -> Unit,
     onOpenComments: () -> Unit,
     onOpenTvCast: () -> Unit,
-    onShareEpisode: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onBack: () -> Unit,
     onPrevEpisode: () -> Unit,
@@ -1312,6 +1283,19 @@ private fun NativeExoPlayerBox(
     }
 
     var wasAdShowing by remember(exoPlayer) { mutableStateOf(isAdShowing) }
+    val keepScreenAwake = (isPlaying || isBuffering) && !isEnded && !isAdShowing
+
+    DisposableEffect(context, keepScreenAwake) {
+        val window = context.findActivity()?.window
+        if (keepScreenAwake) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     LaunchedEffect(isAdShowing, exoPlayer, lifecycleState) {
         if (isAdShowing) {
@@ -1781,6 +1765,7 @@ private fun NativeExoPlayerBox(
                 ) as PlayerView).apply {
                     player = if (isCastingVideoToTv) null else exoPlayer
                     useController = false
+                    keepScreenOn = keepScreenAwake
                     this.resizeMode = resizeMode
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1792,6 +1777,9 @@ private fun NativeExoPlayerBox(
                 val desiredPlayer = if (isCastingVideoToTv) null else exoPlayer
                 if (view.player !== desiredPlayer) {
                     view.player = desiredPlayer
+                }
+                if (view.keepScreenOn != keepScreenAwake) {
+                    view.keepScreenOn = keepScreenAwake
                 }
                 if (view.resizeMode != resizeMode) {
                     view.resizeMode = resizeMode
@@ -2280,7 +2268,7 @@ private fun NativeExoPlayerBox(
                             color = glassPillColor,
                             shape = CircleShape,
                             border = BorderStroke(1.dp, glassPillBorder),
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             IconButton(
                                 onClick = onBack,
@@ -2290,7 +2278,7 @@ private fun NativeExoPlayerBox(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = stringResource(R.string.cd_back),
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -2335,7 +2323,7 @@ private fun NativeExoPlayerBox(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         modifier = Modifier
                             .let { if (isFullscreen) it else it.weight(1f) }
                             .horizontalScroll(rememberScrollState())
@@ -2386,8 +2374,8 @@ private fun NativeExoPlayerBox(
                                     Color.White
                                 },
                                 modifier = Modifier
-                                    .padding(horizontal = 9.dp, vertical = 7.dp)
-                                    .size(18.dp)
+                                    .padding(horizontal = 11.dp, vertical = 10.dp)
+                                    .size(20.dp)
                             )
                         }
 
@@ -2409,8 +2397,8 @@ private fun NativeExoPlayerBox(
                                     contentDescription = stringResource(R.string.servers_title),
                                     tint = Color.White,
                                     modifier = Modifier
-                                        .padding(horizontal = 9.dp, vertical = 7.dp)
-                                        .size(18.dp)
+                                        .padding(horizontal = 11.dp, vertical = 10.dp)
+                                        .size(20.dp)
                                 )
                             }
                         }
@@ -2433,8 +2421,8 @@ private fun NativeExoPlayerBox(
                                     contentDescription = stringResource(R.string.player_episodes_sheet_title),
                                     tint = Color.White,
                                     modifier = Modifier
-                                        .padding(horizontal = 9.dp, vertical = 7.dp)
-                                        .size(18.dp)
+                                        .padding(horizontal = 11.dp, vertical = 10.dp)
+                                        .size(20.dp)
                                 )
                             }
                         }
@@ -2457,31 +2445,8 @@ private fun NativeExoPlayerBox(
                                 contentDescription = stringResource(R.string.comments_title),
                                 tint = Color.White,
                                 modifier = Modifier
-                                    .padding(horizontal = 9.dp, vertical = 7.dp)
-                                    .size(18.dp)
-                            )
-                        }
-
-                        // Share episode link button
-                        Surface(
-                            color = glassPillColor,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, glassPillBorder),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    if (!isCastingVideoToTv) controlsVisible = false
-                                    onShareEpisode()
-                                }
-                                .testTag("exo_share_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = stringResource(R.string.cd_share),
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .padding(horizontal = 9.dp, vertical = 7.dp)
-                                    .size(18.dp)
+                                    .padding(horizontal = 11.dp, vertical = 10.dp)
+                                    .size(20.dp)
                             )
                         }
 
@@ -2504,8 +2469,8 @@ private fun NativeExoPlayerBox(
                                     contentDescription = stringResource(R.string.player_pip),
                                     tint = Color.White,
                                     modifier = Modifier
-                                        .padding(horizontal = 9.dp, vertical = 7.dp)
-                                        .size(18.dp)
+                                        .padding(horizontal = 11.dp, vertical = 10.dp)
+                                        .size(20.dp)
                                 )
                             }
                         }
@@ -2530,8 +2495,8 @@ private fun NativeExoPlayerBox(
                                 contentDescription = "Bloquear controles",
                                 tint = Color.White,
                                 modifier = Modifier
-                                    .padding(horizontal = 9.dp, vertical = 7.dp)
-                                    .size(18.dp)
+                                    .padding(horizontal = 11.dp, vertical = 10.dp)
+                                    .size(20.dp)
                             )
                         }
 
@@ -2569,8 +2534,8 @@ private fun NativeExoPlayerBox(
                                 contentDescription = "Cambiar proporción de pantalla",
                                 tint = Color.White,
                                 modifier = Modifier
-                                    .padding(horizontal = 9.dp, vertical = 7.dp)
-                                    .size(18.dp)
+                                    .padding(horizontal = 11.dp, vertical = 10.dp)
+                                    .size(20.dp)
                             )
                         }
 
@@ -2591,16 +2556,16 @@ private fun NativeExoPlayerBox(
                                     .testTag("exo_quality_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.HighQuality,
                                         contentDescription = stringResource(R.string.player_quality_title),
                                         tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
                                     Text(
                                         text = qualityBadgeText,
                                         style = MaterialTheme.typography.labelLarge,
@@ -2657,16 +2622,16 @@ private fun NativeExoPlayerBox(
                                     .clickable { speedMenuExpanded = true }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Speed,
                                         contentDescription = "Velocidad",
                                         tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
                                     Text(
                                         text = "${playbackSpeed}x",
                                         style = MaterialTheme.typography.labelLarge,

@@ -270,14 +270,14 @@ fun KitsuneApp(
                         repository.switchProfile(profileId)
                     }
                 },
-                onCreateProfile = { name, avatarKey ->
+                onCreateProfile = { name, avatarKey, customAvatarPath, pin ->
                     scope.launch {
-                        repository.createProfile(name, avatarKey)
+                        repository.createProfile(name, avatarKey, customAvatarPath, pin)
                     }
                 },
-                onUpdateProfile = { profileId, name, avatarKey ->
+                onUpdateProfile = { profileId, name, avatarKey, customAvatarPath, pinUpdate ->
                     scope.launch {
-                        repository.updateProfile(profileId, name, avatarKey)
+                        repository.updateProfile(profileId, name, avatarKey, customAvatarPath, pinUpdate)
                     }
                 },
                 onDeleteProfile = { profileId ->

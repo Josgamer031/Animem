@@ -180,15 +180,26 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
         )
     }
 
-    fun createProfile(name: String, avatarKey: String) {
+    fun createProfile(
+        name: String,
+        avatarKey: String,
+        customAvatarPath: String = "",
+        pin: String = ""
+    ) {
         viewModelScope.launch {
-            repository.createProfile(name, avatarKey)
+            repository.createProfile(name, avatarKey, customAvatarPath, pin)
         }
     }
 
-    fun updateProfile(profileId: String, name: String, avatarKey: String) {
+    fun updateProfile(
+        profileId: String,
+        name: String,
+        avatarKey: String,
+        customAvatarPath: String = "",
+        pinUpdate: com.example.model.ProfilePinUpdate = com.example.model.ProfilePinUpdate.Keep
+    ) {
         viewModelScope.launch {
-            repository.updateProfile(profileId, name, avatarKey)
+            repository.updateProfile(profileId, name, avatarKey, customAvatarPath, pinUpdate)
         }
     }
 

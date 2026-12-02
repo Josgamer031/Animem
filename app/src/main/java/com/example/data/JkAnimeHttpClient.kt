@@ -78,6 +78,8 @@ class JkAnimeHttpClient {
         }
     }
 
+    val secureDns: SecureIpv4DohDns = SecureIpv4DohDns()
+
     private val sharedConnectionPool = ConnectionPool(5, 2, TimeUnit.MINUTES)
 
     private val sharedDispatcher = Dispatcher().apply {
@@ -86,6 +88,7 @@ class JkAnimeHttpClient {
     }
 
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .dns(secureDns)
         .cookieJar(cookieJar)
         .connectionPool(sharedConnectionPool)
         .dispatcher(sharedDispatcher)
@@ -98,6 +101,7 @@ class JkAnimeHttpClient {
         .build()
 
     private val http11Client: OkHttpClient = OkHttpClient.Builder()
+        .dns(secureDns)
         .cookieJar(cookieJar)
         .connectionPool(sharedConnectionPool)
         .dispatcher(sharedDispatcher)

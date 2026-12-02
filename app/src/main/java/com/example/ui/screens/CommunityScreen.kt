@@ -105,7 +105,6 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GoogleAuthUiHelper
 import com.example.ui.components.GoogleSignInOutcome
 import com.example.ui.components.StaggeredReveal
-import com.example.ui.components.profileAvatarDrawable
 import com.example.ui.viewmodel.CommunityAnimeSuggestion
 import com.example.ui.viewmodel.CommunityFeedState
 import com.example.ui.viewmodel.CommunityViewModel
@@ -728,6 +727,7 @@ private fun CommunityPostComposerCard(
                 AuthorAvatar(
                     avatarUrl = currentUser?.photoUrl?.toString().orEmpty(),
                     avatarKey = activeProfile.avatarKey,
+                    customAvatarPath = activeProfile.customAvatarPath,
                     authorName = authorDisplay,
                     sizeDp = 38
                 )
@@ -1379,7 +1379,8 @@ private fun AuthorAvatar(
     avatarUrl: String,
     avatarKey: String,
     authorName: String,
-    sizeDp: Int
+    sizeDp: Int,
+    customAvatarPath: String = ""
 ) {
     if (avatarUrl.isNotBlank()) {
         AsyncImage(
@@ -1391,10 +1392,10 @@ private fun AuthorAvatar(
                 .clip(CircleShape)
         )
     } else {
-        Image(
-            painter = painterResource(id = profileAvatarDrawable(avatarKey.ifBlank { "kitsune" })),
+        com.example.ui.components.ProfileAvatarImage(
+            avatarKey = avatarKey.ifBlank { "kitsune" },
+            customAvatarPath = customAvatarPath,
             contentDescription = authorName,
-            contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(sizeDp.dp)
                 .clip(CircleShape)

@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
@@ -40,6 +39,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -63,6 +63,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forum
@@ -72,7 +74,6 @@ import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
@@ -148,7 +149,6 @@ import com.example.model.EpisodeItem
 import com.example.model.OfflineEpisodeDownload
 import com.example.model.WatchHistoryEntry
 import com.example.model.WatchStatus
-import com.example.notifications.DeepLinkIntentHelper
 import com.example.notifications.PremiereAlertScheduler
 import com.example.ui.components.AnimeDetailLoadingSkeleton
 import com.example.ui.components.AnimePosterCard
@@ -459,7 +459,7 @@ fun AnimeDetailScreen(
                 }
             }
 
-            // Translucent Sticky Top Bar: Back + Scrolled Title + Favorite + Share
+            // Translucent Sticky Top Bar: Back + Scrolled Title + Favorite
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -481,6 +481,7 @@ fun AnimeDetailScreen(
                         Surface(
                             color = topBarButtonBg,
                             shape = CircleShape,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                             modifier = Modifier
                                 .size(48.dp)
                                 .tvFocusHighlight(shape = CircleShape, focusedScale = 1.08f)
@@ -517,69 +518,43 @@ fun AnimeDetailScreen(
                     }
 
                     if (successDetail != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (heartBurstAlpha.value > 0.01f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .scale(heartBurstScale.value)
-                                            .alpha(heartBurstAlpha.value)
-                                            .border(2.dp, coverPalette.vibrant, CircleShape)
-                                    )
-                                }
-                                Surface(
-                                    color = topBarButtonBg,
-                                    shape = CircleShape,
+                        Box(contentAlignment = Alignment.Center) {
+                            if (heartBurstAlpha.value > 0.01f) {
+                                Box(
                                     modifier = Modifier
                                         .size(48.dp)
-                                        .tvFocusHighlight(shape = CircleShape, focusedScale = 1.08f)
-                                ) {
-                                    IconButton(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            viewModel.toggleFavorite()
-                                        },
-                                        modifier = Modifier.testTag("detail_favorite_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                            contentDescription = stringResource(R.string.cd_favorite),
-                                            tint = if (isFavorite) coverPalette.vibrant else Color.White,
-                                            modifier = Modifier.scale(favoriteScale)
-                                        )
-                                    }
-                                }
+                                        .scale(heartBurstScale.value)
+                                        .alpha(heartBurstAlpha.value)
+                                        .border(2.dp, coverPalette.vibrant, CircleShape)
+                                )
                             }
-
                             Surface(
                                 color = topBarButtonBg,
                                 shape = CircleShape,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isFavorite) {
+                                        coverPalette.vibrant.copy(alpha = 0.55f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.18f)
+                                    }
+                                ),
                                 modifier = Modifier
                                     .size(48.dp)
                                     .tvFocusHighlight(shape = CircleShape, focusedScale = 1.08f)
                             ) {
                                 IconButton(
                                     onClick = {
-                                        val shareText = DeepLinkIntentHelper.buildAnimeShareText(
-                                            title = successDetail.title,
-                                            slug = successDetail.slug,
-                                            provider = successDetail.provider
-                                        )
-                                        val intent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, shareText)
-                                        }
-                                        context.startActivity(
-                                            Intent.createChooser(intent, context.getString(R.string.share_anime_chooser))
-                                        )
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        viewModel.toggleFavorite()
                                     },
-                                    modifier = Modifier.testTag("detail_share_button")
+                                    modifier = Modifier.testTag("detail_favorite_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Share,
-                                        contentDescription = stringResource(R.string.cd_share),
-                                        tint = Color.White
+                                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        contentDescription = stringResource(R.string.cd_favorite),
+                                        tint = if (isFavorite) coverPalette.vibrant else Color.White,
+                                        modifier = Modifier.scale(favoriteScale)
                                     )
                                 }
                             }
@@ -734,12 +709,13 @@ private fun AnimeDetailContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(340.dp)
-                    .clipToBounds()
+                    .heightIn(min = 340.dp)
+                    .clipToBounds(),
+                contentAlignment = Alignment.BottomStart
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .graphicsLayer {
                             val offset = if (listState.firstVisibleItemIndex == 0) {
                                 listState.firstVisibleItemScrollOffset.toFloat()
@@ -776,7 +752,7 @@ private fun AnimeDetailContent(
 
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .background(
                             Brush.verticalGradient(
                                 listOf(
@@ -790,9 +766,9 @@ private fun AnimeDetailContent(
 
                 Row(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                        .statusBarsPadding()
+                        .padding(start = 16.dp, end = 16.dp, top = 74.dp, bottom = 18.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
                     Surface(
@@ -826,8 +802,9 @@ private fun AnimeDetailContent(
                     Spacer(modifier = Modifier.width(14.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(bottom = 8.dp)
                         ) {
                             StatusPill(
@@ -1148,20 +1125,26 @@ private fun AnimeDetailContent(
                     ) {
                         detail.genres.forEach { genre ->
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, coverPalette.vibrant.copy(alpha = 0.28f)),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .heightIn(min = 38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { onGenreClick(genre) }
                                     .testTag("detail_genre_${genre.lowercase()}")
                             ) {
-                                Text(
-                                    text = genre,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = genre,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }
@@ -1185,11 +1168,24 @@ private fun AnimeDetailContent(
                     if (detail.synopsis.length > 160) {
                         TextButton(
                             onClick = { synopsisExpanded = !synopsisExpanded },
-                            contentPadding = PaddingValues(0.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text(
                                 text = if (synopsisExpanded) "Ver menos" else "Leer más",
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = if (synopsisExpanded) {
+                                    Icons.Rounded.ExpandLess
+                                } else {
+                                    Icons.Rounded.ExpandMore
+                                },
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }

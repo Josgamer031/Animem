@@ -42,27 +42,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,7 +67,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -102,12 +98,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.model.AnimeProvider
+import com.example.model.ProfilePinUpdate
 import com.example.model.UserProfile
 import com.example.ui.components.PROFILE_AVATAR_CHOICES
-import com.example.ui.components.profileAvatarDrawable
+import com.example.ui.components.ProfileAvatarImage
+import com.example.ui.components.ProfileEditorDialog
+import com.example.ui.components.ProfilePinActionPurpose
+import com.example.ui.components.ProfilePinPromptDialog
 import com.example.ui.components.tvFocusHighlight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -129,8 +128,14 @@ fun LaunchProfileGateScreen(
     hasCompletedOnboarding: Boolean,
     preferencesReady: Boolean,
     onSelectProfile: (String) -> Unit,
-    onCreateProfile: (name: String, avatarKey: String) -> Unit,
-    onUpdateProfile: (profileId: String, name: String, avatarKey: String) -> Unit,
+    onCreateProfile: (name: String, avatarKey: String, customAvatarPath: String, pin: String) -> Unit,
+    onUpdateProfile: (
+        profileId: String,
+        name: String,
+        avatarKey: String,
+        customAvatarPath: String,
+        pinUpdate: ProfilePinUpdate
+    ) -> Unit,
     onDeleteProfile: (String) -> Unit,
     onCompleteOnboarding: () -> Unit,
     onSignInWithGoogle: () -> Unit,
@@ -141,6 +146,7 @@ fun LaunchProfileGateScreen(
     var isManaging by remember { mutableStateOf(false) }
     var editorVisible by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<UserProfile?>(null) }
+    var pinChallenge by remember { mutableStateOf<Pair<UserProfile, ProfilePinActionPurpose>?>(null) }
     val haptics = LocalHapticFeedback.current
 
     LaunchedEffect(phase, preferencesReady, hasCompletedOnboarding) {
@@ -246,22 +252,40 @@ fun LaunchProfileGateScreen(
                         activeProfile = activeProfile,
                         isManaging = isManaging,
                         onToggleManage = { isManaging = !isManaging },
-                        onSelectAndEnter = { profileId ->
-                            onSelectProfile(profileId)
-                            onEnterApp()
+                        onSelectAndEnter = { profile ->
+                            if (profile.hasPin) {
+                                pinChallenge = profile to ProfilePinActionPurpose.ENTER
+                            } else {
+                                onSelectProfile(profile.id)
+                                onEnterApp()
+                            }
                         },
                         onEditProfile = { profile ->
-                            editingProfile = profile
-                            editorVisible = true
+                            if (profile.hasPin) {
+                                pinChallenge = profile to ProfilePinActionPurpose.EDIT
+                            } else {
+                                editingProfile = profile
+                                editorVisible = true
+                            }
                         },
-                        onDeleteProfile = onDeleteProfile,
+                        onDeleteProfile = { profile ->
+                            if (profile.hasPin) {
+                                pinChallenge = profile to ProfilePinActionPurpose.DELETE
+                            } else {
+                                onDeleteProfile(profile.id)
+                            }
+                        },
                         onOpenCreate = {
                             editingProfile = null
                             editorVisible = true
                         },
                         onContinueActive = {
-                            onSelectProfile(activeProfile.id)
-                            onEnterApp()
+                            if (activeProfile.hasPin) {
+                                pinChallenge = activeProfile to ProfilePinActionPurpose.ENTER
+                            } else {
+                                onSelectProfile(activeProfile.id)
+                                onEnterApp()
+                            }
                         }
                     )
                 }
@@ -270,22 +294,47 @@ fun LaunchProfileGateScreen(
     }
 
     if (editorVisible) {
-        LaunchProfileEditorDialog(
+        ProfileEditorDialog(
             editingProfile = editingProfile,
             defaultAvatarIndex = profiles.size % PROFILE_AVATAR_CHOICES.size,
             onDismiss = {
                 editorVisible = false
                 editingProfile = null
             },
-            onSave = { name, avatarKey ->
+            onSave = { name, avatarKey, customAvatarPath, pinUpdate ->
                 val target = editingProfile
                 if (target != null) {
-                    onUpdateProfile(target.id, name, avatarKey)
+                    onUpdateProfile(target.id, name, avatarKey, customAvatarPath, pinUpdate)
                 } else {
-                    onCreateProfile(name, avatarKey)
+                    val initialPin = (pinUpdate as? ProfilePinUpdate.Set)?.pin.orEmpty()
+                    onCreateProfile(name, avatarKey, customAvatarPath, initialPin)
                 }
                 editorVisible = false
                 editingProfile = null
+            }
+        )
+    }
+
+    pinChallenge?.let { (targetProfile, purpose) ->
+        ProfilePinPromptDialog(
+            profile = targetProfile,
+            purpose = purpose,
+            onDismiss = { pinChallenge = null },
+            onVerified = {
+                pinChallenge = null
+                when (purpose) {
+                    ProfilePinActionPurpose.ENTER -> {
+                        onSelectProfile(targetProfile.id)
+                        onEnterApp()
+                    }
+                    ProfilePinActionPurpose.EDIT -> {
+                        editingProfile = targetProfile
+                        editorVisible = true
+                    }
+                    ProfilePinActionPurpose.DELETE -> {
+                        onDeleteProfile(targetProfile.id)
+                    }
+                }
             }
         )
     }
@@ -574,9 +623,9 @@ private fun StartupProfileChooser(
     activeProfile: UserProfile,
     isManaging: Boolean,
     onToggleManage: () -> Unit,
-    onSelectAndEnter: (String) -> Unit,
+    onSelectAndEnter: (UserProfile) -> Unit,
     onEditProfile: (UserProfile) -> Unit,
-    onDeleteProfile: (String) -> Unit,
+    onDeleteProfile: (UserProfile) -> Unit,
     onOpenCreate: () -> Unit,
     onContinueActive: () -> Unit
 ) {
@@ -628,6 +677,14 @@ private fun StartupProfileChooser(
             OutlinedButton(
                 onClick = onToggleManage,
                 shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isManaging) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                ),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 modifier = Modifier
                     .height(48.dp)
@@ -650,7 +707,23 @@ private fun StartupProfileChooser(
             }
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Surface(
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        ) {
+            Text(
+                text = stringResource(R.string.profile_count_badge, profiles.size),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         Text(
             text = stringResource(R.string.profile_picker_title),
@@ -674,17 +747,17 @@ private fun StartupProfileChooser(
             modifier = Modifier.padding(horizontal = 12.dp)
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-        // Responsive Crunchyroll-style profile grid
+        // Responsive streaming-style profile grid
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 136.dp),
+            columns = GridCells.Adaptive(minSize = 142.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
             contentPadding = PaddingValues(bottom = 16.dp),
             modifier = Modifier
                 .weight(1f)
-                .widthIn(max = 680.dp)
+                .widthIn(max = 700.dp)
                 .fillMaxWidth()
         ) {
             itemsIndexed(profiles, key = { _, item -> item.id }) { index, profile ->
@@ -711,9 +784,9 @@ private fun StartupProfileChooser(
                         isActive = profile.id == activeProfile.id,
                         isManaging = isManaging,
                         canDelete = profiles.size > 1,
-                        onSelect = { onSelectAndEnter(profile.id) },
+                        onSelect = { onSelectAndEnter(profile) },
                         onEdit = { onEditProfile(profile) },
-                        onDelete = { onDeleteProfile(profile.id) }
+                        onDelete = { onDeleteProfile(profile) }
                     )
                 }
             }
@@ -739,7 +812,7 @@ private fun StartupProfileChooser(
                 .testTag("launch_continue_active_button")
         ) {
             Icon(
-                imageVector = Icons.Rounded.PlayArrow,
+                imageVector = if (activeProfile.hasPin) Icons.Rounded.Lock else Icons.Rounded.PlayArrow,
                 contentDescription = null
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -766,132 +839,219 @@ private fun LaunchProfileTile(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val provider = remember(profile.preferredProviderId) {
+        AnimeProvider.fromId(profile.preferredProviderId)
+    }
+
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = if (isActive) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
         } else {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
         },
         border = BorderStroke(
             width = if (isActive) 1.75.dp else 1.dp,
-            color = if (isActive) {
-                MaterialTheme.colorScheme.primary
+            brush = if (isActive) {
+                Brush.linearGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.primary,
+                        MaterialTheme.colorScheme.secondary
+                    )
+                )
             } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                Brush.linearGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                )
             }
         ),
         tonalElevation = if (isActive) 6.dp else 2.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .tvFocusHighlight(shape = RoundedCornerShape(22.dp))
-            .clip(RoundedCornerShape(22.dp))
+            .tvFocusHighlight(shape = RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(24.dp))
             .clickable {
                 if (isManaging) onEdit() else onSelect()
             }
             .testTag("launch_profile_card_${profile.id}")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Image(
-                    painter = painterResource(id = profileAvatarDrawable(profile.avatarKey)),
-                    contentDescription = profile.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(94.dp)
-                        .clip(CircleShape)
-                        .border(
-                            width = if (isActive) 3.dp else 2.dp,
-                            brush = Brush.linearGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.secondary
-                                )
-                            ),
-                            shape = CircleShape
-                        )
-                )
-                if (isActive && !isManaging) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                        contentAlignment = Alignment.Center
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // Top-right PIN / custom icon badges
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (profile.hasCustomAvatar) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
+                        shape = CircleShape,
+                        modifier = Modifier.size(24.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "Perfil activo",
-                            tint = Color.White,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = profile.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            if (isManaging) {
-                Row(
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("launch_edit_profile_${profile.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Editar ${profile.name}",
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                    if (canDelete) {
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("launch_delete_profile_${profile.id}")
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Eliminar ${profile.name}",
-                                tint = MaterialTheme.colorScheme.error
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = stringResource(R.string.profile_custom_icon_badge),
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                     }
                 }
-            } else {
-                Text(
-                    text = if (isActive) "Seleccionado" else "Toca para entrar",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isActive) {
-                        MaterialTheme.colorScheme.secondary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                if (profile.hasPin) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = stringResource(R.string.profile_locked_badge),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    ProfileAvatarImage(
+                        avatarKey = profile.avatarKey,
+                        customAvatarPath = profile.customAvatarPath,
+                        contentDescription = profile.name,
+                        modifier = Modifier
+                            .size(96.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = if (isActive) 3.dp else 2.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary,
+                                        MaterialTheme.colorScheme.secondary
+                                    )
+                                ),
+                                shape = CircleShape
+                            )
+                    )
+                    if (isManaging) {
+                        Box(
+                            modifier = Modifier
+                                .size(96.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x73000000)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    } else if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Perfil activo",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = profile.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
                 )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                if (isManaging) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("launch_edit_profile_${profile.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Editar ${profile.name}",
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        if (canDelete) {
+                            IconButton(
+                                onClick = onDelete,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("launch_delete_profile_${profile.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Eliminar ${profile.name}",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        color = if (provider == AnimeProvider.LATANIME) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        },
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = if (provider == AnimeProvider.LATANIME) "LatAnime · LAT" else "JKAnime · SUB",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (provider == AnimeProvider.LATANIME) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -900,25 +1060,25 @@ private fun LaunchProfileTile(
 @Composable
 private fun LaunchCreateProfileTile(onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
         modifier = Modifier
             .fillMaxWidth()
-            .tvFocusHighlight(shape = RoundedCornerShape(22.dp))
-            .clip(RoundedCornerShape(22.dp))
+            .tvFocusHighlight(shape = RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(24.dp))
             .clickable(onClick = onClick)
             .testTag("launch_create_profile_tile")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 16.dp),
+                .padding(horizontal = 12.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(94.dp)
+                    .size(96.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                     .border(
@@ -953,186 +1113,15 @@ private fun LaunchCreateProfileTile(onClick: () -> Unit) {
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "Personalizar avatar",
+                text = "Foto o PIN opcional",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-@Composable
-private fun LaunchProfileEditorDialog(
-    editingProfile: UserProfile?,
-    defaultAvatarIndex: Int,
-    onDismiss: () -> Unit,
-    onSave: (name: String, avatarKey: String) -> Unit
-) {
-    var draftName by remember(editingProfile) {
-        mutableStateOf(editingProfile?.name.orEmpty())
-    }
-    var draftAvatarKey by remember(editingProfile) {
-        mutableStateOf(
-            editingProfile?.avatarKey ?: PROFILE_AVATAR_CHOICES[defaultAvatarIndex].key
-        )
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            modifier = Modifier
-                .widthIn(max = 460.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .testTag("launch_profile_editor_dialog")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (editingProfile != null) {
-                            stringResource(R.string.profile_edit_title)
-                        } else {
-                            stringResource(R.string.profile_create_title)
-                        },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Cerrar"
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = draftName,
-                    onValueChange = { if (it.length <= 24) draftName = it },
-                    label = { Text(stringResource(R.string.profile_name_label)) },
-                    placeholder = { Text("Ej. Sakura, Kenji…") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("launch_profile_name_input")
-                )
-
-                Text(
-                    text = stringResource(R.string.profile_choose_avatar),
-                    style = MaterialTheme.typography.titleSmall
-                )
-
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp)
-                ) {
-                    items(PROFILE_AVATAR_CHOICES, key = { it.key }) { choice ->
-                        val selected = draftAvatarKey == choice.key
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { draftAvatarKey = choice.key }
-                                .padding(6.dp)
-                                .testTag("launch_avatar_choice_${choice.key}")
-                        ) {
-                            Box {
-                                Image(
-                                    painter = painterResource(id = choice.drawableRes),
-                                    contentDescription = choice.label,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(68.dp)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = if (selected) 3.dp else 1.dp,
-                                            color = if (selected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outline
-                                            },
-                                            shape = CircleShape
-                                        )
-                                )
-                                if (selected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = choice.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    ) {
-                        Text("Cancelar")
-                    }
-                    Button(
-                        onClick = { onSave(draftName, draftAvatarKey) },
-                        enabled = draftName.trim().isNotEmpty(),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("launch_profile_save_button")
-                    ) {
-                        Text(stringResource(R.string.profile_save))
-                    }
-                }
-            }
         }
     }
 }

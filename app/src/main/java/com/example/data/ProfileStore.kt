@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AnimeProvider
 import com.example.model.KitsuneJson
+import com.example.model.ProfilePinUpdate
 import com.example.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -41,17 +42,28 @@ class ProfileStore(private val context: Context) {
     suspend fun createProfile(
         name: String,
         avatarKey: String,
-        preferredProviderId: String = AnimeProvider.JKANIME.id
+        preferredProviderId: String = AnimeProvider.JKANIME.id,
+        customAvatarPath: String = "",
+        pin: String = ""
     ): UserProfile {
         val cleanName = name.trim().take(24).ifBlank { "Perfil" }
+        val newId = "p_${UUID.randomUUID().toString().take(8)}"
         val now = System.currentTimeMillis()
+        val cleanCustomAvatar = customAvatarPath.trim()
+        val pinHash = if (ProfilePinHelper.isValidPin(pin)) {
+            ProfilePinHelper.hashPin(newId, pin)
+        } else {
+            ""
+        }
         val newProfile = UserProfile(
-            id = "p_${UUID.randomUUID().toString().take(8)}",
+            id = newId,
             name = cleanName,
             avatarKey = avatarKey.ifBlank { "kitsune" },
             preferredProviderId = preferredProviderId,
             createdAtMillis = now,
-            updatedAtMillis = now
+            updatedAtMillis = now,
+            customAvatarPath = cleanCustomAvatar,
+            pinHash = pinHash
         )
         context.profilesDataStore.edit { prefs ->
             val current = decodeProfiles(prefs[profilesKey])
@@ -62,17 +74,39 @@ class ProfileStore(private val context: Context) {
         return newProfile
     }
 
-    suspend fun updateProfile(profileId: String, name: String, avatarKey: String): UserProfile? {
+    suspend fun updateProfile(
+        profileId: String,
+        name: String,
+        avatarKey: String,
+        customAvatarPath: String = "",
+        pinUpdate: ProfilePinUpdate = ProfilePinUpdate.Keep
+    ): UserProfile? {
         val cleanName = name.trim().take(24).ifBlank { "Perfil" }
+        val cleanCustomAvatar = customAvatarPath.trim()
         val now = System.currentTimeMillis()
         var updatedProfile: UserProfile? = null
+        var replacedAvatarToDelete: String? = null
         context.profilesDataStore.edit { prefs ->
             val current = decodeProfiles(prefs[profilesKey])
             val updated = current.map { profile ->
                 if (profile.id == profileId) {
+                    if (profile.customAvatarPath.isNotBlank() && profile.customAvatarPath != cleanCustomAvatar) {
+                        replacedAvatarToDelete = profile.customAvatarPath
+                    }
+                    val nextPinHash = when (pinUpdate) {
+                        ProfilePinUpdate.Keep -> profile.pinHash
+                        ProfilePinUpdate.Clear -> ""
+                        is ProfilePinUpdate.Set -> if (ProfilePinHelper.isValidPin(pinUpdate.pin)) {
+                            ProfilePinHelper.hashPin(profile.id, pinUpdate.pin)
+                        } else {
+                            profile.pinHash
+                        }
+                    }
                     profile.copy(
                         name = cleanName,
                         avatarKey = avatarKey.ifBlank { profile.avatarKey },
+                        customAvatarPath = cleanCustomAvatar,
+                        pinHash = nextPinHash,
                         updatedAtMillis = now
                     ).also { updatedProfile = it }
                 } else {
@@ -80,6 +114,9 @@ class ProfileStore(private val context: Context) {
                 }
             }
             prefs[profilesKey] = KitsuneJson.encodeToString(updated)
+        }
+        replacedAvatarToDelete?.let { oldPath ->
+            ProfileAvatarStorage.deleteLocalAvatar(context, oldPath)
         }
         return updatedProfile
     }
@@ -129,18 +166,24 @@ class ProfileStore(private val context: Context) {
 
     suspend fun deleteProfile(profileId: String): Boolean {
         var deleted = false
+        var deletedAvatarPath = ""
         context.profilesDataStore.edit { prefs ->
             val current = decodeProfiles(prefs[profilesKey])
             if (current.size <= 1) return@edit
+            val target = current.firstOrNull { it.id == profileId }
             val remaining = current.filterNot { it.id == profileId }
             if (remaining.size < current.size) {
                 deleted = true
+                deletedAvatarPath = target?.customAvatarPath.orEmpty()
                 prefs[profilesKey] = KitsuneJson.encodeToString(remaining)
                 val activeId = prefs[activeProfileIdKey]
                 if (activeId == profileId || remaining.none { it.id == activeId }) {
                     prefs[activeProfileIdKey] = remaining.first().id
                 }
             }
+        }
+        if (deleted && deletedAvatarPath.isNotBlank()) {
+            ProfileAvatarStorage.deleteLocalAvatar(context, deletedAvatarPath)
         }
         return deleted
     }
@@ -175,6 +218,8 @@ class ProfileStore(private val context: Context) {
                     val existing = mergedMap[cleanId]
                     if (existing == null || local.updatedAtMillis > existing.updatedAtMillis) {
                         mergedMap[cleanId] = local
+                    } else if (local.customAvatarPath.isNotBlank() && existing.avatarKey == local.avatarKey) {
+                        mergedMap[cleanId] = existing.copy(customAvatarPath = local.customAvatarPath)
                     }
                 }
             }

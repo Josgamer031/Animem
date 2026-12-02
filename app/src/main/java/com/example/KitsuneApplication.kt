@@ -31,6 +31,7 @@ class KitsuneApplication : Application() {
         super.onCreate()
         WebViewCacheSanitizer.configureProcessSuffixIfNeeded(this)
         WebViewCacheSanitizer.prepare(this)
+        com.example.ads.UnityAdsNetworkConfigurator.installSecureDohDns(context = this)
     }
 
     fun ensureImageLoaderConfigured() {

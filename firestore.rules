@@ -185,6 +185,11 @@ service cloud.firestore {
         data.avatarKey is string &&
         data.avatarKey.size() >= 1 &&
         data.avatarKey.size() <= 32 &&
+        (!('pinHash' in data) || (
+          data.pinHash is string &&
+          data.pinHash.size() <= 128 &&
+          (data.pinHash == '' || data.pinHash.matches('^[a-f0-9]{64}$'))
+        )) &&
         data.preferredProviderId is string &&
         data.preferredProviderId in ['jkanime', 'latanime'] &&
         data.createdAtMillis is int &&
@@ -465,7 +470,7 @@ service cloud.firestore {
           'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'profileId', 'name', 'avatarKey', 'preferredProviderId',
+          'userId', 'profileId', 'name', 'avatarKey', 'pinHash', 'preferredProviderId',
           'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
         ]) &&
         isValidCloudProfile(incoming(), userId, profileId);
@@ -480,7 +485,7 @@ service cloud.firestore {
         incoming().createdAtMillis == existing().createdAtMillis &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'avatarKey', 'preferredProviderId', 'updatedAtMillis', 'updatedAt'
+          'name', 'avatarKey', 'pinHash', 'preferredProviderId', 'updatedAtMillis', 'updatedAt'
         ]);
 
       allow delete: if isSignedIn() &&

@@ -62,6 +62,7 @@ import com.example.R
 import kotlinx.coroutines.delay
 
 private const val FALLBACK_COUNTDOWN_SECONDS = 3
+private const val FALLBACK_AUTO_CLOSE_SECONDS = 15
 
 private data class HousePromoCard(
     val title: String,
@@ -78,6 +79,7 @@ fun FallbackInterstitialAdOverlay(
     onRemoveAdsClick: (() -> Unit)? = null
 ) {
     var secondsRemaining by remember(visible) { mutableIntStateOf(FALLBACK_COUNTDOWN_SECONDS) }
+    var autoCloseSecondsRemaining by remember(visible) { mutableIntStateOf(FALLBACK_AUTO_CLOSE_SECONDS) }
     var promoSeed by remember { mutableIntStateOf(0) }
 
     val promos = remember {
@@ -107,10 +109,15 @@ fun FallbackInterstitialAdOverlay(
         if (visible) {
             promoSeed++
             secondsRemaining = FALLBACK_COUNTDOWN_SECONDS
-            while (secondsRemaining > 0) {
+            autoCloseSecondsRemaining = FALLBACK_AUTO_CLOSE_SECONDS
+            while (autoCloseSecondsRemaining > 0) {
                 delay(1_000L)
-                secondsRemaining--
+                if (secondsRemaining > 0) {
+                    secondsRemaining--
+                }
+                autoCloseSecondsRemaining--
             }
+            onDismiss()
         }
     }
 
@@ -312,7 +319,7 @@ fun FallbackInterstitialAdOverlay(
                         ) {
                             Text(
                                 text = if (canClose) {
-                                    stringResource(R.string.fallback_ad_continue_episode)
+                                    "${stringResource(R.string.fallback_ad_continue_episode)} (${autoCloseSecondsRemaining}s)"
                                 } else {
                                     stringResource(R.string.fallback_ad_countdown, secondsRemaining)
                                 },

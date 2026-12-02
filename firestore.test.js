@@ -617,6 +617,30 @@ test("Cloud Profiles enforce strict per-user ownership, schema bounds, and immut
     })
   );
 
+  // Owner can set a valid SHA-256 pinHash, update/clear it, and invalid pinHash values are rejected
+  const validSha256 = "a".repeat(64);
+  await assertSucceeds(
+    aliceProfiles.doc("p_1234abcd").update({
+      pinHash: validSha256,
+      updatedAtMillis: 1700000105000,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+  await assertSucceeds(
+    aliceProfiles.doc("p_1234abcd").update({
+      pinHash: "",
+      updatedAtMillis: 1700000110000,
+      updatedAt: new Date(Date.now() - 120),
+    })
+  );
+  await assertFails(
+    aliceProfiles.doc("p_1234abcd").update({
+      pinHash: "1234",
+      updatedAtMillis: 1700000115000,
+      updatedAt: new Date(Date.now() - 110),
+    })
+  );
+
   // Owner can delete custom profile
   await assertSucceeds(aliceProfiles.doc("p_1234abcd").delete());
 });

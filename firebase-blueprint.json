@@ -204,6 +204,7 @@
         "profileId": { "type": "string" },
         "name": { "type": "string" },
         "avatarKey": { "type": "string" },
+        "pinHash": { "type": "string" },
         "preferredProviderId": {
           "type": "string",
           "enum": ["jkanime", "latanime"]

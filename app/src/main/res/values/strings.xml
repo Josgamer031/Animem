@@ -38,7 +38,6 @@
     <string name="cd_fullscreen">Pantalla completa</string>
     <string name="cd_app_avatar">Avatar de KitsuneStream</string>
     <string name="cd_favorite">Favorito</string>
-    <string name="cd_share">Compartir</string>
     <string name="nav_schedule">Calendario</string>
     <string name="schedule_title">Calendario semanal</string>
     <string name="schedule_empty_title">Sin estrenos este día</string>
@@ -56,7 +55,7 @@
     <string name="launch_tap_hint">Toca la pantalla para continuar</string>
     <string name="launch_manage_profiles">Administrar</string>
     <string name="launch_done">Listo</string>
-    <string name="launch_manage_hint">Toca un perfil para editar su nombre o avatar</string>
+    <string name="launch_manage_hint">Toca un perfil para editar su nombre, icono o PIN</string>
     <string name="launch_enter_as">Entrar como %1$s</string>
     <string name="my_list_title">Mi Lista</string>
     <string name="my_list_add">Añadir a Mi Lista</string>
@@ -142,8 +141,6 @@
     <string name="comments_save">Guardar</string>
     <string name="comments_cancel">Cancelar</string>
     <string name="comments_delete_confirm">Eliminar</string>
-    <string name="share_anime_chooser">Compartir anime</string>
-    <string name="share_episode_chooser">Compartir episodio</string>
     <string name="player_quality_auto">Auto</string>
     <string name="player_quality_title">Calidad de video</string>
     <string name="player_hold_speed_boost">2.0x · Acelerando</string>
@@ -278,5 +275,24 @@
     <string name="paypal_restore_dialog_hint">ID de pedido PayPal</string>
     <string name="paypal_active_order_info">Activado con PayPal · Pedido: %1$s</string>
     <string name="google_play_pay_cta">Google Play</string>
+    <string name="profile_import_photo">Importar icono</string>
+    <string name="profile_change_photo">Cambiar foto</string>
+    <string name="profile_reset_photo">Usar avatar</string>
+    <string name="profile_import_error">No se pudo importar la imagen seleccionada.</string>
+    <string name="profile_custom_icon_badge">Icono propio</string>
+    <string name="profile_pin_section_title">PIN de acceso (4 dígitos)</string>
+    <string name="profile_pin_section_desc">Solicita un código de 4 números al entrar, editar o eliminar este perfil.</string>
+    <string name="profile_pin_active_badge">PIN activo</string>
+    <string name="profile_pin_change_action">Cambiar PIN</string>
+    <string name="profile_pin_new_label">Nuevo PIN (4 números)</string>
+    <string name="profile_pin_invalid_hint">Ingresa exactamente 4 dígitos numéricos</string>
+    <string name="profile_pin_prompt_enter">Ingresa el PIN de 4 dígitos para entrar</string>
+    <string name="profile_pin_prompt_edit">Ingresa el PIN actual para editar</string>
+    <string name="profile_pin_prompt_delete">Ingresa el PIN actual para eliminar</string>
+    <string name="profile_pin_wrong">PIN incorrecto. Inténtalo de nuevo.</string>
+    <string name="profile_pin_clear">Limpiar</string>
+    <string name="profile_pin_backspace">Borrar dígito</string>
+    <string name="profile_locked_badge">Protegido</string>
+    <string name="profile_count_badge">%1$d perfiles</string>
 </resources>
 

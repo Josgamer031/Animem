@@ -116,7 +116,6 @@ import com.example.ui.components.SlidingPillTabBar
 import com.example.ui.components.SlidingTabItem
 import com.example.ui.components.StaggeredReveal
 import com.example.ui.components.posterSharedKey
-import com.example.ui.components.profileAvatarDrawable
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.viewmodel.HistoryViewModel
 import kotlinx.coroutines.launch
@@ -285,10 +284,10 @@ fun HistoryScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Image(
-                        painter = painterResource(id = profileAvatarDrawable(activeProfile.avatarKey)),
+                    com.example.ui.components.ProfileAvatarImage(
+                        avatarKey = activeProfile.avatarKey,
+                        customAvatarPath = activeProfile.customAvatarPath,
                         contentDescription = activeProfile.name,
-                        contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)

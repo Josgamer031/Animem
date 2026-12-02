@@ -1,10 +1,12 @@
 package com.example.ads
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
+import android.net.Network
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -19,6 +21,7 @@ import com.unity3d.ads.UnityAdsShowOptions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -69,19 +72,31 @@ class InterstitialAdManager(private val appContext: Context) {
     private val initialized = AtomicBoolean(false)
     private val isLoading = AtomicBoolean(false)
     private val shouldPreloadAfterInit = AtomicBoolean(false)
+    private val networkCallbackRegistered = AtomicBoolean(false)
+    private val activityObserverRegistered = AtomicBoolean(false)
     private val loadGeneration = AtomicInteger(0)
-    private val autoRetryCount = AtomicInteger(0)
+    private val retryAttempt = AtomicInteger(0)
     private var initStartedAtMs: Long = 0L
     private var showWatchdogRunnable: Runnable? = null
     private var pendingPreloadRunnable: Runnable? = null
     private var activeUnityShowCancelCallback: (() -> Unit)? = null
     private var unityShowRequestedAtMs: Long = 0L
+    @Volatile
+    private var unityAdActivityRef: WeakReference<Activity>? = null
+
+    internal var unityShowLauncher: (Activity, String, UnityAdsShowOptions, IUnityAdsShowListener) -> Unit =
+        { activity, placementId, options, listener ->
+            UnityAds.show(activity, placementId, options, listener)
+        }
 
     @Volatile
     private var hasLoadedPlacement: Boolean = false
 
     @Volatile
     private var isUnityActivityShowing: Boolean = false
+
+    @Volatile
+    private var hasUnityShowStarted: Boolean = false
 
     private val _isAdReady = MutableStateFlow(false)
     val isAdReady: StateFlow<Boolean> = _isAdReady.asStateFlow()
@@ -106,14 +121,54 @@ class InterstitialAdManager(private val appContext: Context) {
         appContext.getString(R.string.unity_ads_placement_id).ifBlank { DEFAULT_UNITY_PLACEMENT_ID }
     }.getOrDefault(DEFAULT_UNITY_PLACEMENT_ID)
 
-    fun hasInternetConnection(): Boolean {
-        return runCatching {
+    private fun registerNetworkObserverIfNeeded() {
+        if (!networkCallbackRegistered.compareAndSet(false, true)) return
+        runCatching {
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return@runCatching true
-            val network = cm.activeNetwork ?: return@runCatching false
-            val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        }.getOrDefault(true)
+                ?: return
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    // When the user changes Wi-Fi, toggles mobile data, or enables a VPN/DNS, retry automatically
+                    if (!_isAdFree.value && !hasLoadedPlacement && !isLoading.get() && _adStatus.value is InterstitialAdStatus.Failed) {
+                        preload(forceResetRetries = true)
+                    }
+                }
+            })
+        }
+    }
+
+    private fun registerUnityActivityObserverIfNeeded() {
+        if (!activityObserverRegistered.compareAndSet(false, true)) return
+        val app = appContext.applicationContext as? Application ?: return
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                trackIfUnityAdActivity(activity)
+            }
+
+            override fun onActivityStarted(activity: Activity) {
+                trackIfUnityAdActivity(activity)
+            }
+
+            override fun onActivityResumed(activity: Activity) {
+                trackIfUnityAdActivity(activity)
+            }
+
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+            override fun onActivityDestroyed(activity: Activity) {
+                if (unityAdActivityRef?.get() === activity) {
+                    unityAdActivityRef = null
+                }
+            }
+        })
+    }
+
+    private fun trackIfUnityAdActivity(activity: Activity) {
+        if (activity.javaClass.name.startsWith("com.unity3d.")) {
+            unityAdActivityRef = WeakReference(activity)
+        }
     }
 
     fun setAdFree(adFree: Boolean) {
@@ -126,6 +181,7 @@ class InterstitialAdManager(private val appContext: Context) {
                 loadGeneration.incrementAndGet()
                 hasLoadedPlacement = false
                 isUnityActivityShowing = false
+                hasUnityShowStarted = false
                 activeUnityShowCancelCallback = null
                 isLoading.set(false)
                 _isAdReady.value = false
@@ -137,11 +193,13 @@ class InterstitialAdManager(private val appContext: Context) {
     }
 
     /**
-     * Initializes the Unity Ads SDK and optionally preloads the interstitial immediately
-     * when initialization finishes so the ad is ready as soon as the user enters the app.
+     * Initializes the Unity Ads SDK without blocking on network-type checks, and optionally
+     * preloads immediately when initialization completes.
      */
     fun initializeSdkOnly(preloadWhenReady: Boolean = false) {
         if (_isAdFree.value) return
+        registerNetworkObserverIfNeeded()
+        registerUnityActivityObserverIfNeeded()
         if (preloadWhenReady) {
             shouldPreloadAfterInit.set(true)
         }
@@ -161,6 +219,7 @@ class InterstitialAdManager(private val appContext: Context) {
                 if (_isAdFree.value) return@runOnMain
                 runCatching {
                     com.example.WebViewCacheSanitizer.prepare(appContext)
+                    UnityAdsNetworkConfigurator.installSecureDohDns(context = appContext)
                     UnityAds.initialize(
                         appContext,
                         gameId(),
@@ -210,7 +269,7 @@ class InterstitialAdManager(private val appContext: Context) {
     fun initializeAndPreload() {
         if (_isAdFree.value) return
         shouldPreloadAfterInit.set(true)
-        autoRetryCount.set(0)
+        retryAttempt.set(0)
         if (initialized.get() || runCatching { UnityAds.isInitialized }.getOrDefault(false)) {
             initialized.set(true)
             preload(forceResetRetries = true)
@@ -221,8 +280,9 @@ class InterstitialAdManager(private val appContext: Context) {
 
     fun preload(preferredContext: Context? = null, forceResetRetries: Boolean = false) {
         if (_isAdFree.value) return
+        registerNetworkObserverIfNeeded()
         if (forceResetRetries) {
-            autoRetryCount.set(0)
+            retryAttempt.set(0)
         }
         shouldPreloadAfterInit.set(true)
         runOnMain {
@@ -230,15 +290,6 @@ class InterstitialAdManager(private val appContext: Context) {
             if (hasLoadedPlacement) {
                 _isAdReady.value = true
                 _adStatus.value = InterstitialAdStatus.Ready
-                return@runOnMain
-            }
-            if (!hasInternetConnection()) {
-                isLoading.set(false)
-                _isAdReady.value = false
-                _adStatus.value = InterstitialAdStatus.Failed(
-                    code = CODE_NO_NETWORK,
-                    message = "Sin conexión a internet; usando anuncio de respaldo sin consumo de datos."
-                )
                 return@runOnMain
             }
             if (!initStarted.get()) {
@@ -252,7 +303,7 @@ class InterstitialAdManager(private val appContext: Context) {
             val waitedLongEnough = System.currentTimeMillis() - initStartedAtMs > INIT_WAIT_MAX_MS
             if (!sdkInitialized && !waitedLongEnough) {
                 _adStatus.value = InterstitialAdStatus.Loading
-                scheduleDelayedPreload(preferredContext, delayMs = 900L)
+                scheduleDelayedPreload(preferredContext, delayMs = 800L)
                 return@runOnMain
             }
             if (isLoading.get()) return@runOnMain
@@ -274,7 +325,7 @@ class InterstitialAdManager(private val appContext: Context) {
                                 return
                             }
                             android.util.Log.d(TAG, "Unity interstitial ready: $placementId")
-                            autoRetryCount.set(0)
+                            retryAttempt.set(0)
                             hasLoadedPlacement = true
                             _isAdReady.value = true
                             _adStatus.value = InterstitialAdStatus.Ready
@@ -297,18 +348,14 @@ class InterstitialAdManager(private val appContext: Context) {
                             hasLoadedPlacement = false
                             _isAdReady.value = false
                             isLoading.set(false)
-                            // At most 1 automatic quiet retry after transient cold-start failures to avoid draining mobile data
-                            if (autoRetryCount.incrementAndGet() <= MAX_AUTO_RETRIES &&
-                                hasInternetConnection() &&
-                                !_isAdFree.value
-                            ) {
-                                _adStatus.value = InterstitialAdStatus.Loading
-                                scheduleDelayedPreload(preferredContext, delayMs = 3_500L)
-                            } else {
-                                _adStatus.value = InterstitialAdStatus.Failed(
-                                    code = error?.ordinal ?: -2,
-                                    message = message ?: error?.name ?: "Error al cargar Unity Ads"
-                                )
+                            val detail = message?.takeIf { it.isNotBlank() } ?: error?.name ?: "Error al cargar Unity Ads"
+                            _adStatus.value = InterstitialAdStatus.Failed(
+                                code = error?.ordinal ?: -2,
+                                message = detail
+                            )
+                            val attempt = retryAttempt.incrementAndGet()
+                            if (attempt <= RETRY_BACKOFF_MS.size && !_isAdFree.value) {
+                                scheduleDelayedPreload(preferredContext, delayMs = RETRY_BACKOFF_MS[attempt - 1])
                             }
                         }
                     }
@@ -371,10 +418,12 @@ class InterstitialAdManager(private val appContext: Context) {
             return false
         }
 
+        registerUnityActivityObserverIfNeeded()
         hasLoadedPlacement = false
         _isAdReady.value = false
         _isAdShowing.value = true
         isUnityActivityShowing = true
+        hasUnityShowStarted = false
         unityShowRequestedAtMs = System.currentTimeMillis()
 
         val callbackInvoked = AtomicBoolean(false)
@@ -383,12 +432,14 @@ class InterstitialAdManager(private val appContext: Context) {
                 cancelShowWatchdog()
                 activeUnityShowCancelCallback = null
                 isUnityActivityShowing = false
+                hasUnityShowStarted = false
                 _isAdShowing.value = false
                 if (rescueToForeground) {
+                    closeActiveUnityAdActivity()
                     bringHostActivityToFront()
                 }
                 onCompleted()
-                if (preloadNext && !_isAdFree.value && hasInternetConnection()) {
+                if (preloadNext && !_isAdFree.value) {
                     preload(forceResetRetries = true)
                 }
             }
@@ -397,11 +448,11 @@ class InterstitialAdManager(private val appContext: Context) {
         activeUnityShowCancelCallback = {
             _adStatus.value = InterstitialAdStatus.Failed(
                 code = CODE_SHOW_TIMEOUT,
-                message = "Unity Ads tardó demasiado en responder por la red."
+                message = "El anuncio se cerró automáticamente tras 15 s."
             )
             finishAdFlow(rescueToForeground = true, preloadNext = false)
         }
-        scheduleShowWatchdog()
+        scheduleShowWatchdog(START_TIMEOUT_MS)
 
         val unitId = placementId()
         runOnMain {
@@ -410,7 +461,7 @@ class InterstitialAdManager(private val appContext: Context) {
                 return@runOnMain
             }
             runCatching {
-                UnityAds.show(
+                unityShowLauncher(
                     activity,
                     unitId,
                     UnityAdsShowOptions(),
@@ -428,13 +479,18 @@ class InterstitialAdManager(private val appContext: Context) {
                                 code = error?.ordinal ?: -3,
                                 message = message ?: error?.name ?: "No se pudo mostrar el anuncio"
                             )
-                            finishAdFlow(preloadNext = false)
+                            finishAdFlow(preloadNext = true)
                         }
 
                         override fun onUnityAdsShowStart(placementId: String?) {
                             android.util.Log.d(TAG, "Unity interstitial started: $placementId")
+                            hasUnityShowStarted = true
                             hasLoadedPlacement = false
                             _isAdReady.value = false
+                            // Hard cap at 15s total from show request so stuck ads auto-close promptly
+                            val elapsedMs = (System.currentTimeMillis() - unityShowRequestedAtMs).coerceAtLeast(0L)
+                            val remainingMs = (ACTIVE_SHOW_TIMEOUT_MS - elapsedMs).coerceAtLeast(500L)
+                            scheduleShowWatchdog(remainingMs)
                         }
 
                         override fun onUnityAdsShowClick(placementId: String?) {
@@ -452,7 +508,7 @@ class InterstitialAdManager(private val appContext: Context) {
                 )
             }.onFailure { err ->
                 android.util.Log.w(TAG, "UnityAds.show threw: ${err.message}")
-                finishAdFlow(preloadNext = false)
+                finishAdFlow(preloadNext = true)
             }
         }
         return true
@@ -470,16 +526,21 @@ class InterstitialAdManager(private val appContext: Context) {
         if (hasLoadedPlacement) {
             return showIfReady(activity, onCompleted)
         }
-        if (!hasInternetConnection() || _adStatus.value is InterstitialAdStatus.Failed) {
-            return showFallbackNow()
+        if (_adStatus.value is InterstitialAdStatus.Failed) {
+            // Show fallback for this episode, and also retry Unity Ads in the background for next time
+            val shown = showFallbackNow(keepPendingLoad = true)
+            preload(preferredContext = activity, forceResetRetries = true)
+            return shown
         }
         preload(preferredContext = activity)
         return false
     }
 
-    fun showFallbackNow(): Boolean {
+    fun showFallbackNow(keepPendingLoad: Boolean = false): Boolean {
         if (_isAdFree.value || _isAdShowing.value) return false
-        cancelPendingLoad()
+        if (!keepPendingLoad) {
+            cancelPendingLoad()
+        }
         _isAdShowing.value = true
         _showFallbackAd.value = true
         return true
@@ -488,7 +549,7 @@ class InterstitialAdManager(private val appContext: Context) {
     fun dismissFallbackAd() {
         _showFallbackAd.value = false
         _isAdShowing.value = false
-        if (!_isAdFree.value && !hasLoadedPlacement && hasInternetConnection()) {
+        if (!_isAdFree.value && !hasLoadedPlacement && !isLoading.get()) {
             preload(forceResetRetries = true)
         }
     }
@@ -504,30 +565,42 @@ class InterstitialAdManager(private val appContext: Context) {
             android.util.Log.w(TAG, "Host resumed while Unity ad was marked showing; recovering playback state")
             cancelShowWatchdog()
             isUnityActivityShowing = false
+            hasUnityShowStarted = false
             activeUnityShowCancelCallback = null
             _isAdShowing.value = false
         }
+        if (!_isAdFree.value && !hasLoadedPlacement && !isLoading.get() && _adStatus.value is InterstitialAdStatus.Failed) {
+            preload(forceResetRetries = true)
+        }
     }
 
-    private fun scheduleShowWatchdog() {
+    private fun scheduleShowWatchdog(timeoutMs: Long) {
         cancelShowWatchdog()
         val runnable = Runnable {
             showWatchdogRunnable = null
             if (isUnityActivityShowing) {
                 android.util.Log.w(
                     TAG,
-                    "Unity ad exceeded ${SHOW_TIMEOUT_MS}ms without completing (likely stalled progress bar); rescuing user back to player."
+                    "Unity ad exceeded ${timeoutMs}ms without completing; rescuing user back to player."
                 )
                 activeUnityShowCancelCallback?.invoke()
             }
         }
         showWatchdogRunnable = runnable
-        mainHandler.postDelayed(runnable, SHOW_TIMEOUT_MS)
+        mainHandler.postDelayed(runnable, timeoutMs)
     }
 
     private fun cancelShowWatchdog() {
         showWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
         showWatchdogRunnable = null
+    }
+
+    private fun closeActiveUnityAdActivity() {
+        val adActivity = unityAdActivityRef?.get()
+        unityAdActivityRef = null
+        if (adActivity != null && !adActivity.isFinishing && !adActivity.isDestroyed) {
+            runCatching { adActivity.finish() }
+        }
     }
 
     private fun bringHostActivityToFront() {
@@ -551,15 +624,24 @@ class InterstitialAdManager(private val appContext: Context) {
         }
     }
 
+    internal fun setHasLoadedPlacementForTest(loaded: Boolean) {
+        hasLoadedPlacement = loaded
+        _isAdReady.value = loaded
+    }
+
+    internal fun trackUnityAdActivityForTest(activity: Activity) {
+        unityAdActivityRef = WeakReference(activity)
+    }
+
     companion object {
         private const val TAG = "KitsuneUnityAds"
         const val DEFAULT_UNITY_GAME_ID = "800458776"
         const val DEFAULT_UNITY_PLACEMENT_ID = "BP_Interstitial_Android"
         const val UNITY_TEST_MODE = false
-        const val MAX_AUTO_RETRIES = 1
-        const val INIT_WAIT_MAX_MS = 4_000L
-        const val SHOW_TIMEOUT_MS = 28_000L
-        private const val CODE_NO_NETWORK = -10
+        const val INIT_WAIT_MAX_MS = 8_000L
+        const val START_TIMEOUT_MS = 12_000L
+        const val ACTIVE_SHOW_TIMEOUT_MS = 15_000L
+        private val RETRY_BACKOFF_MS = longArrayOf(4_000L, 10_000L, 25_000L)
         private const val CODE_SHOW_TIMEOUT = -11
     }
 }

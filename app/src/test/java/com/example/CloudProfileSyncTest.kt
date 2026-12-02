@@ -112,4 +112,77 @@ class CloudProfileSyncTest {
         assertEquals("mecha", merged[1].avatarKey)
         assertEquals("p_local1", merged[2].id)
     }
+
+    @Test
+    fun `ProfilePinHelper hashes and verifies 4-digit PINs safely`() {
+        val hash = com.example.data.ProfilePinHelper.hashPin("p_1234", "2580")
+        assertEquals(64, hash.length)
+        org.junit.Assert.assertTrue(com.example.data.ProfilePinHelper.isValidPinHash(hash))
+        org.junit.Assert.assertFalse(com.example.data.ProfilePinHelper.isValidPin("123"))
+        org.junit.Assert.assertFalse(com.example.data.ProfilePinHelper.isValidPin("12ab"))
+
+        val profile = UserProfile(
+            id = "p_1234",
+            name = "Kenji",
+            avatarKey = "shinobi",
+            pinHash = hash
+        )
+        org.junit.Assert.assertTrue(profile.hasPin)
+        org.junit.Assert.assertTrue(com.example.data.ProfilePinHelper.verifyPin(profile, "2580"))
+        org.junit.Assert.assertFalse(com.example.data.ProfilePinHelper.verifyPin(profile, "0000"))
+
+        val samePinOtherProfile = UserProfile(
+            id = "p_9999",
+            name = "Sakura",
+            avatarKey = "mage",
+            pinHash = com.example.data.ProfilePinHelper.hashPin("p_9999", "2580")
+        )
+        org.junit.Assert.assertNotEquals(profile.pinHash, samePinOtherProfile.pinHash)
+    }
+
+    @Test
+    fun `CloudProfileDoc validates pinHash and mergeProfiles preserves local customAvatarPath`() {
+        val validHash = com.example.data.ProfilePinHelper.hashPin("p_abc", "4321")
+        val withValidPin = CloudProfileDoc(
+            id = "p_abc",
+            userId = "u_1",
+            profileId = "p_abc",
+            name = "Aoi",
+            avatarKey = "neko",
+            pinHash = validHash,
+            createdAtMillis = 100L,
+            updatedAtMillis = 5000L
+        ).toDomain()
+        assertNotNull(withValidPin)
+        assertEquals(validHash, withValidPin!!.pinHash)
+
+        val withCorruptPin = CloudProfileDoc(
+            id = "p_abc",
+            userId = "u_1",
+            profileId = "p_abc",
+            name = "Aoi",
+            avatarKey = "neko",
+            pinHash = "not-a-sha256-hash",
+            createdAtMillis = 100L,
+            updatedAtMillis = 5000L
+        ).toDomain()
+        assertNotNull(withCorruptPin)
+        assertEquals("", withCorruptPin!!.pinHash)
+
+        val local = UserProfile(
+            id = "p_abc",
+            name = "Aoi",
+            avatarKey = "neko",
+            customAvatarPath = "/data/user/0/app/files/profile_avatars/p_abc_1.jpg",
+            createdAtMillis = 100L,
+            updatedAtMillis = 2000L
+        )
+        val merged = ProfileStore.mergeProfiles(
+            localProfiles = listOf(local),
+            cloudProfiles = listOf(withValidPin)
+        )
+        assertEquals(1, merged.size)
+        assertEquals(validHash, merged[0].pinHash)
+        assertEquals(local.customAvatarPath, merged[0].customAvatarPath)
+    }
 }
