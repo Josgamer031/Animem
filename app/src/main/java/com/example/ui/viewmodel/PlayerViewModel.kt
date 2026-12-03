@@ -128,6 +128,8 @@ class PlayerViewModel(
     private val sniffAttemptedServers = mutableSetOf<String>()
     private val failedServers = mutableSetOf<String>()
     private var lastCountedAdEpisodeKey: String? = null
+    @Volatile
+    private var activeEpisodeEnteredAtMs: Long = System.currentTimeMillis()
 
     init {
         loadEpisode(initialEpisodeNumber, initialEpisodeUrl)
@@ -197,6 +199,8 @@ class PlayerViewModel(
 
     fun loadEpisode(episodeNumber: Int, explicitEpisodeUrl: String = "") {
         if (episodeNumber < 1) return
+        val enteredAt = System.currentTimeMillis()
+        activeEpisodeEnteredAtMs = enteredAt
         loadJob?.cancel()
         resolveJob?.cancel()
         allCandidateServers = emptyList()
@@ -224,6 +228,23 @@ class PlayerViewModel(
                 }
 
             val knownHasNext = _uiState.value.episodes.any { it.number > episodeNumber }
+
+            // Record the selected episode in watch history immediately so episode switches inside ExoPlayer always persist
+            val initialTitle = _uiState.value.animeTitle.ifBlank { savedEntry?.animeTitle.orEmpty() }
+            val initialCover = _uiState.value.coverUrl.ifBlank { savedEntry?.coverUrl.orEmpty() }
+            repository.saveWatchProgress(
+                WatchHistoryEntry(
+                    animeSlug = slug,
+                    animeTitle = initialTitle,
+                    coverUrl = initialCover,
+                    episodeNumber = episodeNumber,
+                    positionMs = savedEntry?.positionMs ?: 0L,
+                    durationMs = savedEntry?.durationMs ?: 0L,
+                    updatedAtMillis = enteredAt,
+                    providerId = provider.id,
+                    episodeUrl = resolvedEpUrl.ifBlank { savedEntry?.episodeUrl.orEmpty() }
+                )
+            )
 
             // Play from cached SimpleCache offline download immediately if completed
             val offlineDownload = repository.offlineDownloadManager
@@ -542,20 +563,35 @@ class PlayerViewModel(
         }
     }
 
-    fun saveWatchProgress(positionMs: Long, durationMs: Long) {
+    fun saveWatchProgress(
+        episodeNumber: Int,
+        positionMs: Long,
+        durationMs: Long,
+        episodeUrl: String = ""
+    ) {
         val state = _uiState.value
+        val isCurrentEpisode = state.episodeNumber == episodeNumber
+        val safeUpdatedAt = if (isCurrentEpisode) {
+            System.currentTimeMillis()
+        } else {
+            // Preserve ordering so late dispose saves for the outgoing episode don't jump ahead of the newly opened episode
+            minOf(System.currentTimeMillis(), activeEpisodeEnteredAtMs - 1L).coerceAtLeast(0L)
+        }
+        val finalEpisodeUrl = episodeUrl.ifBlank {
+            if (isCurrentEpisode) state.episodeUrl else ""
+        }
         viewModelScope.launch {
             repository.saveWatchProgress(
                 WatchHistoryEntry(
                     animeSlug = state.slug,
                     animeTitle = state.animeTitle,
                     coverUrl = state.coverUrl,
-                    episodeNumber = state.episodeNumber,
+                    episodeNumber = episodeNumber,
                     positionMs = positionMs.coerceAtLeast(0L),
                     durationMs = durationMs.coerceAtLeast(0L),
-                    updatedAtMillis = System.currentTimeMillis(),
+                    updatedAtMillis = safeUpdatedAt,
                     providerId = state.provider.id,
-                    episodeUrl = state.episodeUrl
+                    episodeUrl = finalEpisodeUrl
                 )
             )
         }

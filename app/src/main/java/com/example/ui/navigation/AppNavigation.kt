@@ -239,6 +239,7 @@ fun KitsuneApp(
     LaunchedEffect(prefs.premiereAlertsEnabled, prefs.followedPremiereAnimes) {
         if (prefs.premiereAlertsEnabled || prefs.followedPremiereAnimes.isNotEmpty()) {
             PremiereAlertScheduler.schedulePeriodic(appContext)
+            repository.syncPremiereScheduleAlerts(fetchIfMissing = true)
         } else {
             PremiereAlertScheduler.cancelPeriodic(appContext)
         }
@@ -402,6 +403,15 @@ private fun KitsuneMainShell(
     } ?: true
 
     fun navigateTopLevel(target: Any) {
+        val alreadyHere = when (target) {
+            is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
+            is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
+            is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
+            is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
+            is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
+            else -> false
+        }
+        if (alreadyHere) return
         navController.navigate(target) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true

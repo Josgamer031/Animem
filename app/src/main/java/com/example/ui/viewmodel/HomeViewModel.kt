@@ -84,8 +84,16 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
             entries.filter { it.providerId == provider.id }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private val scrollPositionsByProvider = mutableMapOf<AnimeProvider, Pair<Int, Int>>()
     private var loadJob: Job? = null
     private var supplementaryJob: Job? = null
+
+    fun getScrollPosition(provider: AnimeProvider): Pair<Int, Int> =
+        scrollPositionsByProvider[provider] ?: (0 to 0)
+
+    fun saveScrollPosition(provider: AnimeProvider, index: Int, offset: Int) {
+        scrollPositionsByProvider[provider] = index to offset
+    }
 
     init {
         viewModelScope.launch {

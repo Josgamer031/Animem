@@ -99,6 +99,7 @@ data class CloudProfileDoc(
     val name: String = "",
     val avatarKey: String = "kitsune",
     val pinHash: String = "",
+    val customAvatarData: String = "",
     val preferredProviderId: String = AnimeProvider.JKANIME.id,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L,
@@ -113,6 +114,9 @@ data class CloudProfileDoc(
         val safePinHash = pinHash.trim().take(128)
             .takeIf { ProfilePinHelper.isValidPinHash(it) }
             .orEmpty()
+        val safeCustomAvatarData = customAvatarData.trim()
+            .takeIf { ProfileAvatarStorage.isValidCloudAvatarData(it) }
+            .orEmpty()
         return UserProfile(
             id = resolvedId.take(64),
             name = name.trim().take(24),
@@ -124,7 +128,8 @@ data class CloudProfileDoc(
             },
             createdAtMillis = safeCreated,
             updatedAtMillis = safeUpdated,
-            pinHash = safePinHash
+            pinHash = safePinHash,
+            customAvatarData = safeCustomAvatarData
         )
     }
 }
@@ -238,7 +243,18 @@ class CloudSyncRepository(context: Context) {
                     val normalizedLocal = if (local.id == docId) local else local.copy(id = docId)
                     mergedProfilesMap[docId] = normalizedLocal
                     profilesToPush += docId to normalizedLocal
-                } else if (local.customAvatarPath.isNotBlank() && cloud.avatarKey == local.avatarKey) {
+                } else if (local.customAvatarData.isNotBlank() && cloud.customAvatarData.isBlank() && cloud.avatarKey == local.avatarKey) {
+                    val enriched = cloud.copy(
+                        customAvatarPath = local.customAvatarPath,
+                        customAvatarData = local.customAvatarData
+                    )
+                    mergedProfilesMap[docId] = enriched
+                    profilesToPush += docId to enriched
+                } else if (
+                    local.customAvatarPath.isNotBlank() &&
+                    cloud.avatarKey == local.avatarKey &&
+                    (cloud.customAvatarData.isBlank() || cloud.customAvatarData == local.customAvatarData)
+                ) {
                     mergedProfilesMap[docId] = cloud.copy(customAvatarPath = local.customAvatarPath)
                 }
             }
@@ -509,6 +525,9 @@ class CloudSyncRepository(context: Context) {
         val cleanPinHash = profile.pinHash.trim().take(128)
             .takeIf { ProfilePinHelper.isValidPinHash(it) }
             .orEmpty()
+        val cleanCustomAvatarData = profile.customAvatarData.trim()
+            .takeIf { ProfileAvatarStorage.isValidCloudAvatarData(it) }
+            .orEmpty()
         val safeCreatedAtMillis = profile.createdAtMillis.coerceAtLeast(0L)
         val safeUpdatedAtMillis = profile.updatedAtMillis.coerceAtLeast(safeCreatedAtMillis)
         val ref = profilesCol(userId).document(docId)
@@ -519,6 +538,7 @@ class CloudSyncRepository(context: Context) {
                 "name" to cleanName,
                 "avatarKey" to cleanAvatar,
                 "pinHash" to cleanPinHash,
+                "customAvatarData" to cleanCustomAvatarData,
                 "preferredProviderId" to validProvider,
                 "createdAtMillis" to safeCreatedAtMillis,
                 "updatedAtMillis" to safeUpdatedAtMillis,
@@ -531,6 +551,7 @@ class CloudSyncRepository(context: Context) {
                 "name" to cleanName,
                 "avatarKey" to cleanAvatar,
                 "pinHash" to cleanPinHash,
+                "customAvatarData" to cleanCustomAvatarData,
                 "preferredProviderId" to validProvider,
                 "updatedAtMillis" to safeUpdatedAtMillis,
                 "updatedAt" to FieldValue.serverTimestamp()

@@ -34,6 +34,7 @@ class UserPreferencesStore(private val context: Context) {
     private val followedPremiereAnimesKey = stringPreferencesKey("followed_premiere_animes")
     private val seenCommunityPostRepliesKey = stringPreferencesKey("seen_community_post_replies")
     private val hasSeenAdFreeWelcomeKey = booleanPreferencesKey("has_seen_ad_free_welcome")
+    private val recentSearchesByProfileKey = stringPreferencesKey("recent_searches_by_profile")
 
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
         val rawTheme = prefs[colorThemeKey]
@@ -54,7 +55,8 @@ class UserPreferencesStore(private val context: Context) {
             downloadsWifiOnly = prefs[downloadsWifiOnlyKey] ?: false,
             hasSeenAdFreeWelcome = prefs[hasSeenAdFreeWelcomeKey] ?: false,
             followedPremiereAnimes = decodeStringList(prefs[followedPremiereAnimesKey]),
-            seenCommunityPostReplies = decodeStringIntMap(prefs[seenCommunityPostRepliesKey])
+            seenCommunityPostReplies = decodeStringIntMap(prefs[seenCommunityPostRepliesKey]),
+            recentSearchesByProfile = decodeStringListMap(prefs[recentSearchesByProfileKey])
         )
     }
 
@@ -200,30 +202,71 @@ class UserPreferencesStore(private val context: Context) {
         }
     }
 
-    suspend fun recordSearchQuery(rawQuery: String) {
+    suspend fun recordSearchQuery(
+        rawQuery: String,
+        profileId: String = ProfileStore.DEFAULT_PROFILE_ID
+    ) {
         val cleaned = rawQuery.trim()
         if (cleaned.length < 2) return
+        val cleanProfileId = profileId.trim().ifBlank { ProfileStore.DEFAULT_PROFILE_ID }
         context.userPrefsDataStore.edit { prefs ->
-            val current = decodeStringList(prefs[recentSearchesKey])
+            val currentMap = decodeStringListMap(prefs[recentSearchesByProfileKey]).toMutableMap()
+            val current = currentMap[cleanProfileId]
+                ?: if (cleanProfileId == ProfileStore.DEFAULT_PROFILE_ID) {
+                    decodeStringList(prefs[recentSearchesKey])
+                } else {
+                    emptyList()
+                }
             val updated = (listOf(cleaned) + current.filterNot {
                 it.equals(cleaned, ignoreCase = true)
             }).take(8)
-            prefs[recentSearchesKey] = KitsuneJson.encodeToString(updated)
+            currentMap[cleanProfileId] = updated
+            prefs[recentSearchesByProfileKey] = KitsuneJson.encodeToString(currentMap)
+            if (cleanProfileId == ProfileStore.DEFAULT_PROFILE_ID) {
+                prefs[recentSearchesKey] = KitsuneJson.encodeToString(updated)
+            }
         }
     }
 
-    suspend fun removeSearchQuery(query: String) {
+    suspend fun removeSearchQuery(
+        query: String,
+        profileId: String = ProfileStore.DEFAULT_PROFILE_ID
+    ) {
+        val cleanProfileId = profileId.trim().ifBlank { ProfileStore.DEFAULT_PROFILE_ID }
         context.userPrefsDataStore.edit { prefs ->
-            val current = decodeStringList(prefs[recentSearchesKey])
+            val currentMap = decodeStringListMap(prefs[recentSearchesByProfileKey]).toMutableMap()
+            val current = currentMap[cleanProfileId]
+                ?: if (cleanProfileId == ProfileStore.DEFAULT_PROFILE_ID) {
+                    decodeStringList(prefs[recentSearchesKey])
+                } else {
+                    emptyList()
+                }
             val updated = current.filterNot { it.equals(query, ignoreCase = true) }
-            prefs[recentSearchesKey] = KitsuneJson.encodeToString(updated)
+            currentMap[cleanProfileId] = updated
+            prefs[recentSearchesByProfileKey] = KitsuneJson.encodeToString(currentMap)
+            if (cleanProfileId == ProfileStore.DEFAULT_PROFILE_ID) {
+                if (updated.isEmpty()) prefs.remove(recentSearchesKey)
+                else prefs[recentSearchesKey] = KitsuneJson.encodeToString(updated)
+            }
         }
     }
 
-    suspend fun clearSearchQueries() {
+    suspend fun clearSearchQueries(
+        profileId: String = ProfileStore.DEFAULT_PROFILE_ID
+    ) {
+        val cleanProfileId = profileId.trim().ifBlank { ProfileStore.DEFAULT_PROFILE_ID }
         context.userPrefsDataStore.edit { prefs ->
-            prefs.remove(recentSearchesKey)
+            val currentMap = decodeStringListMap(prefs[recentSearchesByProfileKey]).toMutableMap()
+            currentMap.remove(cleanProfileId)
+            prefs[recentSearchesByProfileKey] = KitsuneJson.encodeToString(currentMap)
+            if (cleanProfileId == ProfileStore.DEFAULT_PROFILE_ID) {
+                prefs.remove(recentSearchesKey)
+            }
         }
+    }
+
+    suspend fun clearProfileSearchQueries(profileId: String) {
+        clearSearchQueries(profileId)
     }
 
     private fun decodeStringList(raw: String?): List<String> {
@@ -232,6 +275,15 @@ class UserPreferencesStore(private val context: Context) {
             KitsuneJson.decodeFromString<List<String>>(raw)
         } catch (_: Throwable) {
             emptyList()
+        }
+    }
+
+    private fun decodeStringListMap(raw: String?): Map<String, List<String>> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            KitsuneJson.decodeFromString<Map<String, List<String>>>(raw)
+        } catch (_: Throwable) {
+            emptyMap()
         }
     }
 

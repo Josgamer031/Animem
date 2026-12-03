@@ -20,6 +20,16 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class ExampleRobolectricTest {
 
+  @org.junit.Before
+  fun registerStubAdvertisingIdBinder() {
+    val app = ApplicationProvider.getApplicationContext<Context>() as android.app.Application
+    org.robolectric.Shadows.shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(
+      Intent("com.google.android.gms.ads.identifier.service.START").setPackage("com.google.android.gms"),
+      android.content.ComponentName("com.google.android.gms", "GmsAdvertisingIdService"),
+      android.os.Binder()
+    )
+  }
+
   @Test
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
@@ -465,12 +475,12 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `interstitial ad manager auto-closes stuck ad within 15 seconds and finishes tracked ad activity`() {
+  fun `interstitial ad manager auto-closes stuck ad within 20 seconds and finishes tracked ad activity`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val manager = com.example.ads.InterstitialAdManager(context)
-    assertEquals(15_000L, com.example.ads.InterstitialAdManager.ACTIVE_SHOW_TIMEOUT_MS)
+    assertEquals(20_000L, com.example.ads.InterstitialAdManager.ACTIVE_SHOW_TIMEOUT_MS)
 
-    val hostController = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).create().start().resume()
+    val hostController = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).create().start().resume()
     val adActivityController = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).create().start().resume()
     val adActivity = adActivityController.get()
 
@@ -487,14 +497,14 @@ class ExampleRobolectricTest {
     assertTrue(started)
     assertEquals(true, manager.isAdShowing.value)
 
-    // Still showing at 14s
+    // Still showing at 19s
     org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
-      .idleFor(java.time.Duration.ofMillis(14_000L))
+      .idleFor(java.time.Duration.ofMillis(19_000L))
     assertEquals(false, completed)
     assertEquals(true, manager.isAdShowing.value)
     assertEquals(false, adActivity.isFinishing)
 
-    // Auto-closed after 15s
+    // Auto-closed after 20s
     org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
       .idleFor(java.time.Duration.ofMillis(1_500L))
     assertTrue(completed)

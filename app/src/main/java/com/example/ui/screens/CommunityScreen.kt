@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -71,8 +73,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -83,6 +88,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -126,8 +135,10 @@ fun CommunityScreen(
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val selectedTopic by viewModel.selectedTopic.collectAsStateWithLifecycle()
     val onlyActivityFilter by viewModel.onlyActivityFilter.collectAsStateWithLifecycle()
+    val selectedWatchingAnimeKey by viewModel.selectedWatchingAnimeKey.collectAsStateWithLifecycle()
     val unreadActivityPostIds by viewModel.unreadActivityPostIds.collectAsStateWithLifecycle()
     val mentionedPostIds by viewModel.mentionedPostIds.collectAsStateWithLifecycle()
+    val watchingAnimes by viewModel.watchingAnimeFilters.collectAsStateWithLifecycle()
     val animeSuggestions by viewModel.animeSuggestions.collectAsStateWithLifecycle()
     val isSubmittingPost by viewModel.isSubmittingPost.collectAsStateWithLifecycle()
     val submittingReplyPostId by viewModel.submittingReplyPostId.collectAsStateWithLifecycle()
@@ -144,6 +155,7 @@ fun CommunityScreen(
     var composerExpanded by rememberSaveable { mutableStateOf(true) }
     var composerTopic by remember { mutableStateOf(CommunityTopic.RECOMMENDATION) }
     var newPostContent by rememberSaveable { mutableStateOf("") }
+    var composerSpoiler by rememberSaveable { mutableStateOf(false) }
     var customAnimeTitle by rememberSaveable { mutableStateOf("") }
     var selectedSuggestion by remember { mutableStateOf<CommunityAnimeSuggestion?>(null) }
 
@@ -244,8 +256,8 @@ fun CommunityScreen(
                 ) {
                     item {
                         FilterChip(
-                            selected = selectedTopic == null && !onlyActivityFilter,
-                            onClick = { viewModel.selectTopic(null) },
+                            selected = selectedTopic == null && !onlyActivityFilter && selectedWatchingAnimeKey == null,
+                            onClick = { viewModel.clearAllFilters() },
                             label = { Text("Todo") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -295,6 +307,74 @@ fun CommunityScreen(
                             ),
                             modifier = Modifier.testTag("community_filter_${topic.id.lowercase()}")
                         )
+                    }
+                }
+
+                if (watchingAnimes.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(end = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.community_watching_filter_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        items(watchingAnimes, key = { "${it.providerId}:${it.slug}" }) { anime ->
+                            val filterAnimeKey = "${anime.providerId.lowercase()}:${anime.slug.lowercase()}"
+                            val isSelected = selectedWatchingAnimeKey == filterAnimeKey && !onlyActivityFilter
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { viewModel.selectWatchingAnimeFilter(filterAnimeKey) },
+                                leadingIcon = {
+                                    if (anime.coverUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = anime.coverUrl,
+                                            contentDescription = anime.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocalOffer,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = anime.title,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 150.dp)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("community_filter_watching_${anime.slug}")
+                            )
+                        }
                     }
                 }
             }
@@ -453,7 +533,20 @@ fun CommunityScreen(
 
                 is CommunityFeedState.Ready -> {
                     val posts = state.posts
+                    val filterKey = "${selectedTopic?.id.orEmpty()}:$onlyActivityFilter:${selectedWatchingAnimeKey.orEmpty()}"
+                    val savedScroll = remember(filterKey) { viewModel.getFeedScrollPosition() }
+                    val feedListState = remember(filterKey) {
+                        LazyListState(savedScroll.first, savedScroll.second)
+                    }
+                    LaunchedEffect(feedListState, filterKey) {
+                        snapshotFlow {
+                            feedListState.firstVisibleItemIndex to feedListState.firstVisibleItemScrollOffset
+                        }.collect { (idx, off) ->
+                            viewModel.saveFeedScrollPosition(idx, off)
+                        }
+                    }
                     LazyColumn(
+                        state = feedListState,
                         modifier = Modifier
                             .widthIn(max = 720.dp)
                             .fillMaxSize(),
@@ -469,6 +562,8 @@ fun CommunityScreen(
                                     onSelectTopic = { composerTopic = it },
                                     content = newPostContent,
                                     onContentChange = { if (it.length <= 800) newPostContent = it },
+                                    isSpoiler = composerSpoiler,
+                                    onToggleSpoiler = { composerSpoiler = !composerSpoiler },
                                     suggestions = animeSuggestions,
                                     selectedSuggestion = selectedSuggestion,
                                     onSelectSuggestion = { sugg ->
@@ -491,11 +586,13 @@ fun CommunityScreen(
                                         viewModel.createPost(
                                             topic = composerTopic,
                                             content = newPostContent,
+                                            spoiler = composerSpoiler,
                                             animeSlug = finalSlug,
                                             animeTitle = finalTitle,
                                             providerId = finalProvider,
                                             onSuccess = {
                                                 newPostContent = ""
+                                                composerSpoiler = false
                                                 customAnimeTitle = ""
                                                 selectedSuggestion = null
                                             }
@@ -507,6 +604,11 @@ fun CommunityScreen(
 
                         if (posts.isEmpty()) {
                             item(key = "community_empty") {
+                                val activeWatchingTitle = selectedWatchingAnimeKey?.let { key ->
+                                    watchingAnimes.firstOrNull {
+                                        "${it.providerId.lowercase()}:${it.slug.lowercase()}" == key
+                                    }?.title
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(20.dp),
                                     color = MaterialTheme.colorScheme.surface,
@@ -525,15 +627,25 @@ fun CommunityScreen(
                                             modifier = Modifier.size(34.dp)
                                         )
                                         Text(
-                                            text = if (selectedTopic != null) {
-                                                "No hay publicaciones en ${selectedTopic?.label.orEmpty()} todavía."
-                                            } else {
-                                                stringResource(R.string.community_empty)
+                                            text = when {
+                                                !activeWatchingTitle.isNullOrBlank() ->
+                                                    stringResource(R.string.community_empty_watching_filter, activeWatchingTitle)
+                                                selectedTopic != null ->
+                                                    "No hay publicaciones en ${selectedTopic?.label.orEmpty()} todavía."
+                                                else -> stringResource(R.string.community_empty)
                                             },
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             textAlign = TextAlign.Center
                                         )
+                                        if (selectedTopic != null || selectedWatchingAnimeKey != null || onlyActivityFilter) {
+                                            TextButton(
+                                                onClick = { viewModel.clearAllFilters() },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Text("Ver todas las publicaciones", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -561,8 +673,13 @@ fun CommunityScreen(
                                             viewModel.deletePost(post.id)
                                         },
                                         onToggleReplies = { viewModel.toggleRepliesExpanded(post.id) },
-                                        onSendReply = { text, clearInput ->
-                                            viewModel.sendReply(post.id, text, onSuccess = clearInput)
+                                        onSendReply = { text, isSpoiler, clearInput ->
+                                            viewModel.sendReply(
+                                                postId = post.id,
+                                                text = text,
+                                                spoiler = isSpoiler,
+                                                onSuccess = clearInput
+                                            )
                                         },
                                         onDeleteReply = { replyId ->
                                             viewModel.deleteReply(post.id, replyId)
@@ -696,6 +813,8 @@ private fun CommunityPostComposerCard(
     onSelectTopic: (CommunityTopic) -> Unit,
     content: String,
     onContentChange: (String) -> Unit,
+    isSpoiler: Boolean,
+    onToggleSpoiler: () -> Unit,
     suggestions: List<CommunityAnimeSuggestion>,
     selectedSuggestion: CommunityAnimeSuggestion?,
     onSelectSuggestion: (CommunityAnimeSuggestion?) -> Unit,
@@ -728,6 +847,7 @@ private fun CommunityPostComposerCard(
                     avatarUrl = currentUser?.photoUrl?.toString().orEmpty(),
                     avatarKey = activeProfile.avatarKey,
                     customAvatarPath = activeProfile.customAvatarPath,
+                    customAvatarData = activeProfile.customAvatarData,
                     authorName = authorDisplay,
                     sizeDp = 38
                 )
@@ -850,8 +970,35 @@ private fun CommunityPostComposerCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                FilterChip(
+                    selected = isSpoiler,
+                    onClick = onToggleSpoiler,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isSpoiler) Icons.Rounded.VisibilityOff else Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.community_spoiler_toggle),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f),
+                        selectedLabelColor = MaterialTheme.colorScheme.tertiary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.tertiary
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("community_composer_spoiler_toggle")
+                )
+
                 Button(
                     onClick = onSubmit,
                     enabled = content.isNotBlank() && !isSubmitting,
@@ -900,7 +1047,7 @@ private fun CommunityPostCard(
     onToggleLike: () -> Unit,
     onDeletePost: () -> Unit,
     onToggleReplies: () -> Unit,
-    onSendReply: (String, () -> Unit) -> Unit,
+    onSendReply: (String, Boolean, () -> Unit) -> Unit,
     onDeleteReply: (String) -> Unit,
     onOpenAnime: (slug: String, providerId: String) -> Unit,
     modifier: Modifier = Modifier
@@ -910,6 +1057,7 @@ private fun CommunityPostCard(
     val topic = post.topicEnum()
     val topicColor = topicAccentColor(topic)
     var replyDraft by remember(post.id) { mutableStateOf("") }
+    var replySpoiler by remember(post.id) { mutableStateOf(false) }
 
     val dateFormatted = remember(post.createdAtMillis) {
         if (post.createdAtMillis <= 0L) {
@@ -978,6 +1126,20 @@ private fun CommunityPostCard(
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
+                            if (post.spoiler || hasInlineSpoilerTag(post.content)) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.community_spoiler_toggle),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             if (hasUnreadActivity || isMentioned) {
                                 Surface(
                                     color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
@@ -1021,14 +1183,11 @@ private fun CommunityPostCard(
                 }
             }
 
-            val mentionColor = MaterialTheme.colorScheme.secondary
-            val formattedPostContent = remember(post.content, mentionColor) {
-                buildMentionAnnotatedString(post.content, mentionColor)
-            }
-            Text(
-                text = formattedPostContent,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
+            SpoilerProtectedText(
+                rawText = post.content,
+                isSpoiler = post.spoiler,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                revealTag = "community_spoiler_reveal_${post.id}"
             )
 
             if (post.animeTitle.isNotBlank()) {
@@ -1229,9 +1388,33 @@ private fun CommunityPostCard(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
+                            onClick = { replySpoiler = !replySpoiler },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (replySpoiler) {
+                                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                    }
+                                )
+                                .testTag("community_reply_spoiler_toggle_${post.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (replySpoiler) Icons.Rounded.VisibilityOff else Icons.Rounded.WarningAmber,
+                                contentDescription = stringResource(R.string.community_spoiler_toggle),
+                                tint = if (replySpoiler) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
                             onClick = {
                                 if (replyDraft.isNotBlank()) {
-                                    onSendReply(replyDraft) { replyDraft = "" }
+                                    onSendReply(replyDraft, replySpoiler) {
+                                        replyDraft = ""
+                                        replySpoiler = false
+                                    }
                                 }
                             },
                             enabled = replyDraft.isNotBlank() && !isSubmittingReply,
@@ -1271,10 +1454,6 @@ private fun CommunityReplyRow(
     onMentionAuthor: (String) -> Unit,
     onDelete: () -> Unit
 ) {
-    val mentionColor = MaterialTheme.colorScheme.secondary
-    val formattedReply = remember(reply.text, mentionColor) {
-        buildMentionAnnotatedString(reply.text, mentionColor)
-    }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -1293,7 +1472,10 @@ private fun CommunityReplyRow(
                 authorName = reply.authorName,
                 sizeDp = 28
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1304,6 +1486,20 @@ private fun CommunityReplyRow(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (reply.spoiler || hasInlineSpoilerTag(reply.text)) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.community_spoiler_toggle),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     if (!isAuthor && reply.authorName.isNotBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
@@ -1332,10 +1528,11 @@ private fun CommunityReplyRow(
                         }
                     }
                 }
-                Text(
-                    text = formattedReply,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                SpoilerProtectedText(
+                    rawText = reply.text,
+                    isSpoiler = reply.spoiler,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    revealTag = "community_spoiler_reveal_reply_${reply.id}"
                 )
             }
             if (isAuthor) {
@@ -1348,6 +1545,133 @@ private fun CommunityReplyRow(
                         contentDescription = "Eliminar respuesta",
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val INLINE_SPOILER_MARKER_REGEX = Regex("(?i)\\[/?spoiler\\]")
+
+private fun hasInlineSpoilerTag(text: String): Boolean =
+    text.contains("[spoiler]", ignoreCase = true) && text.contains("[/spoiler]", ignoreCase = true)
+
+@Composable
+private fun SpoilerProtectedText(
+    rawText: String,
+    isSpoiler: Boolean,
+    textStyle: androidx.compose.ui.text.TextStyle,
+    revealTag: String,
+    modifier: Modifier = Modifier
+) {
+    val hasSpoiler = isSpoiler || hasInlineSpoilerTag(rawText)
+    val displaySource = remember(rawText, hasSpoiler) {
+        if (hasSpoiler) rawText.replace(INLINE_SPOILER_MARKER_REGEX, "").trim().ifBlank { rawText } else rawText
+    }
+    val mentionColor = MaterialTheme.colorScheme.secondary
+    val formattedText = remember(displaySource, mentionColor) {
+        buildMentionAnnotatedString(displaySource, mentionColor)
+    }
+
+    if (!hasSpoiler) {
+        Text(
+            text = formattedText,
+            style = textStyle,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = modifier
+        )
+        return
+    }
+
+    var revealed by rememberSaveable(rawText, isSpoiler) { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            val blurModifier = if (!revealed) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Modifier.blur(12.dp)
+                } else {
+                    Modifier.alpha(0.08f)
+                }
+            } else {
+                Modifier
+            }
+            Text(
+                text = formattedText,
+                style = textStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(blurModifier)
+                    .padding(vertical = if (revealed) 0.dp else 10.dp, horizontal = if (revealed) 0.dp else 8.dp)
+            )
+            if (!revealed) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .matchParentSize()
+                        .heightIn(min = 52.dp)
+                        .clickable { revealed = true }
+                        .testTag(revealTag)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.community_spoiler_warning),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+        if (revealed) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { revealed = false }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Visibility,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.community_spoiler_hide),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -1380,7 +1704,8 @@ private fun AuthorAvatar(
     avatarKey: String,
     authorName: String,
     sizeDp: Int,
-    customAvatarPath: String = ""
+    customAvatarPath: String = "",
+    customAvatarData: String = ""
 ) {
     if (avatarUrl.isNotBlank()) {
         AsyncImage(
@@ -1395,6 +1720,7 @@ private fun AuthorAvatar(
         com.example.ui.components.ProfileAvatarImage(
             avatarKey = avatarKey.ifBlank { "kitsune" },
             customAvatarPath = customAvatarPath,
+            customAvatarData = customAvatarData,
             contentDescription = authorName,
             modifier = Modifier
                 .size(sizeDp.dp)

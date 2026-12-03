@@ -51,6 +51,11 @@ class HistoryViewModel(private val repository: JkAnimeRepository) : ViewModel() 
         (repository.collections ?: flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private val _selectedTab = MutableStateFlow(0)
+    val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
+
+    private val scrollPositionsByTab = mutableMapOf<Int, Pair<Int, Int>>()
+
     private val _selectedStatusFilter = MutableStateFlow<WatchStatus?>(null)
     val selectedStatusFilter: StateFlow<WatchStatus?> = _selectedStatusFilter.asStateFlow()
 
@@ -92,11 +97,24 @@ class HistoryViewModel(private val repository: JkAnimeRepository) : ViewModel() 
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OfflineStorageStats())
 
+    fun selectTab(tab: Int) {
+        _selectedTab.value = tab.coerceIn(0, 3)
+    }
+
+    fun getTabScrollPosition(tab: Int): Pair<Int, Int> =
+        scrollPositionsByTab[tab] ?: (0 to 0)
+
+    fun saveTabScrollPosition(tab: Int, index: Int, offset: Int) {
+        scrollPositionsByTab[tab] = index to offset
+    }
+
     fun setStatusFilter(status: WatchStatus?) {
+        scrollPositionsByTab[1] = 0 to 0
         _selectedStatusFilter.value = status
     }
 
     fun selectCollectionFilter(collectionId: String?) {
+        scrollPositionsByTab[1] = 0 to 0
         _selectedCollectionId.value = if (_selectedCollectionId.value == collectionId) null else collectionId
     }
 
@@ -111,6 +129,7 @@ class HistoryViewModel(private val repository: JkAnimeRepository) : ViewModel() 
 
     fun deleteCollection(collectionId: String) {
         if (_selectedCollectionId.value == collectionId) {
+            scrollPositionsByTab[1] = 0 to 0
             _selectedCollectionId.value = null
         }
         viewModelScope.launch {

@@ -133,6 +133,7 @@ service cloud.firestore {
         data.content is string &&
         data.content.size() >= 1 &&
         data.content.size() <= 800 &&
+        (!('spoiler' in data) || data.spoiler is bool) &&
         (!('animeSlug' in data) || (data.animeSlug is string && data.animeSlug.size() <= 160)) &&
         (!('animeTitle' in data) || (data.animeTitle is string && data.animeTitle.size() <= 200)) &&
         (!('providerId' in data) || (data.providerId is string && data.providerId in ['jkanime', 'latanime'])) &&
@@ -166,6 +167,7 @@ service cloud.firestore {
         data.text is string &&
         data.text.size() >= 1 &&
         data.text.size() <= 500 &&
+        (!('spoiler' in data) || data.spoiler is bool) &&
         data.createdAt is timestamp &&
         data.createdAt <= request.time &&
         data.updatedAt is timestamp &&
@@ -189,6 +191,11 @@ service cloud.firestore {
           data.pinHash is string &&
           data.pinHash.size() <= 128 &&
           (data.pinHash == '' || data.pinHash.matches('^[a-f0-9]{64}$'))
+        )) &&
+        (!('customAvatarData' in data) || (
+          data.customAvatarData is string &&
+          data.customAvatarData.size() <= 90000 &&
+          (data.customAvatarData == '' || data.customAvatarData.matches('^[A-Za-z0-9+/=]+$'))
         )) &&
         data.preferredProviderId is string &&
         data.preferredProviderId in ['jkanime', 'latanime'] &&
@@ -280,7 +287,7 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userId', 'authorName', 'authorAvatarKey', 'authorAvatarUrl',
-          'topic', 'content', 'animeSlug', 'animeTitle', 'providerId',
+          'topic', 'content', 'spoiler', 'animeSlug', 'animeTitle', 'providerId',
           'likesCount', 'likedUserIds', 'repliesCount', 'createdAt', 'updatedAt'
         ]) &&
         incoming().userId == request.auth.uid &&
@@ -299,7 +306,7 @@ service cloud.firestore {
           (
             existing().userId == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'topic', 'content', 'animeSlug', 'animeTitle', 'providerId', 'updatedAt'
+              'topic', 'content', 'spoiler', 'animeSlug', 'animeTitle', 'providerId', 'updatedAt'
             ])
           ) ||
           // Action 2: Any signed-in user toggles only their own UID in likedUserIds + exact likesCount
@@ -350,7 +357,7 @@ service cloud.firestore {
           ]) &&
           incoming().keys().hasOnly([
             'userId', 'authorName', 'authorAvatarKey', 'authorAvatarUrl',
-            'postId', 'text', 'createdAt', 'updatedAt'
+            'postId', 'text', 'spoiler', 'createdAt', 'updatedAt'
           ]) &&
           incoming().userId == request.auth.uid &&
           isValidCommunityReply(incoming(), postId) &&
@@ -365,7 +372,7 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().postId == existing().postId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'spoiler', 'updatedAt']);
 
         allow delete: if isSignedIn() &&
           roomId == 'global' &&
@@ -470,8 +477,8 @@ service cloud.firestore {
           'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'profileId', 'name', 'avatarKey', 'pinHash', 'preferredProviderId',
-          'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
+          'userId', 'profileId', 'name', 'avatarKey', 'pinHash', 'customAvatarData',
+          'preferredProviderId', 'createdAtMillis', 'updatedAtMillis', 'createdAt', 'updatedAt'
         ]) &&
         isValidCloudProfile(incoming(), userId, profileId);
 
@@ -485,7 +492,7 @@ service cloud.firestore {
         incoming().createdAtMillis == existing().createdAtMillis &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'avatarKey', 'pinHash', 'preferredProviderId', 'updatedAtMillis', 'updatedAt'
+          'name', 'avatarKey', 'pinHash', 'customAvatarData', 'preferredProviderId', 'updatedAtMillis', 'updatedAt'
         ]);
 
       allow delete: if isSignedIn() &&

@@ -28,6 +28,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,6 +48,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -97,6 +100,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -185,6 +189,7 @@ fun AnimeDetailScreen(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val listState = rememberLazyListState()
+    val episodesListState = rememberLazyListState()
     var commentsEpisodeNumber by rememberSaveable { mutableStateOf<Int?>(null) }
     var showCollectionsSheet by rememberSaveable { mutableStateOf(false) }
     var pendingDownloadTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
@@ -307,7 +312,10 @@ fun AnimeDetailScreen(
 
     val topBarScrolled by remember {
         derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 150
+            listState.firstVisibleItemIndex > 0 ||
+                listState.firstVisibleItemScrollOffset > 150 ||
+                episodesListState.firstVisibleItemIndex > 0 ||
+                episodesListState.firstVisibleItemScrollOffset > 150
         }
     }
     val topBarBgColor by animateColorAsState(
@@ -387,6 +395,7 @@ fun AnimeDetailScreen(
                         detail = state.detail,
                         coverPalette = coverPalette,
                         listState = listState,
+                        episodesListState = episodesListState,
                         episodes = state.displayedEpisodes,
                         selectedPage = state.selectedPage,
                         episodeQuery = episodeQuery,
@@ -578,6 +587,7 @@ private fun AnimeDetailContent(
     detail: AnimeDetail,
     coverPalette: CoverPalette,
     listState: LazyListState,
+    episodesListState: LazyListState,
     episodes: List<EpisodeItem>,
     selectedPage: Int,
     episodeQuery: String,
@@ -697,163 +707,719 @@ private fun AnimeDetailContent(
         )
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .navigationBarsPadding(),
-        contentPadding = PaddingValues(bottom = 28.dp)
-    ) {
-        // Parallax Backdrop & Adaptive Palette Poster Header
-        item(key = "detail_hero_header", contentType = "detail_header") {
-            Box(
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWideLayout = maxWidth >= 600.dp
+
+        if (isWideLayout) {
+            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 340.dp)
-                    .clipToBounds(),
-                contentAlignment = Alignment.BottomStart
+                    .fillMaxSize()
+                    .testTag("detail_two_column_layout")
             ) {
-                Box(
+                // Left Pane: Cover, Metadata, Watch Actions, Genres, Synopsis, Relations & Similar
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
-                        .matchParentSize()
-                        .graphicsLayer {
-                            val offset = if (listState.firstVisibleItemIndex == 0) {
-                                listState.firstVisibleItemScrollOffset.toFloat()
-                            } else {
-                                900f
-                            }
-                            translationY = offset * 0.42f
-                            val scale = 1f + (offset / 1900f).coerceIn(0f, 0.14f)
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = (1f - (offset / 560f)).coerceIn(0.15f, 1f)
-                        }
+                        .weight(0.45f)
+                        .fillMaxHeight()
+                        .navigationBarsPadding()
+                        .testTag("detail_left_pane"),
+                    contentPadding = PaddingValues(bottom = 28.dp)
                 ) {
-                    if (detail.coverUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = detail.coverUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(0.42f)
+                    item(key = "detail_hero_header", contentType = "detail_header") {
+                        DetailHeroHeader(
+                            detail = detail,
+                            coverPalette = coverPalette,
+                            listState = listState,
+                            compactHeight = true
                         )
-                    } else {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(0.38f)
+                    }
+
+                    item(key = "detail_actions_and_info", contentType = "detail_actions") {
+                        DetailActionsAndInfo(
+                            detail = detail,
+                            coverPalette = coverPalette,
+                            primaryEpisode = primaryEpisode,
+                            latestWatched = latestWatched,
+                            isFavorite = isFavorite,
+                            favoriteStatus = favoriteStatus,
+                            isPremiereFollowed = isPremiereFollowed,
+                            activeCollectionsCount = activeCollectionsCount,
+                            synopsisExpanded = synopsisExpanded,
+                            onToggleSynopsis = { synopsisExpanded = !synopsisExpanded },
+                            primaryWatchFocusRequester = primaryWatchFocusRequester,
+                            onPlayEpisode = onPlayEpisode,
+                            onToggleFavorite = onToggleFavorite,
+                            onTogglePremiereFollow = onTogglePremiereFollow,
+                            onOpenCollections = onOpenCollections,
+                            onSelectWatchStatus = onSelectWatchStatus,
+                            onGenreClick = onGenreClick
+                        )
+                    }
+
+                    if (isLoadingRelations || detail.relations.isNotEmpty()) {
+                        item(key = "sequels_prequels_section", contentType = "sequels_prequels") {
+                            DetailRelationsSection(
+                                relations = detail.relations,
+                                isLoadingRelations = isLoadingRelations,
+                                accentColor = coverPalette.vibrant,
+                                onOpenAnime = onOpenSimilarAnime
+                            )
+                        }
+                    }
+
+                    if (isLoadingSimilar || similarAnimes.isNotEmpty()) {
+                        item(key = "similar_animes_section") {
+                            DetailSimilarSection(
+                                similarAnimes = similarAnimes,
+                                isLoadingSimilar = isLoadingSimilar,
+                                accentColor = coverPalette.vibrant,
+                                onOpenSimilarAnime = onOpenSimilarAnime
+                            )
+                        }
+                    }
+                }
+
+                VerticalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    thickness = 1.dp
+                )
+
+                // Right Pane: Dedicated Episode Search, Ranges, and Episode Grid/List
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(0.55f)
+                        .fillMaxHeight()
+                        .navigationBarsPadding()
+                        .testTag("detail_right_pane")
+                ) {
+                    val rightGridColumns = if (maxWidth >= 460.dp) 4 else 3
+                    LazyColumn(
+                        state = episodesListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 28.dp)
+                    ) {
+                        item(key = "detail_right_top_spacer") {
+                            Spacer(
+                                modifier = Modifier
+                                    .statusBarsPadding()
+                                    .height(58.dp)
+                            )
+                        }
+
+                        item(key = "detail_episodes_header", contentType = "detail_episodes_header") {
+                            DetailEpisodesHeader(
+                                detail = detail,
+                                episodesCount = episodes.size,
+                                selectedPage = selectedPage,
+                                episodeQuery = episodeQuery,
+                                isLoadingMoreEpisodes = isLoadingMoreEpisodes,
+                                sortDescending = sortDescending,
+                                isGridView = isGridView,
+                                hasPendingBatch = pendingBatchCandidates.isNotEmpty(),
+                                accentColor = coverPalette.vibrant,
+                                focusManager = focusManager,
+                                onShowBatchDownload = { showBatchDownloadDialog = true },
+                                onSetGridView = { isGridView = it },
+                                onToggleSort = onToggleSort,
+                                onEpisodeQueryChange = onEpisodeQueryChange,
+                                onSelectPage = onSelectPage
+                            )
+                        }
+
+                        detailEpisodeListItems(
+                            detail = detail,
+                            filteredEpisodes = filteredEpisodes,
+                            episodeQuery = episodeQuery,
+                            isLoadingEpisodes = isLoadingEpisodes,
+                            isUpcoming = isUpcoming,
+                            isGridView = isGridView,
+                            gridColumns = rightGridColumns,
+                            latestWatched = latestWatched,
+                            watchedMap = watchedMap,
+                            downloadsMap = downloadsMap,
+                            accentColor = coverPalette.vibrant,
+                            onEpisodeQueryChange = onEpisodeQueryChange,
+                            onRetryEpisodes = onRetryEpisodes,
+                            onPlayEpisode = onPlayEpisode,
+                            onOpenComments = onOpenComments,
+                            onDownloadEpisode = onDownloadEpisode,
+                            onRetryDownload = onRetryDownload,
+                            onRemoveDownload = onRemoveDownload
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(bottom = 28.dp)
+            ) {
+                item(key = "detail_hero_header", contentType = "detail_header") {
+                    DetailHeroHeader(
+                        detail = detail,
+                        coverPalette = coverPalette,
+                        listState = listState,
+                        compactHeight = false
+                    )
+                }
+
+                item(key = "detail_actions_and_info", contentType = "detail_actions") {
+                    DetailActionsAndInfo(
+                        detail = detail,
+                        coverPalette = coverPalette,
+                        primaryEpisode = primaryEpisode,
+                        latestWatched = latestWatched,
+                        isFavorite = isFavorite,
+                        favoriteStatus = favoriteStatus,
+                        isPremiereFollowed = isPremiereFollowed,
+                        activeCollectionsCount = activeCollectionsCount,
+                        synopsisExpanded = synopsisExpanded,
+                        onToggleSynopsis = { synopsisExpanded = !synopsisExpanded },
+                        primaryWatchFocusRequester = primaryWatchFocusRequester,
+                        onPlayEpisode = onPlayEpisode,
+                        onToggleFavorite = onToggleFavorite,
+                        onTogglePremiereFollow = onTogglePremiereFollow,
+                        onOpenCollections = onOpenCollections,
+                        onSelectWatchStatus = onSelectWatchStatus,
+                        onGenreClick = onGenreClick
+                    )
+                }
+
+                if (isLoadingRelations || detail.relations.isNotEmpty()) {
+                    item(key = "sequels_prequels_section", contentType = "sequels_prequels") {
+                        DetailRelationsSection(
+                            relations = detail.relations,
+                            isLoadingRelations = isLoadingRelations,
+                            accentColor = coverPalette.vibrant,
+                            onOpenAnime = onOpenSimilarAnime
                         )
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    coverPalette.ambientGlow,
-                                    Color(0xB80B0D14),
-                                    MaterialTheme.colorScheme.background
-                                )
-                            )
-                        )
+                item(key = "detail_episodes_header", contentType = "detail_episodes_header") {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    DetailEpisodesHeader(
+                        detail = detail,
+                        episodesCount = episodes.size,
+                        selectedPage = selectedPage,
+                        episodeQuery = episodeQuery,
+                        isLoadingMoreEpisodes = isLoadingMoreEpisodes,
+                        sortDescending = sortDescending,
+                        isGridView = isGridView,
+                        hasPendingBatch = pendingBatchCandidates.isNotEmpty(),
+                        accentColor = coverPalette.vibrant,
+                        focusManager = focusManager,
+                        onShowBatchDownload = { showBatchDownloadDialog = true },
+                        onSetGridView = { isGridView = it },
+                        onToggleSort = onToggleSort,
+                        onEpisodeQueryChange = onEpisodeQueryChange,
+                        onSelectPage = onSelectPage
+                    )
+                }
+
+                detailEpisodeListItems(
+                    detail = detail,
+                    filteredEpisodes = filteredEpisodes,
+                    episodeQuery = episodeQuery,
+                    isLoadingEpisodes = isLoadingEpisodes,
+                    isUpcoming = isUpcoming,
+                    isGridView = isGridView,
+                    gridColumns = 4,
+                    latestWatched = latestWatched,
+                    watchedMap = watchedMap,
+                    downloadsMap = downloadsMap,
+                    accentColor = coverPalette.vibrant,
+                    onEpisodeQueryChange = onEpisodeQueryChange,
+                    onRetryEpisodes = onRetryEpisodes,
+                    onPlayEpisode = onPlayEpisode,
+                    onOpenComments = onOpenComments,
+                    onDownloadEpisode = onDownloadEpisode,
+                    onRetryDownload = onRetryDownload,
+                    onRemoveDownload = onRemoveDownload
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(start = 16.dp, end = 16.dp, top = 74.dp, bottom = 18.dp),
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        tonalElevation = 8.dp,
-                        modifier = Modifier
-                            .width(122.dp)
-                            .aspectRatio(0.70f)
-                            .kitsuneSharedPoster(posterSharedKey(detail.provider.id, detail.slug))
-                            .border(
-                                1.5.dp,
-                                Brush.verticalGradient(
-                                    listOf(
-                                        coverPalette.vibrant.copy(alpha = 0.85f),
-                                        Color.White.copy(alpha = 0.18f)
-                                    )
-                                ),
-                                MaterialTheme.shapes.medium
-                            )
-                    ) {
-                        if (detail.coverUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = detail.coverUrl,
-                                contentDescription = stringResource(R.string.cd_poster, detail.title),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(14.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        ) {
-                            StatusPill(
-                                text = "${detail.provider.displayName} · ${detail.provider.shortLabel}",
-                                containerColor = if (detail.provider == AnimeProvider.LATANIME) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.tertiary
-                                }
-                            )
-                            if (detail.status.isNotBlank()) {
-                                StatusPill(
-                                    text = detail.status,
-                                    containerColor = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            if (detail.type.isNotBlank()) {
-                                StatusPill(
-                                    text = detail.type,
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = detail.title,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
+                if (isLoadingSimilar || similarAnimes.isNotEmpty()) {
+                    item(key = "similar_animes_section") {
+                        DetailSimilarSection(
+                            similarAnimes = similarAnimes,
+                            isLoadingSimilar = isLoadingSimilar,
+                            accentColor = coverPalette.vibrant,
+                            onOpenSimilarAnime = onOpenSimilarAnime
                         )
+                    }
+                }
+            }
+        }
+    }
+}
 
-                        if (detail.alternativeTitle.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = detail.alternativeTitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailHeroHeader(
+    detail: AnimeDetail,
+    coverPalette: CoverPalette,
+    listState: LazyListState,
+    compactHeight: Boolean
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (compactHeight) 256.dp else 340.dp)
+            .clipToBounds(),
+        contentAlignment = Alignment.BottomStart
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer {
+                    val offset = if (listState.firstVisibleItemIndex == 0) {
+                        listState.firstVisibleItemScrollOffset.toFloat()
+                    } else {
+                        900f
+                    }
+                    translationY = offset * 0.42f
+                    val scale = 1f + (offset / 1900f).coerceIn(0f, 0.14f)
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = (1f - (offset / 560f)).coerceIn(0.15f, 1f)
+                }
+        ) {
+            if (detail.coverUrl.isNotBlank()) {
+                AsyncImage(
+                    model = detail.coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(0.42f)
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(0.38f)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            coverPalette.ambientGlow,
+                            Color(0xB80B0D14),
+                            MaterialTheme.colorScheme.background
+                        )
+                    )
+                )
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = if (compactHeight) 66.dp else 74.dp, bottom = 18.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                tonalElevation = 8.dp,
+                modifier = Modifier
+                    .width(if (compactHeight) 110.dp else 122.dp)
+                    .aspectRatio(0.70f)
+                    .kitsuneSharedPoster(posterSharedKey(detail.provider.id, detail.slug))
+                    .border(
+                        1.5.dp,
+                        Brush.verticalGradient(
+                            listOf(
+                                coverPalette.vibrant.copy(alpha = 0.85f),
+                                Color.White.copy(alpha = 0.18f)
                             )
-                        }
+                        ),
+                        MaterialTheme.shapes.medium
+                    )
+            ) {
+                if (detail.coverUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = detail.coverUrl,
+                        contentDescription = stringResource(R.string.cd_poster, detail.title),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
 
-                        if (detail.totalEpisodesText.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = 8.dp)
+                ) {
+                    StatusPill(
+                        text = "${detail.provider.displayName} · ${detail.provider.shortLabel}",
+                        containerColor = if (detail.provider == AnimeProvider.LATANIME) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        }
+                    )
+                    if (detail.status.isNotBlank()) {
+                        StatusPill(
+                            text = detail.status,
+                            containerColor = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (detail.type.isNotBlank()) {
+                        StatusPill(
+                            text = detail.type,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    }
+                }
+
+                Text(
+                    text = detail.title,
+                    style = if (compactHeight) {
+                        MaterialTheme.typography.headlineSmall
+                    } else {
+                        MaterialTheme.typography.headlineMedium
+                    },
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (detail.alternativeTitle.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = detail.alternativeTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (detail.totalEpisodesText.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Episodios: ${detail.totalEpisodesText}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailActionsAndInfo(
+    detail: AnimeDetail,
+    coverPalette: CoverPalette,
+    primaryEpisode: Int,
+    latestWatched: WatchHistoryEntry?,
+    isFavorite: Boolean,
+    favoriteStatus: WatchStatus?,
+    isPremiereFollowed: Boolean,
+    activeCollectionsCount: Int,
+    synopsisExpanded: Boolean,
+    onToggleSynopsis: () -> Unit,
+    primaryWatchFocusRequester: FocusRequester,
+    onPlayEpisode: (Int) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onTogglePremiereFollow: () -> Unit,
+    onOpenCollections: () -> Unit,
+    onSelectWatchStatus: (WatchStatus) -> Unit,
+    onGenreClick: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = { onPlayEpisode(primaryEpisode) },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = coverPalette.vibrant
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .focusRequester(primaryWatchFocusRequester)
+                    .tvFocusHighlight(shape = RoundedCornerShape(14.dp), focusedScale = 1.03f)
+                    .border(
+                        width = 1.2.dp,
+                        color = coverPalette.vibrant.copy(alpha = 0.8f),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    .testTag("detail_primary_watch_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (latestWatched != null) {
+                        "Continuar Ep. ${latestWatched.episodeNumber}"
+                    } else {
+                        "Ver Episodio $primaryEpisode"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            val myListContainer by animateColorAsState(
+                targetValue = if (isFavorite) {
+                    coverPalette.vibrant.copy(alpha = 0.16f)
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = tween(240),
+                label = "mylist_btn_container"
+            )
+            val myListBorder by animateColorAsState(
+                targetValue = if (isFavorite) coverPalette.vibrant else MaterialTheme.colorScheme.outline,
+                animationSpec = tween(240),
+                label = "mylist_btn_border"
+            )
+
+            OutlinedButton(
+                onClick = onToggleFavorite,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, myListBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = myListContainer,
+                    contentColor = if (isFavorite) {
+                        coverPalette.vibrant
+                    } else {
+                        MaterialTheme.colorScheme.onBackground
+                    }
+                ),
+                modifier = Modifier
+                    .height(50.dp)
+                    .tvFocusHighlight(shape = RoundedCornerShape(14.dp), focusedScale = 1.03f)
+                    .testTag("detail_mylist_button")
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isFavorite) {
+                        stringResource(R.string.my_list_added)
+                    } else {
+                        stringResource(R.string.my_list_add)
+                    },
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onTogglePremiereFollow,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isPremiereFollowed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (isPremiereFollowed) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    } else {
+                        Color.Transparent
+                    },
+                    contentColor = if (isPremiereFollowed) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .tvFocusHighlight(shape = RoundedCornerShape(12.dp), focusedScale = 1.03f)
+                    .testTag("detail_premiere_bell_button")
+            ) {
+                Icon(
+                    imageVector = if (isPremiereFollowed) {
+                        Icons.Rounded.NotificationsActive
+                    } else {
+                        Icons.Rounded.NotificationsNone
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(
+                        if (isPremiereFollowed) R.string.detail_premiere_bell_on else R.string.detail_premiere_bell_off
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            OutlinedButton(
+                onClick = onOpenCollections,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (activeCollectionsCount > 0) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (activeCollectionsCount > 0) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                    } else {
+                        Color.Transparent
+                    },
+                    contentColor = if (activeCollectionsCount > 0) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                ),
+                modifier = Modifier
+                    .height(48.dp)
+                    .tvFocusHighlight(shape = RoundedCornerShape(12.dp), focusedScale = 1.03f)
+                    .testTag("detail_collections_button")
+            ) {
+                Icon(
+                    imageVector = if (activeCollectionsCount > 0) {
+                        Icons.Rounded.Bookmarks
+                    } else {
+                        Icons.Rounded.BookmarkAdd
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (activeCollectionsCount > 0) {
+                        "${stringResource(R.string.collections_add_button)} ($activeCollectionsCount)"
+                    } else {
+                        stringResource(R.string.collections_add_button)
+                    },
+                    maxLines = 1,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = isFavorite,
+            enter = fadeIn(tween(220)) + slideInVertically { -it / 4 },
+            exit = fadeOut(tween(180))
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.watch_status_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(WatchStatus.entries) { status ->
+                        val selected = favoriteStatus == status
+                        val chipScale by animateFloatAsState(
+                            targetValue = if (selected) 1.04f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "watch_status_scale"
+                        )
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectWatchStatus(status) },
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null,
+                            label = {
+                                Text(
+                                    text = status.label,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            modifier = Modifier
+                                .scale(chipScale)
+                                .testTag("detail_watch_status_${status.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
+        if (detail.genres.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                detail.genres.forEach { genre ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, coverPalette.vibrant.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onGenreClick(genre) }
+                            .testTag("detail_genre_${genre.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
                             Text(
-                                text = "Episodios: ${detail.totalEpisodesText}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.secondary
+                                text = genre,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -861,784 +1427,536 @@ private fun AnimeDetailContent(
             }
         }
 
-        // Primary CTA Row + Mi Lista Button + Clickable Genres + Synopsis
-        item(key = "detail_actions_and_info", contentType = "detail_actions") {
-            Column(
+        Column(modifier = Modifier.animateContentSize()) {
+            Text(
+                text = stringResource(R.string.synopsis_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = detail.synopsis,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (synopsisExpanded) Int.MAX_VALUE else 4,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (detail.synopsis.length > 160) {
+                TextButton(
+                    onClick = onToggleSynopsis,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = if (synopsisExpanded) "Ver menos" else "Leer más",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (synopsisExpanded) {
+                            Icons.Rounded.ExpandLess
+                        } else {
+                            Icons.Rounded.ExpandMore
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailRelationsSection(
+    relations: List<AnimeRelation>,
+    isLoadingRelations: Boolean,
+    accentColor: Color,
+    onOpenAnime: (slug: String, providerId: String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.section_sequels_prequels),
+            accentLabel = if (relations.isNotEmpty()) "${relations.size}" else ""
+        )
+        if (isLoadingRelations && relations.isEmpty()) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(vertical = 14.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = { onPlayEpisode(primaryEpisode) },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = coverPalette.vibrant
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .focusRequester(primaryWatchFocusRequester)
-                            .tvFocusHighlight(shape = RoundedCornerShape(14.dp), focusedScale = 1.03f)
-                            .border(
-                                width = 1.2.dp,
-                                color = coverPalette.vibrant.copy(alpha = 0.8f),
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                            .testTag("detail_primary_watch_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (latestWatched != null) {
-                                "Continuar Ep. ${latestWatched.episodeNumber}"
-                            } else {
-                                "Ver Episodio $primaryEpisode"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    val myListContainer by animateColorAsState(
-                        targetValue = if (isFavorite) {
-                            coverPalette.vibrant.copy(alpha = 0.16f)
-                        } else {
-                            Color.Transparent
-                        },
-                        animationSpec = tween(240),
-                        label = "mylist_btn_container"
-                    )
-                    val myListBorder by animateColorAsState(
-                        targetValue = if (isFavorite) coverPalette.vibrant else MaterialTheme.colorScheme.outline,
-                        animationSpec = tween(240),
-                        label = "mylist_btn_border"
-                    )
-
-                    OutlinedButton(
-                        onClick = onToggleFavorite,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, myListBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = myListContainer,
-                            contentColor = if (isFavorite) {
-                                coverPalette.vibrant
-                            } else {
-                                MaterialTheme.colorScheme.onBackground
-                            }
-                        ),
-                        modifier = Modifier
-                            .height(50.dp)
-                            .tvFocusHighlight(shape = RoundedCornerShape(14.dp), focusedScale = 1.03f)
-                            .testTag("detail_mylist_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isFavorite) {
-                                stringResource(R.string.my_list_added)
-                            } else {
-                                stringResource(R.string.my_list_add)
-                            },
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                // Quick Personalization Row: Premiere Bell Alert + Custom Collections
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = onTogglePremiereFollow,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isPremiereFollowed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isPremiereFollowed) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                            } else {
-                                Color.Transparent
-                            },
-                            contentColor = if (isPremiereFollowed) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .tvFocusHighlight(shape = RoundedCornerShape(12.dp), focusedScale = 1.03f)
-                            .testTag("detail_premiere_bell_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isPremiereFollowed) {
-                                Icons.Rounded.NotificationsActive
-                            } else {
-                                Icons.Rounded.NotificationsNone
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(
-                                if (isPremiereFollowed) R.string.detail_premiere_bell_on else R.string.detail_premiere_bell_off
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenCollections,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (activeCollectionsCount > 0) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            }
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (activeCollectionsCount > 0) {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
-                            } else {
-                                Color.Transparent
-                            },
-                            contentColor = if (activeCollectionsCount > 0) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .tvFocusHighlight(shape = RoundedCornerShape(12.dp), focusedScale = 1.03f)
-                            .testTag("detail_collections_button")
-                    ) {
-                        Icon(
-                            imageVector = if (activeCollectionsCount > 0) {
-                                Icons.Rounded.Bookmarks
-                            } else {
-                                Icons.Rounded.BookmarkAdd
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (activeCollectionsCount > 0) {
-                                "${stringResource(R.string.collections_add_button)} ($activeCollectionsCount)"
-                            } else {
-                                stringResource(R.string.collections_add_button)
-                            },
-                            maxLines = 1,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                // Animated Tracking Status Selector when saved in Mi Lista
-                AnimatedVisibility(
-                    visible = isFavorite,
-                    enter = fadeIn(tween(220)) + slideInVertically { -it / 4 },
-                    exit = fadeOut(tween(180))
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.watch_status_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(WatchStatus.entries) { status ->
-                                val selected = favoriteStatus == status
-                                val chipScale by animateFloatAsState(
-                                    targetValue = if (selected) 1.04f else 1f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    ),
-                                    label = "watch_status_scale"
-                                )
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { onSelectWatchStatus(status) },
-                                    leadingIcon = if (selected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    } else null,
-                                    label = {
-                                        Text(
-                                            text = status.label,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
-                                        selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
-                                    ),
-                                    modifier = Modifier
-                                        .scale(chipScale)
-                                        .testTag("detail_watch_status_${status.name.lowercase()}")
-                                )
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = accentColor
+                )
+            }
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.testTag("detail_relations_row")
+            ) {
+                items(
+                    items = relations,
+                    key = { rel -> "rel_${rel.provider.id}_${rel.slug}" }
+                ) { rel ->
+                    AnimeRelationCard(
+                        relation = rel,
+                        accentColor = accentColor,
+                        onClick = {
+                            val targetSlug = rel.slug.trim().trim('/')
+                            if (targetSlug.isNotBlank()) {
+                                onOpenAnime(targetSlug, rel.provider.id)
                             }
                         }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailSimilarSection(
+    similarAnimes: List<AnimeSummary>,
+    isLoadingSimilar: Boolean,
+    accentColor: Color,
+    onOpenSimilarAnime: (slug: String, providerId: String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.section_similar_animes),
+            accentLabel = if (similarAnimes.isNotEmpty()) "${similarAnimes.size}" else ""
+        )
+        if (isLoadingSimilar && similarAnimes.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = accentColor
+                )
+            }
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.testTag("detail_similar_animes_row")
+            ) {
+                itemsIndexed(
+                    items = similarAnimes,
+                    key = { _, sim -> "sim_${sim.provider.id}_${sim.slug}" }
+                ) { index, sim ->
+                    StaggeredReveal(index = index, maxStaggerItems = 5) {
+                        AnimePosterCard(
+                            title = sim.title,
+                            coverUrl = sim.coverUrl,
+                            badge = sim.type.ifBlank { sim.provider.badgeText },
+                            subtitle = sim.episodeBadge.ifBlank { sim.status },
+                            sharedElementKey = null,
+                            onClick = { onOpenSimilarAnime(sim.slug, sim.provider.id) },
+                            modifier = Modifier.width(136.dp),
+                            testTag = "similar_anime_card_${sim.slug}"
+                        )
                     }
                 }
+            }
+        }
+    }
+}
 
-                // Clickable Genres -> navigates straight to filtered Explore
-                if (detail.genres.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+@Composable
+private fun DetailEpisodesHeader(
+    detail: AnimeDetail,
+    episodesCount: Int,
+    selectedPage: Int,
+    episodeQuery: String,
+    isLoadingMoreEpisodes: Boolean,
+    sortDescending: Boolean,
+    isGridView: Boolean,
+    hasPendingBatch: Boolean,
+    accentColor: Color,
+    focusManager: androidx.compose.ui.focus.FocusManager,
+    onShowBatchDownload: () -> Unit,
+    onSetGridView: (Boolean) -> Unit,
+    onToggleSort: () -> Unit,
+    onEpisodeQueryChange: (String) -> Unit,
+    onSelectPage: (Int) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "${stringResource(R.string.episodes_title)} ($episodesCount)",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                if (isLoadingMoreEpisodes) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (hasPendingBatch) {
+                    OutlinedButton(
+                        onClick = onShowBatchDownload,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .tvFocusHighlight(shape = RoundedCornerShape(10.dp), focusedScale = 1.04f)
+                            .testTag("detail_batch_download_button")
                     ) {
-                        detail.genres.forEach { genre ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, coverPalette.vibrant.copy(alpha = 0.28f)),
-                                modifier = Modifier
-                                    .heightIn(min = 38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onGenreClick(genre) }
-                                    .testTag("detail_genre_${genre.lowercase()}")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = genre,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = stringResource(R.string.downloads_batch_button),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.downloads_batch_button),
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
 
-                // Synopsis
-                Column(modifier = Modifier.animateContentSize()) {
-                    Text(
-                        text = stringResource(R.string.synopsis_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = detail.synopsis,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = if (synopsisExpanded) Int.MAX_VALUE else 4,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (detail.synopsis.length > 160) {
-                        TextButton(
-                            onClick = { synopsisExpanded = !synopsisExpanded },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            modifier = Modifier.heightIn(min = 48.dp)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(modifier = Modifier.padding(2.dp)) {
+                        IconButton(
+                            onClick = { onSetGridView(false) },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (!isGridView) accentColor else Color.Transparent
+                                )
+                                .tvFocusHighlight(shape = RoundedCornerShape(8.dp), focusedScale = 1.06f)
+                                .testTag("detail_episodes_list_mode")
                         ) {
-                            Text(
-                                text = if (synopsisExpanded) "Ver menos" else "Leer más",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
                             Icon(
-                                imageVector = if (synopsisExpanded) {
-                                    Icons.Rounded.ExpandLess
-                                } else {
-                                    Icons.Rounded.ExpandMore
-                                },
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                imageVector = Icons.Rounded.ViewAgenda,
+                                contentDescription = "Vista lista",
+                                tint = if (!isGridView) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onSetGridView(true) },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isGridView) accentColor else Color.Transparent
+                                )
+                                .tvFocusHighlight(shape = RoundedCornerShape(8.dp), focusedScale = 1.06f)
+                                .testTag("detail_episodes_grid_mode")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GridView,
+                                contentDescription = "Vista cuadrícula",
+                                tint = if (isGridView) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
+
+                TextButton(
+                    onClick = onToggleSort,
+                    modifier = Modifier
+                        .tvFocusHighlight(shape = RoundedCornerShape(10.dp), focusedScale = 1.04f)
+                        .testTag("detail_sort_episodes")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapVert,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (sortDescending) "Mayor a menor" else "Menor a mayor")
+                }
             }
         }
 
-        // Sequels / Prequels / Related Franchise Entries
-        if (isLoadingRelations || detail.relations.isNotEmpty()) {
-            item(key = "sequels_prequels_section", contentType = "sequels_prequels") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SectionHeader(
-                        title = stringResource(R.string.section_sequels_prequels),
-                        accentLabel = if (detail.relations.isNotEmpty()) "${detail.relations.size}" else ""
+        if (detail.episodes.size > 6 || episodeQuery.isNotBlank()) {
+            OutlinedTextField(
+                value = episodeQuery,
+                onValueChange = onEpisodeQueryChange,
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.detail_episode_filter_placeholder),
+                        style = MaterialTheme.typography.bodyMedium
                     )
-                    if (isLoadingRelations && detail.relations.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 14.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = coverPalette.vibrant
+                },
+                singleLine = true,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                trailingIcon = {
+                    if (episodeQuery.isNotBlank()) {
+                        IconButton(onClick = { onEpisodeQueryChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Clear,
+                                contentDescription = "Limpiar filtro de episodio"
                             )
                         }
-                    } else {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.testTag("detail_relations_row")
+                    }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (keyEvent.key) {
+                            Key.DirectionDown -> {
+                                focusManager.moveFocus(FocusDirection.Down)
+                                true
+                            }
+                            Key.DirectionUp -> {
+                                focusManager.moveFocus(FocusDirection.Up)
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .testTag("detail_episode_filter_input")
+            )
+        }
+
+        if (detail.pageRanges.size > 1) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = 0) {
+                    FilterChip(
+                        selected = selectedPage == 0,
+                        onClick = { onSelectPage(0) },
+                        label = { Text("Todos") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    )
+                }
+                items(detail.pageRanges, key = { it.page }) { range ->
+                    FilterChip(
+                        selected = selectedPage == range.page,
+                        onClick = { onSelectPage(range.page) },
+                        label = { Text(range.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.detailEpisodeListItems(
+    detail: AnimeDetail,
+    filteredEpisodes: List<EpisodeItem>,
+    episodeQuery: String,
+    isLoadingEpisodes: Boolean,
+    isUpcoming: Boolean,
+    isGridView: Boolean,
+    gridColumns: Int,
+    latestWatched: WatchHistoryEntry?,
+    watchedMap: Map<Int, WatchHistoryEntry>,
+    downloadsMap: Map<Int, OfflineEpisodeDownload>,
+    accentColor: Color,
+    onEpisodeQueryChange: (String) -> Unit,
+    onRetryEpisodes: () -> Unit,
+    onPlayEpisode: (Int) -> Unit,
+    onOpenComments: (Int) -> Unit,
+    onDownloadEpisode: (Int, String) -> Unit,
+    onRetryDownload: (String) -> Unit,
+    onRemoveDownload: (String) -> Unit
+) {
+    if (isLoadingEpisodes) {
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    } else if (filteredEpisodes.isEmpty()) {
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("detail_episodes_empty")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = if (episodeQuery.isNotBlank()) {
+                            "No hay episodios que coincidan con \"$episodeQuery\"."
+                        } else {
+                            stringResource(R.string.detail_episodes_empty)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (episodeQuery.isNotBlank()) {
+                                    onEpisodeQueryChange("")
+                                } else {
+                                    onRetryEpisodes()
+                                }
+                            },
+                            modifier = Modifier.height(44.dp)
                         ) {
-                            items(
-                                items = detail.relations,
-                                key = { rel -> "rel_${rel.provider.id}_${rel.slug}" }
-                            ) { rel ->
-                                AnimeRelationCard(
-                                    relation = rel,
-                                    accentColor = coverPalette.vibrant,
-                                    onClick = {
-                                        val targetSlug = rel.slug.trim().trim('/')
-                                        if (targetSlug.isNotBlank()) {
-                                            onOpenSimilarAnime(targetSlug, rel.provider.id)
-                                        }
-                                    }
-                                )
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (episodeQuery.isNotBlank()) "Limpiar filtro" else stringResource(R.string.retry)
+                            )
+                        }
+
+                        if (!isUpcoming && episodeQuery.isBlank()) {
+                            Button(
+                                onClick = { onPlayEpisode(1) },
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Text("Probar Episodio 1")
                             }
                         }
                     }
                 }
             }
         }
-
-        // Episodes Header + Episode Number Search + Pagination Range Tabs
-        item(key = "detail_episodes_header", contentType = "detail_episodes_header") {
-            Spacer(modifier = Modifier.height(14.dp))
+    } else if (isGridView) {
+        val cols = gridColumns.coerceAtLeast(2)
+        val rows = filteredEpisodes.chunked(cols)
+        itemsIndexed(
+            items = rows,
+            key = { _, row -> "grid_${cols}_${row.first().number}" },
+            contentType = { _, _ -> "detail_episode_grid_row" }
+        ) { _, rowEpisodes ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 16.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "${stringResource(R.string.episodes_title)} (${episodes.size})",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
+                rowEpisodes.forEach { ep ->
+                    val watchedEntry = watchedMap[ep.number]
+                    val dl = downloadsMap[ep.number]
+                    EpisodeGridTile(
+                        episode = ep,
+                        watchedEntry = watchedEntry,
+                        download = dl,
+                        isLatestWatched = latestWatched?.episodeNumber == ep.number,
+                        accentColor = accentColor,
+                        onClick = { onPlayEpisode(ep.number) },
+                        modifier = Modifier.weight(1f)
                     )
-                    if (isLoadingMoreEpisodes) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (pendingBatchCandidates.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = { showBatchDownloadDialog = true },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .tvFocusHighlight(shape = RoundedCornerShape(10.dp), focusedScale = 1.04f)
-                                .testTag("detail_batch_download_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = stringResource(R.string.downloads_batch_button),
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.downloads_batch_button),
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                    }
-
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Row(modifier = Modifier.padding(2.dp)) {
-                            IconButton(
-                                onClick = { isGridView = false },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (!isGridView) coverPalette.vibrant else Color.Transparent
-                                    )
-                                    .tvFocusHighlight(shape = RoundedCornerShape(8.dp), focusedScale = 1.06f)
-                                    .testTag("detail_episodes_list_mode")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ViewAgenda,
-                                    contentDescription = "Vista lista",
-                                    tint = if (!isGridView) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { isGridView = true },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (isGridView) coverPalette.vibrant else Color.Transparent
-                                    )
-                                    .tvFocusHighlight(shape = RoundedCornerShape(8.dp), focusedScale = 1.06f)
-                                    .testTag("detail_episodes_grid_mode")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.GridView,
-                                    contentDescription = "Vista cuadrícula",
-                                    tint = if (isGridView) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    TextButton(
-                        onClick = onToggleSort,
-                        modifier = Modifier
-                            .tvFocusHighlight(shape = RoundedCornerShape(10.dp), focusedScale = 1.04f)
-                            .testTag("detail_sort_episodes")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SwapVert,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (sortDescending) "Mayor a menor" else "Menor a mayor")
-                    }
-                }
-            }
-
-            if (detail.episodes.size > 6 || episodeQuery.isNotBlank()) {
-                OutlinedTextField(
-                    value = episodeQuery,
-                    onValueChange = onEpisodeQueryChange,
-                    placeholder = {
-                        Text(
-                            text = stringResource(R.string.detail_episode_filter_placeholder),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    singleLine = true,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    },
-                    trailingIcon = {
-                        if (episodeQuery.isNotBlank()) {
-                            IconButton(
-                                onClick = { onEpisodeQueryChange("") }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Clear,
-                                    contentDescription = "Limpiar filtro de episodio"
-                                )
-                            }
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .onPreviewKeyEvent { keyEvent ->
-                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (keyEvent.key) {
-                                Key.DirectionDown -> {
-                                    focusManager.moveFocus(FocusDirection.Down)
-                                    true
-                                }
-                                Key.DirectionUp -> {
-                                    focusManager.moveFocus(FocusDirection.Up)
-                                    true
-                                }
-                                else -> false
-                            }
-                        }
-                        .testTag("detail_episode_filter_input")
-                )
-            }
-
-            if (detail.pageRanges.size > 1) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item(key = 0) {
-                        FilterChip(
-                            selected = selectedPage == 0,
-                            onClick = { onSelectPage(0) },
-                            label = { Text("Todos") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        )
-                    }
-                    items(detail.pageRanges, key = { it.page }) { range ->
-                        FilterChip(
-                            selected = selectedPage == range.page,
-                            onClick = { onSelectPage(range.page) },
-                            label = { Text(range.label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        )
-                    }
+                repeat(cols - rowEpisodes.size) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
-
-        if (isLoadingEpisodes) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                }
-            }
-        } else if (filteredEpisodes.isEmpty()) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                        .testTag("detail_episodes_empty")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = if (episodeQuery.isNotBlank()) {
-                                "No hay episodios que coincidan con \"$episodeQuery\"."
-                            } else {
-                                stringResource(R.string.detail_episodes_empty)
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (episodeQuery.isNotBlank()) {
-                                        onEpisodeQueryChange("")
-                                    } else {
-                                        onRetryEpisodes()
-                                    }
-                                },
-                                modifier = Modifier.height(44.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (episodeQuery.isNotBlank()) "Limpiar filtro" else stringResource(R.string.retry)
-                                )
-                            }
-
-                            if (!isUpcoming && episodeQuery.isBlank()) {
-                                Button(
-                                    onClick = { onPlayEpisode(1) },
-                                    modifier = Modifier.height(44.dp)
-                                ) {
-                                    Text("Probar Episodio 1")
-                                }
-                            }
-                        }
+    } else {
+        itemsIndexed(
+            items = filteredEpisodes,
+            key = { _, ep -> ep.number },
+            contentType = { _, _ -> "detail_episode_row" }
+        ) { _, ep ->
+            val watchedEntry = watchedMap[ep.number]
+            val dl = downloadsMap[ep.number]
+            EpisodeRowItem(
+                episode = ep,
+                fallbackCover = detail.coverUrl,
+                watchedEntry = watchedEntry,
+                download = dl,
+                isLatestWatched = latestWatched?.episodeNumber == ep.number,
+                accentColor = accentColor,
+                onOpenComments = { onOpenComments(ep.number) },
+                onDownloadAction = {
+                    when (dl?.status) {
+                        DownloadStatus.COMPLETED,
+                        DownloadStatus.DOWNLOADING,
+                        DownloadStatus.QUEUED,
+                        DownloadStatus.RESOLVING -> onRemoveDownload(dl.id)
+                        DownloadStatus.FAILED,
+                        DownloadStatus.PAUSED -> onRetryDownload(dl.id)
+                        null -> onDownloadEpisode(ep.number, ep.url)
                     }
-                }
-            }
-        } else if (isGridView) {
-            val rows = filteredEpisodes.chunked(4)
-            itemsIndexed(
-                items = rows,
-                key = { _, row -> "grid_${row.first().number}" },
-                contentType = { _, _ -> "detail_episode_grid_row" }
-            ) { _, rowEpisodes ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    rowEpisodes.forEach { ep ->
-                        val watchedEntry = watchedMap[ep.number]
-                        val dl = downloadsMap[ep.number]
-                        EpisodeGridTile(
-                            episode = ep,
-                            watchedEntry = watchedEntry,
-                            download = dl,
-                            isLatestWatched = latestWatched?.episodeNumber == ep.number,
-                            accentColor = coverPalette.vibrant,
-                            onClick = { onPlayEpisode(ep.number) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    repeat(4 - rowEpisodes.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-        } else {
-            itemsIndexed(
-                items = filteredEpisodes,
-                key = { _, ep -> ep.number },
-                contentType = { _, _ -> "detail_episode_row" }
-            ) { _, ep ->
-                val watchedEntry = watchedMap[ep.number]
-                val dl = downloadsMap[ep.number]
-                EpisodeRowItem(
-                    episode = ep,
-                    fallbackCover = detail.coverUrl,
-                    watchedEntry = watchedEntry,
-                    download = dl,
-                    isLatestWatched = latestWatched?.episodeNumber == ep.number,
-                    accentColor = coverPalette.vibrant,
-                    onOpenComments = { onOpenComments(ep.number) },
-                    onDownloadAction = {
-                        when (dl?.status) {
-                            DownloadStatus.COMPLETED,
-                            DownloadStatus.DOWNLOADING,
-                            DownloadStatus.QUEUED,
-                            DownloadStatus.RESOLVING -> onRemoveDownload(dl.id)
-                            DownloadStatus.FAILED,
-                            DownloadStatus.PAUSED -> onRetryDownload(dl.id)
-                            null -> onDownloadEpisode(ep.number, ep.url)
-                        }
-                    },
-                    onClick = { onPlayEpisode(ep.number) },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
-                )
-            }
-        }
-
-        if (isLoadingSimilar || similarAnimes.isNotEmpty()) {
-            item(key = "similar_animes_section") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 22.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SectionHeader(
-                        title = stringResource(R.string.section_similar_animes),
-                        accentLabel = if (similarAnimes.isNotEmpty()) "${similarAnimes.size}" else ""
-                    )
-                    if (isLoadingSimilar && similarAnimes.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 20.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.dp,
-                                color = coverPalette.vibrant
-                            )
-                        }
-                    } else {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.testTag("detail_similar_animes_row")
-                        ) {
-                            itemsIndexed(
-                                items = similarAnimes,
-                                key = { _, sim -> "sim_${sim.provider.id}_${sim.slug}" }
-                            ) { index, sim ->
-                                StaggeredReveal(index = index, maxStaggerItems = 5) {
-                                    AnimePosterCard(
-                                        title = sim.title,
-                                        coverUrl = sim.coverUrl,
-                                        badge = sim.type.ifBlank { sim.provider.badgeText },
-                                        subtitle = sim.episodeBadge.ifBlank { sim.status },
-                                        sharedElementKey = null,
-                                        onClick = { onOpenSimilarAnime(sim.slug, sim.provider.id) },
-                                        modifier = Modifier.width(136.dp),
-                                        testTag = "similar_anime_card_${sim.slug}"
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                },
+                onClick = { onPlayEpisode(ep.number) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
+            )
         }
     }
 }

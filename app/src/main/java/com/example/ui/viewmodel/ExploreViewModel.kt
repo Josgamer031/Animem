@@ -8,12 +8,13 @@ import com.example.model.AnimeProvider
 import com.example.model.AnimeSummary
 import com.example.model.DirectoryFilter
 import com.example.model.UserPreferences
+import com.example.model.UserProfile
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,12 +40,35 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
     val uiState: StateFlow<ExploreUiState> = _uiState.asStateFlow()
 
     val recentSearches: StateFlow<List<String>> =
-        (repository.userPreferences ?: MutableStateFlow(UserPreferences()))
-            .map { it.recentSearches }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        combine(
+            repository.activeProfile ?: MutableStateFlow(UserProfile("default", "Otaku", "kitsune")),
+            repository.userPreferences ?: MutableStateFlow(UserPreferences())
+        ) { profile, prefs ->
+            prefs.recentSearchesForProfile(profile.id)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val scrollPositionsByProvider = mutableMapOf<AnimeProvider, Pair<Int, Int>>()
+    private val _scrollToTopSeq = MutableStateFlow(0)
+    val scrollToTopSeq: StateFlow<Int> = _scrollToTopSeq.asStateFlow()
+    private var lastConsumedScrollToTopSeq = 0
 
     private var fetchJob: Job? = null
     private var suppressNextProviderEmission = false
+
+    fun getScrollPosition(provider: AnimeProvider): Pair<Int, Int> =
+        scrollPositionsByProvider[provider] ?: (0 to 0)
+
+    fun saveScrollPosition(provider: AnimeProvider, index: Int, offset: Int) {
+        scrollPositionsByProvider[provider] = index to offset
+    }
+
+    fun hasPendingScrollToTop(seq: Int): Boolean = seq > lastConsumedScrollToTopSeq
+
+    fun markScrollToTopConsumed(seq: Int) {
+        if (seq > lastConsumedScrollToTopSeq) {
+            lastConsumedScrollToTopSeq = seq
+        }
+    }
 
     init {
         val initialPending = repository.pendingExploreFilter.value
@@ -196,13 +220,16 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
 
     fun searchOrFilter(resetPage: Boolean = true) {
         fetchJob?.cancel()
+        val targetFilter = if (resetPage) {
+            _uiState.value.filter.copy(page = 1)
+        } else {
+            _uiState.value.filter
+        }
+        if (resetPage) {
+            scrollPositionsByProvider[targetFilter.provider] = 0 to 0
+            _scrollToTopSeq.update { it + 1 }
+        }
         fetchJob = viewModelScope.launch {
-            val targetFilter = if (resetPage) {
-                _uiState.value.filter.copy(page = 1)
-            } else {
-                _uiState.value.filter
-            }
-
             _uiState.update {
                 if (resetPage) {
                     it.copy(filter = targetFilter, isLoading = true, errorMessage = null, blockedUrl = null)

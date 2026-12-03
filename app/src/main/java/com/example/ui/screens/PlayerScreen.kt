@@ -462,6 +462,7 @@ fun PlayerScreen(
                             coverUrl = state.coverUrl,
                             provider = state.provider,
                             episodeNumber = state.episodeNumber,
+                            episodeUrl = state.episodeUrl,
                             resumePositionMs = state.resumePositionMs,
                             isFullscreen = isFullscreen,
                             isInPipMode = isInPipMode,
@@ -1004,6 +1005,7 @@ private fun NativeExoPlayerBox(
     coverUrl: String,
     provider: AnimeProvider,
     episodeNumber: Int,
+    episodeUrl: String,
     resumePositionMs: Long,
     isFullscreen: Boolean,
     isInPipMode: Boolean,
@@ -1023,7 +1025,7 @@ private fun NativeExoPlayerBox(
     onPrevEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
     onPlaybackError: (String) -> Unit,
-    onSaveProgress: (Long, Long) -> Unit
+    onSaveProgress: (Int, Long, Long, String) -> Unit
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -1053,7 +1055,7 @@ private fun NativeExoPlayerBox(
         streamUrl.contains(".m3u8", ignoreCase = true) ||
         streamUrl.contains("master.txt", ignoreCase = true)
 
-    val exoPlayer = remember(streamUrl, isHlsMedia, offlineCacheKey) {
+    val exoPlayer = remember(episodeNumber, streamUrl, isHlsMedia, offlineCacheKey) {
         val safeHeaders = OfflineMediaEngine.sanitizeMediaHeaders(headers)
         OfflineMediaEngine.registerHeaders(streamUrl, safeHeaders)
         val cacheDataSourceFactory = OfflineMediaEngine.buildCacheReadOnlyDataSourceFactory(
@@ -1103,10 +1105,12 @@ private fun NativeExoPlayerBox(
             }
     }
 
-    val clockState = remember(streamUrl) { PlaybackClockState() }
+    val boundEpisodeNumber = remember(exoPlayer) { episodeNumber }
+    val boundEpisodeUrl = remember(exoPlayer) { episodeUrl }
+    val clockState = remember(exoPlayer) { PlaybackClockState() }
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
-    var isEnded by remember(streamUrl) { mutableStateOf(false) }
+    var isEnded by remember(exoPlayer) { mutableStateOf(false) }
     var showRemainingTime by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var isControlsLocked by remember { mutableStateOf(false) }
@@ -1115,10 +1119,10 @@ private fun NativeExoPlayerBox(
     var isHoldSpeedBoosted by remember { mutableStateOf(false) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var qualityMenuExpanded by remember { mutableStateOf(false) }
-    var videoQualityOptions by remember(streamUrl) { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
-    var activeVideoHeight by remember(streamUrl) { mutableIntStateOf(0) }
-    var selectedQualityHeight by remember(streamUrl) { mutableStateOf<Int?>(null) }
-    var retriedTransient by remember(streamUrl) { mutableStateOf(false) }
+    var videoQualityOptions by remember(exoPlayer) { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
+    var activeVideoHeight by remember(exoPlayer) { mutableIntStateOf(0) }
+    var selectedQualityHeight by remember(exoPlayer) { mutableStateOf<Int?>(null) }
+    var retriedTransient by remember(exoPlayer) { mutableStateOf(false) }
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var resizeFeedbackLabel by remember { mutableStateOf<String?>(null) }
     var resizeFeedbackSeq by remember { mutableIntStateOf(0) }
@@ -1128,12 +1132,12 @@ private fun NativeExoPlayerBox(
     val scrubInteractionSource = remember { MutableInteractionSource() }
     val isScrubDragged by scrubInteractionSource.collectIsDraggedAsState()
     val isScrubbing = isScrubDragged || scrubTargetFraction != null
-    var nextCountdownSec by remember(streamUrl) { mutableIntStateOf(5) }
-    var autoNextCancelled by remember(streamUrl) { mutableStateOf(false) }
+    var nextCountdownSec by remember(exoPlayer) { mutableIntStateOf(5) }
+    var autoNextCancelled by remember(exoPlayer) { mutableStateOf(false) }
     val endNextFocusRequester = remember { FocusRequester() }
     val showEndNextCard = isEnded && hasNextEpisode && !autoNextCancelled && !isInPipMode
-    var autoSkippedOpening by remember(streamUrl) { mutableStateOf(false) }
-    var autoSkipBadgeVisible by remember(streamUrl) { mutableStateOf(false) }
+    var autoSkippedOpening by remember(exoPlayer) { mutableStateOf(false) }
+    var autoSkipBadgeVisible by remember(exoPlayer) { mutableStateOf(false) }
     var swipeBrightness by remember {
         val initial = context.findActivity()?.window?.attributes?.screenBrightness
             ?.takeIf { it in 0.05f..1f } ?: 0.55f
@@ -1182,6 +1186,7 @@ private fun NativeExoPlayerBox(
     }
 
     DisposableEffect(exoPlayer) {
+        var savedReadyForPlayer = false
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -1191,8 +1196,18 @@ private fun NativeExoPlayerBox(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 isEnded = playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_READY) {
-                    clockState.durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    val readyDur = exoPlayer.duration.coerceAtLeast(0L)
+                    clockState.durationMs = readyDur
                     clockState.bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                    if (!savedReadyForPlayer && readyDur > 0L) {
+                        savedReadyForPlayer = true
+                        currentOnSaveProgress(
+                            boundEpisodeNumber,
+                            exoPlayer.currentPosition.coerceAtLeast(0L),
+                            readyDur,
+                            boundEpisodeUrl
+                        )
+                    }
                 }
             }
 
@@ -1269,7 +1284,12 @@ private fun NativeExoPlayerBox(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            currentOnSaveProgress(
+                boundEpisodeNumber,
+                exoPlayer.currentPosition.coerceAtLeast(0L),
+                exoPlayer.duration.coerceAtLeast(0L),
+                boundEpisodeUrl
+            )
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             if (modifiedBrightness) {
@@ -1335,7 +1355,12 @@ private fun NativeExoPlayerBox(
                         exoPlayer.pause()
                     }
                 }
-                currentOnSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                currentOnSaveProgress(
+                    boundEpisodeNumber,
+                    exoPlayer.currentPosition.coerceAtLeast(0L),
+                    exoPlayer.duration.coerceAtLeast(0L),
+                    boundEpisodeUrl
+                )
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1409,7 +1434,7 @@ private fun NativeExoPlayerBox(
                 tick++
                 if (tick % 10 == 0 && dur > 0L && (lastSavedPosMs < 0L || kotlin.math.abs(pos - lastSavedPosMs) >= 3_000L)) {
                     lastSavedPosMs = pos
-                    currentOnSaveProgress(pos, dur)
+                    currentOnSaveProgress(boundEpisodeNumber, pos, dur, boundEpisodeUrl)
                 }
                 delay(500L)
             } else {

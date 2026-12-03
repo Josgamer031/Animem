@@ -932,6 +932,7 @@ private fun LaunchProfileTile(
                     ProfileAvatarImage(
                         avatarKey = profile.avatarKey,
                         customAvatarPath = profile.customAvatarPath,
+                        customAvatarData = profile.customAvatarData,
                         contentDescription = profile.name,
                         modifier = Modifier
                             .size(96.dp)

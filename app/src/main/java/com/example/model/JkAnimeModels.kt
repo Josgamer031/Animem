@@ -183,13 +183,14 @@ data class UserProfile(
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = createdAtMillis,
     val customAvatarPath: String = "",
-    val pinHash: String = ""
+    val pinHash: String = "",
+    val customAvatarData: String = ""
 ) {
     val hasPin: Boolean
         get() = pinHash.isNotBlank()
 
     val hasCustomAvatar: Boolean
-        get() = customAvatarPath.isNotBlank()
+        get() = customAvatarPath.isNotBlank() || customAvatarData.isNotBlank()
 }
 
 sealed interface ProfilePinUpdate {
@@ -419,8 +420,15 @@ data class UserPreferences(
     val downloadsWifiOnly: Boolean = false,
     val hasSeenAdFreeWelcome: Boolean = false,
     val followedPremiereAnimes: List<String> = emptyList(),
-    val seenCommunityPostReplies: Map<String, Int> = emptyMap()
-)
+    val seenCommunityPostReplies: Map<String, Int> = emptyMap(),
+    val recentSearchesByProfile: Map<String, List<String>> = emptyMap()
+) {
+    fun recentSearchesForProfile(profileId: String): List<String> {
+        val cleanId = profileId.trim().ifBlank { "default" }
+        recentSearchesByProfile[cleanId]?.let { return it }
+        return if (cleanId == "default") recentSearches else emptyList()
+    }
+}
 
 enum class CommunityTopic(val id: String, val label: String) {
     GENERAL("GENERAL", "General"),
@@ -445,6 +453,7 @@ data class CommunityPost(
     val authorAvatarUrl: String = "",
     val topic: String = CommunityTopic.GENERAL.id,
     val content: String = "",
+    val spoiler: Boolean = false,
     val animeSlug: String = "",
     val animeTitle: String = "",
     val providerId: String = AnimeProvider.JKANIME.id,
@@ -471,6 +480,7 @@ data class CommunityReply(
     val authorAvatarUrl: String = "",
     val postId: String = "",
     val text: String = "",
+    val spoiler: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

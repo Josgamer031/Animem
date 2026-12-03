@@ -13,6 +13,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -43,7 +45,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -262,28 +267,58 @@ fun ScheduleScreen(
                                         )
                                     }
                                 } else {
-                                    LazyVerticalGrid(
-                                        columns = GridCells.Adaptive(136.dp),
-                                        contentPadding = PaddingValues(16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                                        modifier = Modifier.fillMaxSize()
-                                    ) {
-                                        itemsIndexed(
-                                            items = items,
-                                            key = { _, item -> "${item.provider.id}_${activeDay?.dayKey}_${item.slug}" }
-                                        ) { index, item ->
-                                            StaggeredReveal(index = index, maxStaggerItems = 8) {
-                                                AnimePosterCard(
-                                                    title = item.title,
-                                                    coverUrl = item.coverUrl,
-                                                    badge = item.releaseTime.ifBlank { item.provider.badgeText },
-                                                    subtitle = item.episodeLabel.ifBlank { activeDay?.dayLabel.orEmpty() },
-                                                    sharedElementKey = posterSharedKey(item.provider.id, item.slug),
-                                                    onClick = { onOpenAnime(item.slug, item.provider.id) },
-                                                    modifier = Modifier.animateItem(),
-                                                    testTag = "schedule_card_${item.slug}"
-                                                )
+                                    val activeProvider = state.schedule.provider
+                                    val savedScroll = remember(activeProvider, dayIdx) {
+                                        viewModel.getScrollPosition(activeProvider, dayIdx)
+                                    }
+                                    val gridState = remember(activeProvider, dayIdx) {
+                                        LazyGridState(
+                                            firstVisibleItemIndex = savedScroll.first,
+                                            firstVisibleItemScrollOffset = savedScroll.second
+                                        )
+                                    }
+                                    LaunchedEffect(gridState, activeProvider, dayIdx) {
+                                        snapshotFlow {
+                                            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+                                        }.collect { (idx, off) ->
+                                            viewModel.saveScrollPosition(activeProvider, dayIdx, idx, off)
+                                        }
+                                    }
+                                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                        val isWide = maxWidth >= 600.dp
+                                        val tileMinSize = when {
+                                            maxWidth >= 900.dp -> 168.dp
+                                            isWide -> 152.dp
+                                            else -> 136.dp
+                                        }
+                                        val horizontalPadding = if (isWide) 24.dp else 16.dp
+                                        val spacing = if (isWide) 16.dp else 12.dp
+                                        val vSpacing = if (isWide) 16.dp else 14.dp
+
+                                        LazyVerticalGrid(
+                                            state = gridState,
+                                            columns = GridCells.Adaptive(tileMinSize),
+                                            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(spacing),
+                                            verticalArrangement = Arrangement.spacedBy(vSpacing),
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            itemsIndexed(
+                                                items = items,
+                                                key = { _, item -> "${item.provider.id}_${activeDay?.dayKey}_${item.slug}" }
+                                            ) { index, item ->
+                                                StaggeredReveal(index = index, maxStaggerItems = 8) {
+                                                    AnimePosterCard(
+                                                        title = item.title,
+                                                        coverUrl = item.coverUrl,
+                                                        badge = item.releaseTime.ifBlank { item.provider.badgeText },
+                                                        subtitle = item.episodeLabel.ifBlank { activeDay?.dayLabel.orEmpty() },
+                                                        sharedElementKey = posterSharedKey(item.provider.id, item.slug),
+                                                        onClick = { onOpenAnime(item.slug, item.provider.id) },
+                                                        modifier = Modifier.animateItem(),
+                                                        testTag = "schedule_card_${item.slug}"
+                                                    )
+                                                }
                                             }
                                         }
                                     }

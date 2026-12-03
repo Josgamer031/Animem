@@ -63,6 +63,7 @@ class CommunityRepository(context: Context) {
         authorAvatarKey: String,
         topic: CommunityTopic,
         content: String,
+        spoiler: Boolean = false,
         animeSlug: String = "",
         animeTitle: String = "",
         providerId: String = AnimeProvider.JKANIME.id
@@ -89,6 +90,7 @@ class CommunityRepository(context: Context) {
                 "authorAvatarKey" to avatarKey,
                 "topic" to topic.id,
                 "content" to cleanContent,
+                "spoiler" to spoiler,
                 "likesCount" to 0,
                 "likedUserIds" to emptyList<String>(),
                 "repliesCount" to 0,
@@ -164,7 +166,8 @@ class CommunityRepository(context: Context) {
         postId: String,
         user: FirebaseUser,
         authorAvatarKey: String,
-        text: String
+        text: String,
+        spoiler: Boolean = false
     ): Result<Unit> {
         val cleanPostId = postId.trim()
         val cleanText = text.trim()
@@ -188,6 +191,7 @@ class CommunityRepository(context: Context) {
                 "authorAvatarKey" to avatarKey,
                 "postId" to cleanPostId,
                 "text" to cleanText,
+                "spoiler" to spoiler,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )

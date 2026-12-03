@@ -12,6 +12,7 @@ import com.example.model.CommunityPost
 import com.example.model.CommunityReply
 import com.example.model.CommunityTopic
 import com.example.model.UserProfile
+import com.example.model.WatchStatus
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
@@ -86,6 +87,9 @@ class CommunityViewModel(
     private val _onlyActivityFilter = MutableStateFlow(false)
     val onlyActivityFilter: StateFlow<Boolean> = _onlyActivityFilter.asStateFlow()
 
+    private val _selectedWatchingAnimeKey = MutableStateFlow<String?>(null)
+    val selectedWatchingAnimeKey: StateFlow<String?> = _selectedWatchingAnimeKey.asStateFlow()
+
     private val _retryTick = MutableStateFlow(0)
 
     private val _isSubmittingPost = MutableStateFlow(false)
@@ -114,6 +118,56 @@ class CommunityViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 
     private val replyListenerJobs = mutableMapOf<String, Job>()
+    private var feedScrollPosition: Pair<Int, Int> = 0 to 0
+
+    fun getFeedScrollPosition(): Pair<Int, Int> = feedScrollPosition
+
+    fun saveFeedScrollPosition(index: Int, offset: Int) {
+        feedScrollPosition = index to offset
+    }
+
+    val watchingAnimeFilters: StateFlow<List<CommunityAnimeSuggestion>> = combine(
+        appRepository.favorites ?: flowOf(emptyList()),
+        appRepository.watchHistory ?: flowOf(emptyList())
+    ) { favs, history ->
+        val seen = LinkedHashMap<String, CommunityAnimeSuggestion>()
+        val excludedKeys = favs
+            .filter { it.watchStatus == WatchStatus.COMPLETED || it.watchStatus == WatchStatus.DROPPED }
+            .map { "${it.providerId.lowercase()}:${it.animeSlug.lowercase()}" }
+            .toSet()
+
+        favs.filter { it.watchStatus == WatchStatus.WATCHING }
+            .sortedByDescending { it.addedAtMillis }
+            .forEach { fav ->
+                val key = "${fav.providerId.lowercase()}:${fav.animeSlug.lowercase()}"
+                if (fav.animeSlug.isNotBlank() && fav.animeTitle.isNotBlank() && !seen.containsKey(key)) {
+                    seen[key] = CommunityAnimeSuggestion(
+                        slug = fav.animeSlug,
+                        title = fav.animeTitle,
+                        providerId = fav.providerId,
+                        coverUrl = fav.coverUrl
+                    )
+                }
+            }
+
+        history.sortedByDescending { it.updatedAtMillis }
+            .forEach { entry ->
+                val key = "${entry.providerId.lowercase()}:${entry.animeSlug.lowercase()}"
+                if (entry.animeSlug.isNotBlank() &&
+                    entry.animeTitle.isNotBlank() &&
+                    key !in excludedKeys &&
+                    !seen.containsKey(key)
+                ) {
+                    seen[key] = CommunityAnimeSuggestion(
+                        slug = entry.animeSlug,
+                        title = entry.animeTitle,
+                        providerId = entry.providerId,
+                        coverUrl = entry.coverUrl
+                    )
+                }
+            }
+        seen.values.take(12)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val animeSuggestions: StateFlow<List<CommunityAnimeSuggestion>> = combine(
         appRepository.favorites ?: flowOf(emptyList()),
@@ -175,14 +229,24 @@ class CommunityViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptySet())
 
     val feedState: StateFlow<CommunityFeedState> = combine(
-        currentUser,
-        _selectedTopic,
-        _onlyActivityFilter,
-        activeProfile,
-        _retryTick
-    ) { user, topic, onlyActivity, profile, tick ->
-        FeedQuery(user, topic, onlyActivity, profile, tick)
-    }.flatMapLatest { (user, topic, onlyActivity, profile, _) ->
+        combine(currentUser, _selectedTopic, _onlyActivityFilter, _selectedWatchingAnimeKey) { user, topic, onlyActivity, watchingKey ->
+            listOf(user, topic, onlyActivity, watchingKey)
+        },
+        combine(activeProfile, watchingAnimeFilters, _retryTick) { profile, watchingList, tick ->
+            Triple(profile, watchingList, tick)
+        }
+    ) { left, right ->
+        @Suppress("UNCHECKED_CAST")
+        FeedQuery(
+            user = left[0] as FirebaseUser?,
+            topic = left[1] as CommunityTopic?,
+            onlyActivity = left[2] as Boolean,
+            watchingAnimeKey = left[3] as String?,
+            profile = right.first,
+            watchingAnimes = right.second,
+            tick = right.third
+        )
+    }.flatMapLatest { (user, topic, onlyActivity, watchingKey, profile, watchingAnimes, _) ->
         val repo = communityRepository
         when {
             !isFirebaseAvailable || repo == null -> flowOf(CommunityFeedState.Unavailable)
@@ -193,12 +257,31 @@ class CommunityViewModel(
                     .map { allPosts ->
                         _latestAllPosts.value = allPosts
                         val aliases = buildMentionAliases(user, profile)
+                        val selectedWatchingTitle = watchingKey?.let { key ->
+                            watchingAnimes.firstOrNull {
+                                "${it.providerId.lowercase()}:${it.slug.lowercase()}" == key
+                            }?.title
+                        }
                         val filtered = allPosts.filter { post ->
                             val matchesTopic = topic == null || post.topicEnum() == topic
                             val matchesActivity = !onlyActivity ||
                                 post.userId == user.uid ||
                                 containsUserMention(post.content, aliases)
-                            matchesTopic && matchesActivity
+                            val postAnimeKey = if (post.animeSlug.isNotBlank()) {
+                                "${post.providerId.ifBlank { AnimeProvider.JKANIME.id }.lowercase()}:${post.animeSlug.lowercase()}"
+                            } else {
+                                ""
+                            }
+                            val matchesWatching = watchingKey == null ||
+                                (postAnimeKey.isNotEmpty() && postAnimeKey == watchingKey) ||
+                                (selectedWatchingTitle != null && (
+                                    (post.animeTitle.isNotBlank() && (
+                                        post.animeTitle.contains(selectedWatchingTitle, ignoreCase = true) ||
+                                            selectedWatchingTitle.contains(post.animeTitle, ignoreCase = true)
+                                        )) ||
+                                        (selectedWatchingTitle.length >= 4 && post.content.contains(selectedWatchingTitle, ignoreCase = true))
+                                    ))
+                            matchesTopic && matchesActivity && matchesWatching
                         }
                         CommunityFeedState.Ready(filtered) as CommunityFeedState
                     }
@@ -224,7 +307,9 @@ class CommunityViewModel(
         val user: FirebaseUser?,
         val topic: CommunityTopic?,
         val onlyActivity: Boolean,
+        val watchingAnimeKey: String?,
         val profile: UserProfile,
+        val watchingAnimes: List<CommunityAnimeSuggestion>,
         val tick: Int
     )
 
@@ -243,15 +328,36 @@ class CommunityViewModel(
         }
     }
 
+    private fun containsInlineSpoilerTag(text: String): Boolean =
+        text.contains("[spoiler]", ignoreCase = true) && text.contains("[/spoiler]", ignoreCase = true)
+
     fun selectTopic(topic: CommunityTopic?) {
+        feedScrollPosition = 0 to 0
         _onlyActivityFilter.value = false
         _selectedTopic.value = topic
     }
 
+    fun selectWatchingAnimeFilter(key: String?) {
+        feedScrollPosition = 0 to 0
+        _onlyActivityFilter.value = false
+        _selectedWatchingAnimeKey.value = if (_selectedWatchingAnimeKey.value == key) null else key
+    }
+
+    fun clearAllFilters() {
+        feedScrollPosition = 0 to 0
+        _onlyActivityFilter.value = false
+        _selectedTopic.value = null
+        _selectedWatchingAnimeKey.value = null
+    }
+
     fun toggleOnlyActivityFilter() {
+        feedScrollPosition = 0 to 0
         val next = !_onlyActivityFilter.value
         _onlyActivityFilter.value = next
-        if (next) _selectedTopic.value = null
+        if (next) {
+            _selectedTopic.value = null
+            _selectedWatchingAnimeKey.value = null
+        }
     }
 
     fun retryFeed() {
@@ -265,6 +371,7 @@ class CommunityViewModel(
     fun createPost(
         topic: CommunityTopic,
         content: String,
+        spoiler: Boolean = false,
         animeSlug: String = "",
         animeTitle: String = "",
         providerId: String = AnimeProvider.JKANIME.id,
@@ -286,6 +393,7 @@ class CommunityViewModel(
                 authorAvatarKey = activeProfile.value.avatarKey,
                 topic = topic,
                 content = cleanContent,
+                spoiler = spoiler || containsInlineSpoilerTag(cleanContent),
                 animeSlug = animeSlug,
                 animeTitle = animeTitle,
                 providerId = providerId
@@ -381,6 +489,7 @@ class CommunityViewModel(
     fun sendReply(
         postId: String,
         text: String,
+        spoiler: Boolean = false,
         onSuccess: () -> Unit = {}
     ) {
         val repo = communityRepository ?: return
@@ -398,7 +507,8 @@ class CommunityViewModel(
                 postId = postId,
                 user = user,
                 authorAvatarKey = activeProfile.value.avatarKey,
-                text = cleanText
+                text = cleanText,
+                spoiler = spoiler || containsInlineSpoilerTag(cleanText)
             )
             _submittingReplyPostId.value = null
             result.onSuccess {

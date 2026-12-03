@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -61,10 +63,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
@@ -134,6 +139,7 @@ fun ExploreScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val scrollToTopSeq by viewModel.scrollToTopSeq.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val haptics = LocalHapticFeedback.current
     var filtersExpanded by rememberSaveable { mutableStateOf(true) }
@@ -146,113 +152,150 @@ fun ExploreScreen(
 
     val hasActiveFilters = activeFilterCount > 0 || state.filter.query.isNotBlank()
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Atmospheric Search Header
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            MaterialTheme.colorScheme.background
-                        )
-                    )
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = stringResource(R.string.nav_explore),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Catálogo completo · ${state.filter.provider.displayName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+        val isWide = maxWidth >= 600.dp
+        val isCompactLandscape = isWide && maxHeight < 520.dp
+        val horizontalPadding = if (isWide) 24.dp else 16.dp
+        val gridMinSize = when {
+            maxWidth >= 900.dp -> 168.dp
+            isWide -> 152.dp
+            else -> 136.dp
+        }
+        val gridSpacing = if (isWide) 16.dp else 12.dp
+        val gridVerticalSpacing = if (isWide) 16.dp else 14.dp
 
-                Surface(
-                    onClick = { filtersExpanded = !filtersExpanded },
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (activeFilterCount > 0) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (activeFilterCount > 0) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outline
-                        }
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Atmospheric Search Header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                MaterialTheme.colorScheme.background
+                            )
+                        )
+                    )
+                    .padding(
+                        horizontal = horizontalPadding,
+                        vertical = if (isCompactLandscape) 8.dp else 12.dp
                     ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("explore_toggle_filters")
+                verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 8.dp else 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Filtros",
-                            tint = if (activeFilterCount > 0) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.size(18.dp)
-                        )
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
-                            text = if (activeFilterCount > 0) "Filtros ($activeFilterCount)" else "Filtros",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (activeFilterCount > 0) {
-                                MaterialTheme.colorScheme.primary
+                            text = stringResource(R.string.nav_explore),
+                            style = if (isCompactLandscape) {
+                                MaterialTheme.typography.titleLarge
                             } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        )
-                        Icon(
-                            imageVector = if (filtersExpanded) {
-                                Icons.Rounded.KeyboardArrowUp
-                            } else {
-                                Icons.Rounded.KeyboardArrowDown
+                                MaterialTheme.typography.headlineMedium
                             },
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
+                        if (!isCompactLandscape) {
+                            Text(
+                                text = "Catálogo completo · ${state.filter.provider.displayName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isWide) {
+                            AnimatedProviderSwitcher(
+                                selectedProvider = state.filter.provider,
+                                onSelectProvider = viewModel::selectProvider,
+                                tagPrefix = "explore_provider",
+                                modifier = Modifier.width(260.dp)
+                            )
+                        }
+
+                        Surface(
+                            onClick = { filtersExpanded = !filtersExpanded },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (activeFilterCount > 0) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (activeFilterCount > 0) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                }
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("explore_toggle_filters")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = "Filtros",
+                                    tint = if (activeFilterCount > 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (activeFilterCount > 0) "Filtros ($activeFilterCount)" else "Filtros",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (activeFilterCount > 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                                Icon(
+                                    imageVector = if (filtersExpanded) {
+                                        Icons.Rounded.KeyboardArrowUp
+                                    } else {
+                                        Icons.Rounded.KeyboardArrowDown
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            AnimatedProviderSwitcher(
-                selectedProvider = state.filter.provider,
-                onSelectProvider = viewModel::selectProvider,
-                tagPrefix = "explore_provider"
-            )
+                if (!isWide) {
+                    AnimatedProviderSwitcher(
+                        selectedProvider = state.filter.provider,
+                        onSelectProvider = viewModel::selectProvider,
+                        tagPrefix = "explore_provider"
+                    )
+                }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                 OutlinedTextField(
                     value = state.filter.query,
                     onValueChange = viewModel::updateQuery,
@@ -426,7 +469,7 @@ fun ExploreScreen(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = horizontalPadding)
             ) {
                 Column(
                     modifier = Modifier
@@ -562,7 +605,7 @@ fun ExploreScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
+                    .padding(start = horizontalPadding, end = horizontalPadding, top = 10.dp, bottom = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -602,7 +645,37 @@ fun ExploreScreen(
             },
             label = "explore_provider_transition",
             modifier = Modifier.fillMaxSize()
-        ) { _ ->
+        ) { provider ->
+            val savedScroll = remember(provider) { viewModel.getScrollPosition(provider) }
+            val gridState = remember(provider) {
+                LazyGridState(
+                    firstVisibleItemIndex = savedScroll.first,
+                    firstVisibleItemScrollOffset = savedScroll.second
+                )
+            }
+            val isProviderActive = provider == state.filter.provider
+            val canSaveScroll = isProviderActive && !state.isLoading && state.items.isNotEmpty()
+
+            LaunchedEffect(scrollToTopSeq, state.isLoading, isProviderActive) {
+                if (isProviderActive && viewModel.hasPendingScrollToTop(scrollToTopSeq)) {
+                    gridState.scrollToItem(0, 0)
+                    if (!state.isLoading) {
+                        viewModel.markScrollToTopConsumed(scrollToTopSeq)
+                    }
+                }
+            }
+
+            LaunchedEffect(gridState, provider, canSaveScroll) {
+                if (!canSaveScroll) return@LaunchedEffect
+                snapshotFlow {
+                    gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+                }.collect { (idx, off) ->
+                    if (!viewModel.hasPendingScrollToTop(scrollToTopSeq)) {
+                        viewModel.saveScrollPosition(provider, idx, off)
+                    }
+                }
+            }
+
             when {
                 state.isLoading && state.items.isEmpty() -> {
                     ExploreLoadingSkeleton()
@@ -661,10 +734,11 @@ fun ExploreScreen(
                 }
                 else -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(136.dp),
-                        contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        state = gridState,
+                        columns = GridCells.Adaptive(gridMinSize),
+                        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                        verticalArrangement = Arrangement.spacedBy(gridVerticalSpacing),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(
@@ -715,5 +789,6 @@ fun ExploreScreen(
                 }
             }
         }
+    }
     }
 }

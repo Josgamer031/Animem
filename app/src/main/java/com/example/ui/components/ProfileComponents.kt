@@ -104,7 +104,8 @@ fun ProfileAvatarImage(
     customAvatarPath: String = "",
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    customAvatarData: String = ""
 ) {
     val fallbackRes = profileAvatarDrawable(avatarKey.ifBlank { "kitsune" })
     val customFile = remember(customAvatarPath) {
@@ -113,10 +114,18 @@ fun ProfileAvatarImage(
             ?.let(::File)
             ?.takeIf { it.exists() && it.isFile }
     }
-    if (customFile != null) {
+    val customBytes = remember(customFile, customAvatarData) {
+        if (customFile == null && customAvatarData.isNotBlank()) {
+            ProfileAvatarStorage.decodeCloudAvatarBytes(customAvatarData)
+        } else {
+            null
+        }
+    }
+    val imageModel: Any? = customFile ?: customBytes
+    if (imageModel != null) {
         val fallbackPainter = painterResource(id = fallbackRes)
         AsyncImage(
-            model = customFile,
+            model = imageModel,
             contentDescription = contentDescription,
             contentScale = contentScale,
             placeholder = fallbackPainter,
@@ -255,6 +264,7 @@ fun ProfilePinPromptDialog(
                     ProfileAvatarImage(
                         avatarKey = profile.avatarKey,
                         customAvatarPath = profile.customAvatarPath,
+                        customAvatarData = profile.customAvatarData,
                         contentDescription = profile.name,
                         modifier = Modifier
                             .size(68.dp)
@@ -599,6 +609,11 @@ fun ProfileEditorDialog(
                             ProfileAvatarImage(
                                 avatarKey = draftAvatarKey,
                                 customAvatarPath = draftCustomAvatarPath,
+                                customAvatarData = if (draftCustomAvatarPath == editingProfile?.customAvatarPath) {
+                                    editingProfile.customAvatarData
+                                } else {
+                                    ""
+                                },
                                 contentDescription = draftName.ifBlank { stringResource(R.string.profile_choose_avatar) },
                                 modifier = Modifier
                                     .size(98.dp)

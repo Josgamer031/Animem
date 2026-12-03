@@ -294,5 +294,14 @@
     <string name="profile_pin_backspace">Borrar dígito</string>
     <string name="profile_locked_badge">Protegido</string>
     <string name="profile_count_badge">%1$d perfiles</string>
+    <string name="community_spoiler_toggle">Spoiler</string>
+    <string name="community_spoiler_warning">Contenido con spoiler · Toca para ver</string>
+    <string name="community_spoiler_hide">Ocultar spoiler</string>
+    <string name="community_watching_filter_label">Viendo ahora</string>
+    <string name="community_empty_watching_filter">No hay publicaciones sobre %1$s todavía.</string>
+    <string name="settings_category_playback">Reproducción</string>
+    <string name="settings_category_downloads">Descargas</string>
+    <string name="settings_category_appearance">Apariencia</string>
+    <string name="settings_category_account">Cuenta</string>
 </resources>
 

@@ -11,10 +11,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -63,10 +66,12 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
@@ -119,6 +124,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -277,7 +283,24 @@ fun HomeScreen(
         )
     }
 
-    val listState = rememberLazyListState()
+    val savedScroll = remember(selectedProvider) { viewModel.getScrollPosition(selectedProvider) }
+    val listState = remember(selectedProvider) {
+        LazyListState(
+            firstVisibleItemIndex = savedScroll.first,
+            firstVisibleItemScrollOffset = savedScroll.second
+        )
+    }
+    val isHomeFeedReady = (uiState as? HomeUiState.Success)?.feed?.provider == selectedProvider
+
+    LaunchedEffect(listState, selectedProvider, isHomeFeedReady) {
+        if (!isHomeFeedReady) return@LaunchedEffect
+        snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }.collect { (idx, off) ->
+            viewModel.saveScrollPosition(selectedProvider, idx, off)
+        }
+    }
+
     var activeHeroCoverUrl by remember { mutableStateOf<String?>(null) }
     val heroPalette = rememberCoverPalette(
         imageUrl = activeHeroCoverUrl,
@@ -488,6 +511,7 @@ private fun HomeTopHeader(
                 com.example.ui.components.ProfileAvatarImage(
                     avatarKey = activeProfile.avatarKey,
                     customAvatarPath = activeProfile.customAvatarPath,
+                    customAvatarData = activeProfile.customAvatarData,
                     contentDescription = stringResource(R.string.cd_app_avatar),
                     modifier = Modifier
                         .size(42.dp)
@@ -1548,6 +1572,7 @@ private fun PlaybackSettingsBottomSheet(
         .collectAsStateWithLifecycle()
     var authBusy by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
+    var expandedCategory by rememberSaveable { mutableStateOf<String?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -1565,6 +1590,63 @@ private fun PlaybackSettingsBottomSheet(
         }
     }
 
+    val activity = context as? android.app.Activity
+    val payPalManager = LocalPayPalCheckoutManager.current
+    val adFreeCheckoutLauncher = LocalAdFreeCheckoutLauncher.current
+    val payPalState by (payPalManager?.uiState ?: remember { MutableStateFlow(PayPalCheckoutUiState()) })
+        .collectAsStateWithLifecycle()
+    val isAdFreeActive = preferences.isAdFree
+    val isSignedInWithGoogle = cloudSyncState.isSignedIn ||
+        runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+    var showPayPalOrderDialog by remember { mutableStateOf(false) }
+    var manualOrderIdInput by remember { mutableStateOf("") }
+
+    if (showPayPalOrderDialog) {
+        AlertDialog(
+            onDismissRequest = { showPayPalOrderDialog = false },
+            title = { Text(stringResource(R.string.paypal_restore_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.paypal_restore_dialog_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = manualOrderIdInput,
+                        onValueChange = { manualOrderIdInput = it.trim() },
+                        label = { Text(stringResource(R.string.paypal_restore_dialog_hint)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("paypal_restore_order_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val entered = manualOrderIdInput.trim()
+                        showPayPalOrderDialog = false
+                        payPalManager?.verifyPendingOrExistingOrder(
+                            manualOrderId = entered,
+                            captureIfApproved = true
+                        )
+                    },
+                    enabled = manualOrderIdInput.trim().length >= 8 && !payPalState.isBusy,
+                    modifier = Modifier.testTag("paypal_restore_confirm_button")
+                ) {
+                    Text(stringResource(R.string.ad_free_verify))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPayPalOrderDialog = false }) {
+                    Text(stringResource(R.string.paypal_cancel_pending))
+                }
+            }
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1576,7 +1658,7 @@ private fun PlaybackSettingsBottomSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
                 text = stringResource(R.string.settings_title),
@@ -1585,79 +1667,159 @@ private fun PlaybackSettingsBottomSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (tvCastState.isPresentationShowing) {
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    }
-                )
+            // 1. Reproducción
+            val playbackSummary = remember(
+                preferences.autoPlayNext,
+                preferences.autoSkipOpening,
+                tvCastState.isPresentationShowing,
+                selectedProvider
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                buildList {
+                    add(if (preferences.autoPlayNext) "Auto-siguiente" else "Manual")
+                    if (preferences.autoSkipOpening) add("Saltar intro")
+                    if (tvCastState.isPresentationShowing) add("TV conectada")
+                    add(selectedProvider.displayName)
+                }.joinToString(" · ")
+            }
+            SettingsCategoryCard(
+                title = stringResource(R.string.settings_category_playback),
+                summary = playbackSummary,
+                icon = Icons.Rounded.PlayArrow,
+                accentColor = MaterialTheme.colorScheme.primary,
+                expanded = expandedCategory == "playback",
+                onToggle = {
+                    expandedCategory = if (expandedCategory == "playback") null else "playback"
+                },
+                testTag = "settings_category_playback"
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
                     ) {
-                        Icon(
-                            imageVector = if (tvCastState.isPresentationShowing) {
-                                Icons.Rounded.CastConnected
+                        Text(
+                            text = stringResource(R.string.settings_auto_next_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_auto_next_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.autoPlayNext,
+                        onCheckedChange = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleAutoPlayNext(it)
+                        },
+                        modifier = Modifier.testTag("settings_auto_next_switch")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_auto_skip_op_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_auto_skip_op_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.autoSkipOpening,
+                        onCheckedChange = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleAutoSkipOpening(it)
+                        },
+                        modifier = Modifier.testTag("settings_auto_skip_switch")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (tvCastState.isPresentationShowing) {
+                            Icons.Rounded.CastConnected
+                        } else {
+                            Icons.Rounded.Cast
+                        },
+                        contentDescription = null,
+                        tint = if (tvCastState.isPresentationShowing) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.cast_tv_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (tvCastState.isPresentationShowing) {
+                                stringResource(R.string.cast_tv_connected_logo)
                             } else {
-                                Icons.Rounded.Cast
+                                stringResource(R.string.cast_tv_not_connected_title)
                             },
-                            contentDescription = null,
-                            tint = if (tvCastState.isPresentationShowing) {
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (tvCastState.isPresentationShowing) {
                                 MaterialTheme.colorScheme.secondary
                             } else {
-                                MaterialTheme.colorScheme.primary
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.cast_tv_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (tvCastState.isPresentationShowing) {
-                                    stringResource(R.string.cast_tv_connected_logo)
-                                } else {
-                                    stringResource(R.string.cast_tv_not_connected_title)
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (tvCastState.isPresentationShowing) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                        if (tvCastState.activeDisplay != null && tvCastController != null) {
-                            Switch(
-                                checked = tvCastState.isSharingEnabled,
-                                onCheckedChange = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    tvCastController.setSharingEnabled(it)
-                                },
-                                modifier = Modifier.testTag("settings_tv_cast_switch")
-                            )
-                        }
                     }
-                    Text(
-                        text = stringResource(R.string.cast_tv_toggle_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (tvCastState.activeDisplay != null && tvCastController != null) {
+                        Switch(
+                            checked = tvCastState.isSharingEnabled,
+                            onCheckedChange = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                tvCastController.setSharingEnabled(it)
+                            },
+                            modifier = Modifier.testTag("settings_tv_cast_switch")
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedButton(
                         onClick = onOpenTvCast,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("settings_tv_cast_button")
                     ) {
@@ -1667,483 +1829,115 @@ private fun PlaybackSettingsBottomSheet(
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = stringResource(R.string.cast_tv_connect_button))
-                    }
-                }
-            }
-
-            // Appearance: Pure Black AMOLED + Color Themes Card
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Palette,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.settings_appearance_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DarkMode,
-                                contentDescription = null,
-                                tint = if (preferences.amoledBlack) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.settings_amoled_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_amoled_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = preferences.amoledBlack,
-                            onCheckedChange = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleAmoledBlack(it)
-                            },
-                            modifier = Modifier.testTag("settings_amoled_switch")
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Text(
-                        text = stringResource(R.string.settings_color_theme_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(AppColorTheme.entries) { theme ->
-                            val selected = preferences.colorTheme == theme
-                            val primarySwatch = Color(theme.primaryHex)
-                            val secondarySwatch = Color(theme.secondaryHex)
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectColorTheme(theme)
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    .testTag("settings_theme_${theme.name.lowercase()}")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(listOf(primarySwatch, secondarySwatch))
-                                        )
-                                        .border(
-                                            width = if (selected) 2.5.dp else 1.dp,
-                                            color = if (selected) Color.White else MaterialTheme.colorScheme.outlineVariant,
-                                            shape = CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = theme.label,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = theme.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) primarySwatch else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Cloud Backup & Sync Card
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (cloudSyncState.isSignedIn) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    }
-                )
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                cloudSyncState.isSyncing -> Icons.Rounded.CloudSync
-                                cloudSyncState.isSignedIn -> Icons.Rounded.CloudDone
-                                else -> Icons.Rounded.CloudOff
-                            },
-                            contentDescription = null,
-                            tint = if (cloudSyncState.isSignedIn) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.cloud_sync_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    if (!cloudSyncState.isSignedIn) {
-                        Text(
-                            text = stringResource(R.string.cloud_sync_desc_signed_out),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (authError != null) {
-                            Text(
-                                text = authError.orEmpty(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                if (!authBusy) {
-                                    authBusy = true
-                                    authError = null
-                                    coroutineScope.launch {
-                                        when (val outcome = GoogleAuthUiHelper.signInInteractive(context, credentialManager)) {
-                                            is GoogleSignInOutcome.Success -> onSyncCloudNow()
-                                            is GoogleSignInOutcome.Error -> authError = outcome.message
-                                            GoogleSignInOutcome.Cancelled -> Unit
-                                        }
-                                        authBusy = false
-                                    }
-                                }
-                            },
-                            enabled = !authBusy,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 46.dp)
-                                .testTag("settings_cloud_signin_button")
-                        ) {
-                            if (authBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.AccountCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                            }
-                            Text(text = stringResource(R.string.comments_signin_button))
-                        }
-                    } else {
-                        Text(
-                            text = cloudSyncState.userEmail.ifBlank { cloudSyncState.userName },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = stringResource(R.string.cast_tv_connect_button),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = when {
-                                cloudSyncState.isSyncing -> stringResource(R.string.cloud_sync_syncing)
-                                cloudSyncState.errorMessage != null -> cloudSyncState.errorMessage.orEmpty()
-                                else -> stringResource(
-                                    R.string.cloud_sync_synced_counts,
-                                    cloudSyncState.syncedProfilesCount,
-                                    cloudSyncState.syncedFavoritesCount,
-                                    cloudSyncState.syncedHistoryCount
-                                )
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (cloudSyncState.errorMessage != null) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.secondary
-                            }
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSyncCloudNow()
-                                },
-                                enabled = !cloudSyncState.isSyncing,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 46.dp)
-                                    .testTag("settings_cloud_sync_now")
-                            ) {
-                                if (cloudSyncState.isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color.White
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CloudSync,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.cloud_sync_now),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    coroutineScope.launch {
-                                        GoogleAuthUiHelper.signOut(credentialManager)
-                                    }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 46.dp)
-                                    .testTag("settings_cloud_signout")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                    contentDescription = stringResource(R.string.comments_signout_button),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
                     }
-                }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_auto_next_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_auto_next_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = preferences.autoPlayNext,
-                            onCheckedChange = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleAutoPlayNext(it)
-                            },
-                            modifier = Modifier.testTag("settings_auto_next_switch")
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_auto_skip_op_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_auto_skip_op_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = preferences.autoSkipOpening,
-                            onCheckedChange = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleAutoSkipOpening(it)
-                            },
-                            modifier = Modifier.testTag("settings_auto_skip_switch")
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_wifi_downloads_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_wifi_downloads_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = preferences.downloadsWifiOnly,
-                            onCheckedChange = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleDownloadsWifiOnly(it)
-                            },
-                            modifier = Modifier.testTag("settings_wifi_downloads_switch")
-                        )
-                    }
-                }
-            }
-
-            // Premiere Alerts Card
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_premiere_alerts_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_premiere_alerts_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = preferences.premiereAlertsEnabled,
-                            onCheckedChange = { wantEnabled ->
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (!wantEnabled) {
-                                    onTogglePremiereAlerts(false)
-                                    PremiereAlertScheduler.cancelPeriodic(context)
-                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.POST_NOTIFICATIONS
-                                    ) != PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    onTogglePremiereAlerts(true)
-                                    PremiereAlertScheduler.schedulePeriodic(context)
-                                }
-                            },
-                            modifier = Modifier.testTag("settings_premiere_alerts_switch")
-                        )
-                    }
-
                     OutlinedButton(
-                        onClick = {
+                        onClick = onOpenConnectionConfig,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_connection_button")
+                    ) {
+                        Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Red ${selectedProvider.displayName}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // 2. Descargas
+            val downloadsSummary = remember(preferences.downloadsWifiOnly, preferences.premiereAlertsEnabled) {
+                buildString {
+                    append(if (preferences.downloadsWifiOnly) "Solo Wi-Fi" else "Wi-Fi y datos")
+                    append(" · ")
+                    append(if (preferences.premiereAlertsEnabled) "Alertas activas" else "Alertas desactivadas")
+                }
+            }
+            SettingsCategoryCard(
+                title = stringResource(R.string.settings_category_downloads),
+                summary = downloadsSummary,
+                icon = Icons.Rounded.Download,
+                accentColor = MaterialTheme.colorScheme.secondary,
+                expanded = expandedCategory == "downloads",
+                onToggle = {
+                    expandedCategory = if (expandedCategory == "downloads") null else "downloads"
+                },
+                testTag = "settings_category_downloads"
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_wifi_downloads_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_wifi_downloads_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.downloadsWifiOnly,
+                        onCheckedChange = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            onToggleDownloadsWifiOnly(it)
+                        },
+                        modifier = Modifier.testTag("settings_wifi_downloads_switch")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_premiere_alerts_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_premiere_alerts_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.premiereAlertsEnabled,
+                        onCheckedChange = { wantEnabled ->
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (!wantEnabled) {
+                                onTogglePremiereAlerts(false)
+                                PremiereAlertScheduler.cancelPeriodic(context)
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                 ContextCompat.checkSelfPermission(
                                     context,
                                     Manifest.permission.POST_NOTIFICATIONS
@@ -2151,99 +1945,320 @@ private fun PlaybackSettingsBottomSheet(
                             ) {
                                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             } else {
-                                PremiereAlertScheduler.triggerImmediateCheck(context)
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.settings_premiere_check_queued),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                onTogglePremiereAlerts(true)
+                                PremiereAlertScheduler.schedulePeriodic(context)
                             }
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 46.dp)
-                            .testTag("settings_check_premieres_now")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = stringResource(R.string.settings_check_premieres_now))
-                    }
+                        modifier = Modifier.testTag("settings_premiere_alerts_switch")
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            PremiereAlertScheduler.triggerImmediateCheck(context)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.settings_premiere_check_queued),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_check_premieres_now")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = stringResource(R.string.settings_check_premieres_now))
                 }
             }
 
-            // Home Screen Widget Card
-            val widgetSnapshot = remember(context, preferences.colorTheme, preferences.amoledBlack) {
-                WidgetSnapshotStore.load(context)
+            // 3. Apariencia
+            val appearanceSummary = remember(preferences.colorTheme, preferences.amoledBlack) {
+                buildString {
+                    append(preferences.colorTheme.label)
+                    append(if (preferences.amoledBlack) " · AMOLED negro" else " · Oscuro")
+                }
             }
-            val previewRootBg = if (preferences.amoledBlack) Color.Black else Color(0xFF0E1320)
-            val previewCardBg = if (preferences.amoledBlack) Color(0xFF0A0D14) else Color(0xFF182034)
-            val previewPrimary = Color(preferences.colorTheme.primaryHex)
-            val previewSecondary = Color(preferences.colorTheme.secondaryHex)
-            val previewTertiary = Color(preferences.colorTheme.tertiaryHex)
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            SettingsCategoryCard(
+                title = stringResource(R.string.settings_category_appearance),
+                summary = appearanceSummary,
+                icon = Icons.Rounded.Palette,
+                accentColor = Color(preferences.colorTheme.primaryHex),
+                expanded = expandedCategory == "appearance",
+                onToggle = {
+                    expandedCategory = if (expandedCategory == "appearance") null else "appearance"
+                },
+                testTag = "settings_category_appearance"
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Widgets,
+                            imageVector = Icons.Rounded.DarkMode,
                             contentDescription = null,
-                            tint = previewSecondary,
+                            tint = if (preferences.amoledBlack) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
-                        Text(
-                            text = stringResource(R.string.settings_widget_section_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Column {
+                            Text(
+                                text = stringResource(R.string.settings_amoled_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_amoled_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    Text(
-                        text = stringResource(R.string.settings_widget_pin_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Switch(
+                        checked = preferences.amoledBlack,
+                        onCheckedChange = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleAmoledBlack(it)
+                        },
+                        modifier = Modifier.testTag("settings_amoled_switch")
                     )
+                }
 
-                    // Live Miniature Widget Preview
-                    Surface(
-                        color = previewRootBg,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = stringResource(R.string.settings_color_theme_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(AppColorTheme.entries) { theme ->
+                        val selected = preferences.colorTheme == theme
+                        val primarySwatch = Color(theme.primaryHex)
+                        val secondarySwatch = Color(theme.secondaryHex)
                         Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectColorTheme(theme)
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("settings_theme_${theme.name.lowercase()}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(listOf(primarySwatch, secondarySwatch))
+                                    )
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = theme.label,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = theme.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) primarySwatch else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Home Screen Widget Controls inside Apariencia
+                val widgetSnapshot = remember(context, preferences.colorTheme, preferences.amoledBlack) {
+                    WidgetSnapshotStore.load(context)
+                }
+                val previewRootBg = if (preferences.amoledBlack) Color.Black else Color(0xFF0E1320)
+                val previewCardBg = if (preferences.amoledBlack) Color(0xFF0A0D14) else Color(0xFF182034)
+                val previewPrimary = Color(preferences.colorTheme.primaryHex)
+                val previewSecondary = Color(preferences.colorTheme.secondaryHex)
+                val previewTertiary = Color(preferences.colorTheme.tertiaryHex)
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Widgets,
+                        contentDescription = null,
+                        tint = previewSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_widget_section_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.settings_widget_pin_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    color = previewRootBg,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_stat_kitsune),
+                                    contentDescription = null,
+                                    tint = previewPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "KitsuneStream · ${activeProfile.name}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Surface(color = Color.White.copy(alpha = 0.12f), shape = CircleShape) {
                                     Icon(
-                                        painter = painterResource(id = R.drawable.ic_stat_kitsune),
+                                        imageVector = Icons.Rounded.Search,
                                         contentDescription = null,
-                                        tint = previewPrimary,
-                                        modifier = Modifier.size(15.dp)
+                                        tint = Color.White,
+                                        modifier = Modifier.padding(4.dp).size(12.dp)
+                                    )
+                                }
+                                Surface(color = Color.White.copy(alpha = 0.12f), shape = CircleShape) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CalendarMonth,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.padding(4.dp).size(12.dp)
+                                    )
+                                }
+                                Surface(color = Color.White.copy(alpha = 0.12f), shape = CircleShape) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = previewTertiary,
+                                        modifier = Modifier.padding(4.dp).size(12.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = previewCardBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (widgetSnapshot.continueCoverUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = widgetSnapshot.continueCoverUrl,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 30.dp, height = 42.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                    )
+                                } else {
+                                    Surface(
+                                        color = Color(0xFF232B40),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.size(width = 30.dp, height = 42.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = null,
+                                                tint = previewPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (widgetSnapshot.continueEpisodeNumber > 0) {
+                                            "CONTINUAR VIENDO · ${widgetSnapshot.continueProgressPercent.coerceIn(5, 100)}%"
+                                        } else {
+                                            "CONTINUAR VIENDO"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = previewPrimary,
+                                        maxLines = 1
                                     )
                                     Text(
-                                        text = "KitsuneStream · ${activeProfile.name}",
+                                        text = widgetSnapshot.continueTitle.ifBlank {
+                                            stringResource(R.string.widget_no_history)
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
@@ -2251,529 +2266,582 @@ private fun PlaybackSettingsBottomSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Surface(
-                                        color = Color.White.copy(alpha = 0.12f),
-                                        shape = CircleShape
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Search,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier
-                                                .padding(4.dp)
-                                                .size(12.dp)
-                                        )
-                                    }
-                                    Surface(
-                                        color = Color.White.copy(alpha = 0.12f),
-                                        shape = CircleShape
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CalendarMonth,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier
-                                                .padding(4.dp)
-                                                .size(12.dp)
-                                        )
-                                    }
-                                    Surface(
-                                        color = Color.White.copy(alpha = 0.12f),
-                                        shape = CircleShape
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            tint = previewTertiary,
-                                            modifier = Modifier
-                                                .padding(4.dp)
-                                                .size(12.dp)
-                                        )
+                                if (widgetSnapshot.continueEpisodeNumber > 0) {
+                                    Surface(color = previewPrimary, shape = CircleShape) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.widget_resume),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
                                     }
                                 }
                             }
+                        }
 
-                            Surface(
-                                color = previewCardBg,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                                modifier = Modifier.fillMaxWidth()
+                        val topPremiere = widgetSnapshot.todayPremieres.firstOrNull()
+                        if (topPremiere != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (widgetSnapshot.continueCoverUrl.isNotBlank()) {
-                                        AsyncImage(
-                                            model = widgetSnapshot.continueCoverUrl,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(width = 30.dp, height = 42.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                        )
-                                    } else {
-                                        Surface(
-                                            color = Color(0xFF232B40),
-                                            shape = RoundedCornerShape(6.dp),
-                                            modifier = Modifier.size(width = 30.dp, height = 42.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.PlayArrow,
-                                                    contentDescription = null,
-                                                    tint = previewPrimary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (widgetSnapshot.continueEpisodeNumber > 0) {
-                                                "CONTINUAR VIENDO · ${widgetSnapshot.continueProgressPercent.coerceIn(5, 100)}%"
-                                            } else {
-                                                "CONTINUAR VIENDO"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = previewPrimary,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = widgetSnapshot.continueTitle.ifBlank {
-                                                stringResource(R.string.widget_no_history)
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (widgetSnapshot.continueEpisodeNumber > 0) {
-                                        Surface(
-                                            color = previewPrimary,
-                                            shape = CircleShape
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.PlayArrow,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Text(
-                                                    text = stringResource(R.string.widget_resume),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            val topPremiere = widgetSnapshot.todayPremieres.firstOrNull()
-                            if (topPremiere != null) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = topPremiere.title,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.88f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = topPremiere.badge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = previewSecondary
-                                    )
-                                }
+                                Text(
+                                    text = topPremiere.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = topPremiere.badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = previewSecondary
+                                )
                             }
                         }
                     }
+                }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                val manager = AppWidgetManager.getInstance(context)
-                                val provider = ComponentName(context, KitsuneHomeWidgetProvider::class.java)
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                                    manager.isRequestPinAppWidgetSupported
-                                ) {
-                                    manager.requestPinAppWidget(provider, null, null)
-                                } else {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.settings_widget_pin_unsupported),
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 46.dp)
-                                .testTag("settings_pin_widget_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Widgets,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.settings_widget_pin_button),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        FilledTonalButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                KitsuneHomeWidgetProvider.triggerLiveRefresh(context)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val manager = AppWidgetManager.getInstance(context)
+                            val provider = ComponentName(context, KitsuneHomeWidgetProvider::class.java)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                manager.isRequestPinAppWidgetSupported
+                            ) {
+                                manager.requestPinAppWidget(provider, null, null)
+                            } else {
                                 Toast.makeText(
                                     context,
-                                    context.getString(R.string.settings_widget_refreshed),
-                                    Toast.LENGTH_SHORT
+                                    context.getString(R.string.settings_widget_pin_unsupported),
+                                    Toast.LENGTH_LONG
                                 ).show()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .heightIn(min = 46.dp)
-                                .testTag("settings_refresh_widget_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = stringResource(R.string.settings_widget_refresh_button),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.settings_widget_refresh_button),
-                                maxLines = 1
-                            )
-                        }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_pin_widget_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Widgets,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.settings_widget_pin_button),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            KitsuneHomeWidgetProvider.triggerLiveRefresh(context)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.settings_widget_refreshed),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_refresh_widget_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.settings_widget_refresh_button),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_widget_refresh_button),
+                            maxLines = 1
+                        )
                     }
                 }
             }
 
-            // Ad-free purchase card (PayPal + Google account) + ads cadence status card
-            val activity = context as? android.app.Activity
-            val payPalManager = LocalPayPalCheckoutManager.current
-            val adFreeCheckoutLauncher = LocalAdFreeCheckoutLauncher.current
-            val payPalState by (payPalManager?.uiState ?: remember { MutableStateFlow(PayPalCheckoutUiState()) })
-                .collectAsStateWithLifecycle()
-            val isAdFreeActive = preferences.isAdFree
-            val isSignedInWithGoogle = cloudSyncState.isSignedIn ||
-                runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
-            var showPayPalOrderDialog by remember { mutableStateOf(false) }
-            var manualOrderIdInput by remember { mutableStateOf("") }
-
-            if (showPayPalOrderDialog) {
-                AlertDialog(
-                    onDismissRequest = { showPayPalOrderDialog = false },
-                    title = { Text(stringResource(R.string.paypal_restore_dialog_title)) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = stringResource(R.string.paypal_restore_dialog_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            OutlinedTextField(
-                                value = manualOrderIdInput,
-                                onValueChange = { manualOrderIdInput = it.trim() },
-                                label = { Text(stringResource(R.string.paypal_restore_dialog_hint)) },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("paypal_restore_order_input")
-                            )
-                        }
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                val entered = manualOrderIdInput.trim()
-                                showPayPalOrderDialog = false
-                                payPalManager?.verifyPendingOrExistingOrder(
-                                    manualOrderId = entered,
-                                    captureIfApproved = true
-                                )
-                            },
-                            enabled = manualOrderIdInput.trim().length >= 8 && !payPalState.isBusy,
-                            modifier = Modifier.testTag("paypal_restore_confirm_button")
-                        ) {
-                            Text(stringResource(R.string.ad_free_verify))
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showPayPalOrderDialog = false }) {
-                            Text(stringResource(R.string.paypal_cancel_pending))
-                        }
-                    }
-                )
-            }
-
-            Surface(
-                color = if (isAdFreeActive) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                } else {
-                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f)
-                },
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (isAdFreeActive) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                    } else {
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.40f)
-                    }
-                ),
-                modifier = Modifier.testTag("settings_ad_free_card")
+            // 4. Cuenta
+            val accountSummary = remember(
+                activeProfile.name,
+                cloudSyncState.isSignedIn,
+                cloudSyncState.userEmail,
+                isAdFreeActive
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = if (isAdFreeActive) {
-                                    Icons.Rounded.Verified
-                                } else {
-                                    Icons.Rounded.WorkspacePremium
-                                },
-                                contentDescription = null,
-                                tint = if (isAdFreeActive) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.secondary
-                                },
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = stringResource(
-                                    if (isAdFreeActive) R.string.ad_free_active_title else R.string.ad_free_title
-                                ),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                buildString {
+                    append("Perfil: ${activeProfile.name}")
+                    append(" · ")
+                    append(
+                        if (cloudSyncState.isSignedIn) {
+                            cloudSyncState.userEmail.ifBlank { "Google activo" }
+                        } else {
+                            "Sin respaldo"
                         }
-                        Surface(
-                            color = if (isAdFreeActive) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-                            } else {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
-                            },
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = when {
-                                    isAdFreeActive -> stringResource(R.string.ad_free_active_badge)
-                                    else -> "$${payPalState.priceUsd} USD"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isAdFreeActive) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.secondary
-                                },
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                    )
+                    if (isAdFreeActive) {
+                        append(" · Sin anuncios")
                     }
-
+                }
+            }
+            SettingsCategoryCard(
+                title = stringResource(R.string.settings_category_account),
+                summary = accountSummary,
+                icon = Icons.Rounded.AccountCircle,
+                accentColor = if (cloudSyncState.isSignedIn) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.tertiary
+                },
+                expanded = expandedCategory == "account",
+                onToggle = {
+                    expandedCategory = if (expandedCategory == "account") null else "account"
+                },
+                testTag = "settings_category_account"
+            ) {
+                OutlinedButton(
+                    onClick = onOpenProfileSwitcher,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_switch_profile_button")
+                ) {
+                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(
-                            if (isAdFreeActive) R.string.ad_free_active_desc else R.string.ad_free_desc
-                        ),
+                        text = "Perfil activo: ${activeProfile.name}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Cloud Backup & Sync
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = when {
+                            cloudSyncState.isSyncing -> Icons.Rounded.CloudSync
+                            cloudSyncState.isSignedIn -> Icons.Rounded.CloudDone
+                            else -> Icons.Rounded.CloudOff
+                        },
+                        contentDescription = null,
+                        tint = if (cloudSyncState.isSignedIn) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.cloud_sync_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                if (!cloudSyncState.isSignedIn) {
+                    Text(
+                        text = stringResource(R.string.cloud_sync_desc_signed_out),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
-                    if (isAdFreeActive && preferences.payPalOrderId.isNotBlank()) {
+                    if (authError != null) {
                         Text(
-                            text = stringResource(R.string.paypal_active_order_info, preferences.payPalOrderId),
+                            text = authError.orEmpty(),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
-
-                    if (!payPalState.statusMessage.isNullOrBlank()) {
-                        Text(
-                            text = payPalState.statusMessage.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (payPalState.isError) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.secondary
-                            }
-                        )
-                    }
-
-                    if (!isAdFreeActive) {
-                        if (!isSignedInWithGoogle) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AccountCircle,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.paypal_signin_required_notice),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                    Button(
+                        onClick = {
+                            if (!authBusy) {
+                                authBusy = true
+                                authError = null
+                                coroutineScope.launch {
+                                    when (val outcome = GoogleAuthUiHelper.signInInteractive(context, credentialManager)) {
+                                        is GoogleSignInOutcome.Success -> onSyncCloudNow()
+                                        is GoogleSignInOutcome.Error -> authError = outcome.message
+                                        GoogleSignInOutcome.Cancelled -> Unit
+                                    }
+                                    authBusy = false
                                 }
                             }
-                        } else if (cloudSyncState.userEmail.isNotBlank()) {
-                            Text(
-                                text = stringResource(R.string.paypal_linked_account_info, cloudSyncState.userEmail),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                        },
+                        enabled = !authBusy,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_cloud_signin_button")
+                    ) {
+                        if (authBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                         }
-
+                        Text(text = stringResource(R.string.comments_signin_button))
+                    }
+                } else {
+                    Text(
+                        text = cloudSyncState.userEmail.ifBlank { cloudSyncState.userName },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when {
+                            cloudSyncState.isSyncing -> stringResource(R.string.cloud_sync_syncing)
+                            cloudSyncState.errorMessage != null -> cloudSyncState.errorMessage.orEmpty()
+                            else -> stringResource(
+                                R.string.cloud_sync_synced_counts,
+                                cloudSyncState.syncedProfilesCount,
+                                cloudSyncState.syncedFavoritesCount,
+                                cloudSyncState.syncedHistoryCount
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (cloudSyncState.errorMessage != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.secondary
+                        }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Button(
                             onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val launcher = adFreeCheckoutLauncher
-                                if (launcher != null) {
-                                    launcher()
-                                } else {
-                                    val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-                                    payPalManager?.startCheckout(activity, userId = currentUid)
-                                }
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSyncCloudNow()
                             },
-                            enabled = !payPalState.isBusy,
+                            enabled = !cloudSyncState.isSyncing,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .testTag("settings_ad_free_paypal_button")
+                                .testTag("settings_cloud_sync_now")
                         ) {
-                            if (payPalState.isBusy) {
+                            if (cloudSyncState.isSyncing) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
                                     color = Color.White
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
                             } else {
                                 Icon(
-                                    imageVector = if (isSignedInWithGoogle) {
-                                        Icons.Rounded.WorkspacePremium
-                                    } else {
-                                        Icons.Rounded.AccountCircle
-                                    },
+                                    imageVector = Icons.Rounded.CloudSync,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                             }
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = stringResource(
-                                    if (isSignedInWithGoogle) {
-                                        R.string.paypal_pay_cta
-                                    } else {
-                                        R.string.paypal_signin_required_cta
-                                    },
-                                    payPalState.priceUsd
-                                ),
+                                text = stringResource(R.string.cloud_sync_now),
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.Bold
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    GoogleAuthUiHelper.signOut(credentialManager)
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_cloud_signout")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = stringResource(R.string.comments_signout_button),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Ad-free purchase card (PayPal + Google account)
+                Surface(
+                    color = if (isAdFreeActive) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    } else {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isAdFreeActive) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.40f)
+                        }
+                    ),
+                    modifier = Modifier.testTag("settings_ad_free_card")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (isAdFreeActive) {
+                                        Icons.Rounded.Verified
+                                    } else {
+                                        Icons.Rounded.WorkspacePremium
+                                    },
+                                    contentDescription = null,
+                                    tint = if (isAdFreeActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.secondary
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (isAdFreeActive) R.string.ad_free_active_title else R.string.ad_free_title
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Surface(
+                                color = if (isAdFreeActive) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                                } else {
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = if (isAdFreeActive) {
+                                        stringResource(R.string.ad_free_active_badge)
+                                    } else {
+                                        "$${payPalState.priceUsd} USD"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isAdFreeActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.secondary
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = stringResource(
+                                if (isAdFreeActive) R.string.ad_free_active_desc else R.string.ad_free_desc
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (isAdFreeActive && preferences.payPalOrderId.isNotBlank()) {
+                            Text(
+                                text = stringResource(R.string.paypal_active_order_info, preferences.payPalOrderId),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
 
-                        if (!payPalState.pendingOrderId.isNullOrBlank()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        payPalManager?.verifyPendingOrExistingOrder(captureIfApproved = true)
-                                    },
-                                    enabled = !payPalState.isBusy,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("settings_ad_free_paypal_verify_button")
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.paypal_verify_payment),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                        if (!payPalState.statusMessage.isNullOrBlank()) {
+                            Text(
+                                text = payPalState.statusMessage.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (payPalState.isError) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.secondary
                                 }
-                                TextButton(
-                                    onClick = { payPalManager?.reopenPendingCheckout(activity) },
-                                    enabled = !payPalState.isBusy,
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Text(stringResource(R.string.paypal_reopen_checkout))
-                                }
-                                TextButton(
-                                    onClick = { payPalManager?.cancelPendingCheckout() },
-                                    enabled = !payPalState.isBusy,
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Text(stringResource(R.string.paypal_cancel_pending))
-                                }
-                            }
+                            )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        if (!isAdFreeActive) {
+                            if (!isSignedInWithGoogle) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AccountCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.paypal_signin_required_notice),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            } else if (cloudSyncState.userEmail.isNotBlank()) {
+                                Text(
+                                    text = stringResource(R.string.paypal_linked_account_info, cloudSyncState.userEmail),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val launcher = adFreeCheckoutLauncher
+                                    if (launcher != null) {
+                                        launcher()
+                                    } else {
+                                        val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+                                        payPalManager?.startCheckout(activity, userId = currentUid)
+                                    }
+                                },
+                                enabled = !payPalState.isBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_ad_free_paypal_button")
+                            ) {
+                                if (payPalState.isBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                } else {
+                                    Icon(
+                                        imageVector = if (isSignedInWithGoogle) {
+                                            Icons.Rounded.WorkspacePremium
+                                        } else {
+                                            Icons.Rounded.AccountCircle
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = stringResource(
+                                        if (isSignedInWithGoogle) {
+                                            R.string.paypal_pay_cta
+                                        } else {
+                                            R.string.paypal_signin_required_cta
+                                        },
+                                        payPalState.priceUsd
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            if (!payPalState.pendingOrderId.isNullOrBlank()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            payPalManager?.verifyPendingOrExistingOrder(captureIfApproved = true)
+                                        },
+                                        enabled = !payPalState.isBusy,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("settings_ad_free_paypal_verify_button")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.paypal_verify_payment),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { payPalManager?.reopenPendingCheckout(activity) },
+                                        enabled = !payPalState.isBusy,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(stringResource(R.string.paypal_reopen_checkout))
+                                    }
+                                    TextButton(
+                                        onClick = { payPalManager?.cancelPendingCheckout() },
+                                        enabled = !payPalState.isBusy,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(stringResource(R.string.paypal_cancel_pending))
+                                    }
+                                }
+                            }
+
                             OutlinedButton(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2800,163 +2868,216 @@ private fun PlaybackSettingsBottomSheet(
                         }
                     }
                 }
-            }
 
-            if (!isAdFreeActive) {
-                val adManager = LocalInterstitialAdManager.current
-                val adStatus by (adManager?.adStatus ?: remember { kotlinx.coroutines.flow.MutableStateFlow<InterstitialAdStatus>(InterstitialAdStatus.Idle) })
-                    .collectAsStateWithLifecycle()
-                val cadenceInfo = remember(preferences.episodesWatchedForAds) {
-                    EpisodeAdCadence.evaluate(preferences.episodesWatchedForAds)
-                }
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.testTag("settings_ads_card")
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                if (!isAdFreeActive) {
+                    val adManager = LocalInterstitialAdManager.current
+                    val adStatus by (adManager?.adStatus ?: remember { kotlinx.coroutines.flow.MutableStateFlow<InterstitialAdStatus>(InterstitialAdStatus.Idle) })
+                        .collectAsStateWithLifecycle()
+                    val cadenceInfo = remember(preferences.episodesWatchedForAds) {
+                        EpisodeAdCadence.evaluate(preferences.episodesWatchedForAds)
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.testTag("settings_ads_card")
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_ads_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text(
-                                    text = if (cadenceInfo.totalEpisodesCount == 0) {
-                                        "1er ep."
-                                    } else {
-                                        "${cadenceInfo.episodesInCycle}/${EpisodeAdCadence.EPISODES_PER_AD}"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = stringResource(R.string.settings_ads_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        LinearProgressIndicator(
-                            progress = {
-                                if (cadenceInfo.totalEpisodesCount == 0) {
-                                    0f
-                                } else {
-                                    cadenceInfo.episodesInCycle / EpisodeAdCadence.EPISODES_PER_AD.toFloat()
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_ads_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
-                            },
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
-                        Text(
-                            text = if (cadenceInfo.totalEpisodesCount == 0) {
-                                stringResource(R.string.settings_ads_progress_first)
-                            } else {
-                                stringResource(R.string.settings_ads_progress, cadenceInfo.episodesInCycle)
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                        val adStatusText = when (val s = adStatus) {
-                            InterstitialAdStatus.Idle -> stringResource(R.string.settings_ads_status_idle)
-                            InterstitialAdStatus.Loading -> stringResource(R.string.settings_ads_status_loading)
-                            InterstitialAdStatus.Ready -> stringResource(R.string.settings_ads_status_ready)
-                            is InterstitialAdStatus.Failed -> stringResource(R.string.settings_ads_status_failed, s.code, s.message)
-                        }
-                        Text(
-                            text = adStatusText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = when (adStatus) {
-                                is InterstitialAdStatus.Failed -> MaterialTheme.colorScheme.error
-                                InterstitialAdStatus.Ready -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = if (cadenceInfo.totalEpisodesCount == 0) {
+                                            "1er ep."
+                                        } else {
+                                            "${cadenceInfo.episodesInCycle}/${EpisodeAdCadence.EPISODES_PER_AD}"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
-                        )
-                        if (adStatus is InterstitialAdStatus.Failed) {
-                            OutlinedButton(
-                                onClick = {
-                                    adManager?.preload(preferredContext = activity ?: context, forceResetRetries = true)
+                            Text(
+                                text = stringResource(R.string.settings_ads_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LinearProgressIndicator(
+                                progress = {
+                                    if (cadenceInfo.totalEpisodesCount == 0) {
+                                        0f
+                                    } else {
+                                        cadenceInfo.episodesInCycle / EpisodeAdCadence.EPISODES_PER_AD.toFloat()
+                                    }
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.outlineVariant,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_ads_reload_button")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_ads_reload),
-                                    style = MaterialTheme.typography.labelMedium
-                                )
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+                            Text(
+                                text = if (cadenceInfo.totalEpisodesCount == 0) {
+                                    stringResource(R.string.settings_ads_progress_first)
+                                } else {
+                                    stringResource(R.string.settings_ads_progress, cadenceInfo.episodesInCycle)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            val adStatusText = when (val s = adStatus) {
+                                InterstitialAdStatus.Idle -> stringResource(R.string.settings_ads_status_idle)
+                                InterstitialAdStatus.Loading -> stringResource(R.string.settings_ads_status_loading)
+                                InterstitialAdStatus.Ready -> stringResource(R.string.settings_ads_status_ready)
+                                is InterstitialAdStatus.Failed -> stringResource(R.string.settings_ads_status_failed, s.code, s.message)
+                            }
+                            Text(
+                                text = adStatusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when (adStatus) {
+                                    is InterstitialAdStatus.Failed -> MaterialTheme.colorScheme.error
+                                    InterstitialAdStatus.Ready -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            if (adStatus is InterstitialAdStatus.Failed) {
+                                OutlinedButton(
+                                    onClick = {
+                                        adManager?.preload(preferredContext = activity ?: context, forceResetRetries = true)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_ads_reload_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_ads_reload),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
 
+@Composable
+private fun SettingsCategoryCard(
+    title: String,
+    summary: String,
+    icon: ImageVector,
+    accentColor: Color,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    testTag: String,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (expanded) 0.52f else 0.40f),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) accentColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag(testTag),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedButton(
-                    onClick = onOpenProfileSwitcher,
+                Surface(
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("settings_switch_profile_button")
+                    color = accentColor.copy(alpha = 0.15f),
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
-                        text = "Perfil (${activeProfile.name})",
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (expanded) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Contraer $title" else "Expandir $title",
+                    tint = if (expanded) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
 
-                OutlinedButton(
-                    onClick = onOpenConnectionConfig,
-                    shape = RoundedCornerShape(12.dp),
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("settings_connection_button")
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Red ${selectedProvider.displayName}",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    content()
                 }
             }
         }

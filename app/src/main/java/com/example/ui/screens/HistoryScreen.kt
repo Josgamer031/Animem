@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,8 +25,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -71,13 +74,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -139,8 +143,8 @@ fun HistoryScreen(
     val downloads by viewModel.offlineDownloads.collectAsStateWithLifecycle()
     val downloadsWifiOnly by viewModel.downloadsWifiOnly.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle() // 0 = Historial, 1 = Mi Lista, 2 = Descargas, 3 = Estadísticas
     val haptics = LocalHapticFeedback.current
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Historial, 1 = Mi Lista, 2 = Descargas, 3 = Estadísticas
     var showCreateCollectionDialog by rememberSaveable { mutableStateOf(false) }
     var newCollectionName by rememberSaveable { mutableStateOf("") }
     var collectionTargetFavorite by remember { mutableStateOf<FavoriteAnime?>(null) }
@@ -287,6 +291,7 @@ fun HistoryScreen(
                     com.example.ui.components.ProfileAvatarImage(
                         avatarKey = activeProfile.avatarKey,
                         customAvatarPath = activeProfile.customAvatarPath,
+                        customAvatarData = activeProfile.customAvatarData,
                         contentDescription = activeProfile.name,
                         modifier = Modifier
                             .size(40.dp)
@@ -387,7 +392,7 @@ fun HistoryScreen(
                     )
                 ),
                 selectedIndex = selectedTab,
-                onSelectTab = { selectedTab = it }
+                onSelectTab = viewModel::selectTab
             )
 
             CloudSyncCompactBanner(
@@ -419,35 +424,99 @@ fun HistoryScreen(
                             )
                         }
                     } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            itemsIndexed(
-                                items = entries,
-                                key = { _, it -> "${it.profileId}_${it.providerId}_${it.animeSlug}_${it.episodeNumber}" }
-                            ) { index, entry ->
-                                StaggeredReveal(index = index, maxStaggerItems = 7) {
-                                    HistoryEntryCard(
-                                        entry = entry,
-                                        onPlay = {
-                                            onPlayEpisode(
-                                                entry.animeSlug,
-                                                entry.episodeNumber,
-                                                entry.animeTitle,
-                                                entry.coverUrl,
-                                                entry.providerId,
-                                                entry.episodeUrl
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val isWideHistory = maxWidth >= 700.dp
+                            val horizontalPadding = if (maxWidth >= 600.dp) 24.dp else 16.dp
+                            val savedScroll = remember { viewModel.getTabScrollPosition(0) }
+                            if (isWideHistory) {
+                                val historyGridState = remember {
+                                    LazyGridState(savedScroll.first, savedScroll.second)
+                                }
+                                LaunchedEffect(historyGridState) {
+                                    snapshotFlow {
+                                        historyGridState.firstVisibleItemIndex to historyGridState.firstVisibleItemScrollOffset
+                                    }.collect { (idx, off) ->
+                                        viewModel.saveTabScrollPosition(0, idx, off)
+                                    }
+                                }
+                                LazyVerticalGrid(
+                                    state = historyGridState,
+                                    columns = GridCells.Fixed(2),
+                                    contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    itemsIndexed(
+                                        items = entries,
+                                        key = { _, it -> "${it.profileId}_${it.providerId}_${it.animeSlug}_${it.episodeNumber}" }
+                                    ) { index, entry ->
+                                        StaggeredReveal(index = index, maxStaggerItems = 8) {
+                                            HistoryEntryCard(
+                                                entry = entry,
+                                                onPlay = {
+                                                    onPlayEpisode(
+                                                        entry.animeSlug,
+                                                        entry.episodeNumber,
+                                                        entry.animeTitle,
+                                                        entry.coverUrl,
+                                                        entry.providerId,
+                                                        entry.episodeUrl
+                                                    )
+                                                },
+                                                onOpenDetail = { onOpenAnime(entry.animeSlug, entry.providerId) },
+                                                onDelete = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    viewModel.removeEntry(entry.animeSlug, entry.episodeNumber, entry.providerId)
+                                                },
+                                                modifier = Modifier.animateItem()
                                             )
-                                        },
-                                        onOpenDetail = { onOpenAnime(entry.animeSlug, entry.providerId) },
-                                        onDelete = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            viewModel.removeEntry(entry.animeSlug, entry.episodeNumber, entry.providerId)
-                                        },
-                                        modifier = Modifier.animateItem()
-                                    )
+                                        }
+                                    }
+                                }
+                            } else {
+                                val historyListState = remember {
+                                    LazyListState(savedScroll.first, savedScroll.second)
+                                }
+                                LaunchedEffect(historyListState) {
+                                    snapshotFlow {
+                                        historyListState.firstVisibleItemIndex to historyListState.firstVisibleItemScrollOffset
+                                    }.collect { (idx, off) ->
+                                        viewModel.saveTabScrollPosition(0, idx, off)
+                                    }
+                                }
+                                LazyColumn(
+                                    state = historyListState,
+                                    contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    itemsIndexed(
+                                        items = entries,
+                                        key = { _, it -> "${it.profileId}_${it.providerId}_${it.animeSlug}_${it.episodeNumber}" }
+                                    ) { index, entry ->
+                                        StaggeredReveal(index = index, maxStaggerItems = 7) {
+                                            HistoryEntryCard(
+                                                entry = entry,
+                                                onPlay = {
+                                                    onPlayEpisode(
+                                                        entry.animeSlug,
+                                                        entry.episodeNumber,
+                                                        entry.animeTitle,
+                                                        entry.coverUrl,
+                                                        entry.providerId,
+                                                        entry.episodeUrl
+                                                    )
+                                                },
+                                                onOpenDetail = { onOpenAnime(entry.animeSlug, entry.providerId) },
+                                                onDelete = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    viewModel.removeEntry(entry.animeSlug, entry.episodeNumber, entry.providerId)
+                                                },
+                                                modifier = Modifier.animateItem()
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -563,34 +632,59 @@ fun HistoryScreen(
                                 )
                             }
                         } else {
-                            LazyVerticalGrid(
-                                columns = GridCells.Adaptive(142.dp),
-                                contentPadding = PaddingValues(16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                itemsIndexed(
-                                    items = filteredFavorites,
-                                    key = { _, it -> "${it.profileId}_${it.providerId}_${it.animeSlug}" }
-                                ) { index, fav ->
-                                    StaggeredReveal(index = index, maxStaggerItems = 8) {
-                                        FavoriteGridItem(
-                                            favorite = fav,
-                                            onClick = { onOpenAnime(fav.animeSlug, fav.providerId) },
-                                            onChangeStatus = { newStatus ->
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                viewModel.updateFavoriteStatus(fav.animeSlug, fav.providerId, newStatus)
-                                            },
-                                            onManageCollections = {
-                                                collectionTargetFavorite = fav
-                                            },
-                                            onRemove = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                viewModel.removeFavorite(fav.animeSlug, fav.providerId)
-                                            },
-                                            modifier = Modifier.animateItem()
-                                        )
+                            val myListFilterKey = "${selectedStatusFilter?.name.orEmpty()}:${selectedCollectionId.orEmpty()}"
+                            val savedScroll = remember(myListFilterKey) { viewModel.getTabScrollPosition(1) }
+                            val favoritesGridState = remember(myListFilterKey) {
+                                LazyGridState(savedScroll.first, savedScroll.second)
+                            }
+                            LaunchedEffect(favoritesGridState, myListFilterKey) {
+                                snapshotFlow {
+                                    favoritesGridState.firstVisibleItemIndex to favoritesGridState.firstVisibleItemScrollOffset
+                                }.collect { (idx, off) ->
+                                    viewModel.saveTabScrollPosition(1, idx, off)
+                                }
+                            }
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val isWide = maxWidth >= 600.dp
+                                val tileMinSize = when {
+                                    maxWidth >= 900.dp -> 172.dp
+                                    isWide -> 156.dp
+                                    else -> 142.dp
+                                }
+                                val horizontalPadding = if (isWide) 24.dp else 16.dp
+                                val spacing = if (isWide) 16.dp else 12.dp
+                                val vSpacing = if (isWide) 16.dp else 14.dp
+
+                                LazyVerticalGrid(
+                                    state = favoritesGridState,
+                                    columns = GridCells.Adaptive(tileMinSize),
+                                    contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing),
+                                    verticalArrangement = Arrangement.spacedBy(vSpacing),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    itemsIndexed(
+                                        items = filteredFavorites,
+                                        key = { _, it -> "${it.profileId}_${it.providerId}_${it.animeSlug}" }
+                                    ) { index, fav ->
+                                        StaggeredReveal(index = index, maxStaggerItems = 8) {
+                                            FavoriteGridItem(
+                                                favorite = fav,
+                                                onClick = { onOpenAnime(fav.animeSlug, fav.providerId) },
+                                                onChangeStatus = { newStatus ->
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    viewModel.updateFavoriteStatus(fav.animeSlug, fav.providerId, newStatus)
+                                                },
+                                                onManageCollections = {
+                                                    collectionTargetFavorite = fav
+                                                },
+                                                onRemove = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    viewModel.removeFavorite(fav.animeSlug, fav.providerId)
+                                                },
+                                                modifier = Modifier.animateItem()
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -603,6 +697,8 @@ fun HistoryScreen(
                         downloads = downloads,
                         wifiOnly = downloadsWifiOnly,
                         storageStats = storageStats,
+                        initialScroll = remember { viewModel.getTabScrollPosition(2) },
+                        onSaveScroll = { idx, off -> viewModel.saveTabScrollPosition(2, idx, off) },
                         onToggleWifiOnly = { enabled ->
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             viewModel.setDownloadsWifiOnly(enabled)
@@ -638,7 +734,9 @@ fun HistoryScreen(
                 else -> {
                     ProfileStatsTab(
                         profileName = activeProfile.name,
-                        stats = profileStats
+                        stats = profileStats,
+                        initialScroll = remember { viewModel.getTabScrollPosition(3) },
+                        onSaveScroll = { idx, off -> viewModel.saveTabScrollPosition(3, idx, off) }
                     )
                 }
             }
@@ -803,9 +901,22 @@ private fun CloudSyncCompactBanner(
 @Composable
 private fun ProfileStatsTab(
     profileName: String,
-    stats: ProfileWatchStats
+    stats: ProfileWatchStats,
+    initialScroll: Pair<Int, Int> = 0 to 0,
+    onSaveScroll: (Int, Int) -> Unit = { _, _ -> }
 ) {
+    val statsListState = remember {
+        LazyListState(initialScroll.first, initialScroll.second)
+    }
+    LaunchedEffect(statsListState) {
+        snapshotFlow {
+            statsListState.firstVisibleItemIndex to statsListState.firstVisibleItemScrollOffset
+        }.collect { (idx, off) ->
+            onSaveScroll(idx, off)
+        }
+    }
     LazyColumn(
+        state = statsListState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier
@@ -1245,6 +1356,8 @@ private fun DownloadsTab(
     downloads: List<OfflineEpisodeDownload>,
     wifiOnly: Boolean,
     storageStats: OfflineStorageStats,
+    initialScroll: Pair<Int, Int> = 0 to 0,
+    onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
     onToggleWifiOnly: (Boolean) -> Unit,
     onClearFailed: () -> Unit,
     onPlayEpisode: (OfflineEpisodeDownload) -> Unit,
@@ -1252,6 +1365,16 @@ private fun DownloadsTab(
     onRetry: (OfflineEpisodeDownload) -> Unit,
     onRemove: (OfflineEpisodeDownload) -> Unit
 ) {
+    val downloadsListState = remember {
+        LazyListState(initialScroll.first, initialScroll.second)
+    }
+    LaunchedEffect(downloadsListState) {
+        snapshotFlow {
+            downloadsListState.firstVisibleItemIndex to downloadsListState.firstVisibleItemScrollOffset
+        }.collect { (idx, off) ->
+            onSaveScroll(idx, off)
+        }
+    }
     val completedCount = remember(downloads) {
         downloads.count { it.status == DownloadStatus.COMPLETED }
     }
@@ -1266,6 +1389,7 @@ private fun DownloadsTab(
     }
 
     LazyColumn(
+        state = downloadsListState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier

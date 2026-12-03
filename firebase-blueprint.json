@@ -150,6 +150,7 @@
           "enum": ["GENERAL", "RECOMMENDATION", "DEBATE", "REVIEW", "QUESTION"]
         },
         "content": { "type": "string" },
+        "spoiler": { "type": "boolean" },
         "animeSlug": { "type": "string" },
         "animeTitle": { "type": "string" },
         "providerId": { "type": "string" },
@@ -183,6 +184,7 @@
         "authorAvatarUrl": { "type": "string" },
         "postId": { "type": "string" },
         "text": { "type": "string" },
+        "spoiler": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -205,6 +207,7 @@
         "name": { "type": "string" },
         "avatarKey": { "type": "string" },
         "pinHash": { "type": "string" },
+        "customAvatarData": { "type": "string" },
         "preferredProviderId": {
           "type": "string",
           "enum": ["jkanime", "latanime"]

@@ -48,6 +48,80 @@ object ProfilePinHelper {
 object ProfileAvatarStorage {
     private const val AVATAR_DIR = "profile_avatars"
     private const val TARGET_SIZE_PX = 512
+    private const val CLOUD_AVATAR_SIZE_PX = 160
+    private const val CLOUD_AVATAR_MAX_BASE64_CHARS = 75_000
+    const val CLOUD_AVATAR_RULE_MAX_CHARS = 90_000
+    private val base64Regex = Regex("""^[A-Za-z0-9+/=]+$""")
+
+    fun isValidCloudAvatarData(data: String): Boolean {
+        val clean = data.trim()
+        return clean.isEmpty() || (clean.length <= CLOUD_AVATAR_RULE_MAX_CHARS && base64Regex.matches(clean))
+    }
+
+    fun encodeExistingAvatarToCloudData(path: String): String {
+        val cleanPath = path.trim()
+        if (cleanPath.isBlank()) return ""
+        val file = File(cleanPath)
+        if (!file.exists() || !file.isFile) return ""
+        return runCatching {
+            val decoded = BitmapFactory.decodeFile(cleanPath) ?: return@runCatching ""
+            val smallSquare = cropAndScaleSquare(decoded, CLOUD_AVATAR_SIZE_PX)
+            if (smallSquare !== decoded) {
+                decoded.recycle()
+            }
+            val encoded = try {
+                var best = ""
+                for (quality in listOf(76, 62, 48, 35)) {
+                    val baos = java.io.ByteArrayOutputStream()
+                    smallSquare.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                    val candidate = android.util.Base64.encodeToString(
+                        baos.toByteArray(),
+                        android.util.Base64.NO_WRAP
+                    )
+                    if (candidate.length <= CLOUD_AVATAR_MAX_BASE64_CHARS) {
+                        best = candidate
+                        break
+                    }
+                }
+                best
+            } finally {
+                smallSquare.recycle()
+            }
+            encoded
+        }.getOrDefault("")
+    }
+
+    fun decodeCloudAvatarBytes(data: String): ByteArray? {
+        val clean = data.trim()
+        if (clean.isBlank() || !isValidCloudAvatarData(clean)) return null
+        return runCatching {
+            android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
+                .takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    fun materializeCloudAvatar(
+        context: Context,
+        profileId: String,
+        cloudData: String
+    ): String {
+        val bytes = decodeCloudAvatarBytes(cloudData) ?: return ""
+        return runCatching {
+            val dir = File(context.filesDir, AVATAR_DIR).apply { mkdirs() }
+            val safeHint = profileId.replace(Regex("""[^a-zA-Z0-9_-]"""), "").take(16).ifBlank { "p" }
+            val hash = MessageDigest.getInstance("SHA-256")
+                .digest(bytes)
+                .take(6)
+                .joinToString("") { "%02x".format(it) }
+            val outFile = File(dir, "cloud_${safeHint}_${hash}.jpg")
+            if (!outFile.exists() || outFile.length() == 0L) {
+                FileOutputStream(outFile).use { stream ->
+                    stream.write(bytes)
+                }
+            }
+            outFile.absolutePath
+        }.getOrDefault("")
+    }
 
     suspend fun importFromUri(
         context: Context,

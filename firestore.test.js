@@ -442,9 +442,14 @@ test("Community posts and replies enforce auth, PII absence, bounded like toggli
     )
   );
 
-  // Valid create + query succeeds
+  // Valid create + query succeeds (with and without spoiler flag); non-boolean spoiler rejected
+  await assertFails(
+    alicePosts.doc("bad_spoiler").set(
+      buildValidCommunityPostPayload(ALICE_UID, { spoiler: "yes" })
+    )
+  );
   await assertSucceeds(
-    alicePosts.doc("post_1").set(buildValidCommunityPostPayload(ALICE_UID))
+    alicePosts.doc("post_1").set(buildValidCommunityPostPayload(ALICE_UID, { spoiler: true }))
   );
   await assertSucceeds(
     bobPosts.orderBy("createdAt", "desc").limit(100).get()
@@ -493,7 +498,7 @@ test("Community posts and replies enforce auth, PII absence, bounded like toggli
 
   const batch = bobDb.batch();
   const replyRef = bobPosts.doc("post_1").collection("replies").doc("reply_1");
-  batch.set(replyRef, buildValidCommunityReplyPayload(BOB_UID, "post_1"));
+  batch.set(replyRef, buildValidCommunityReplyPayload(BOB_UID, "post_1", { spoiler: true }));
   batch.update(bobPosts.doc("post_1"), {
     repliesCount: 1,
     lastReplyId: "reply_1",
@@ -638,6 +643,36 @@ test("Cloud Profiles enforce strict per-user ownership, schema bounds, and immut
       pinHash: "1234",
       updatedAtMillis: 1700000115000,
       updatedAt: new Date(Date.now() - 110),
+    })
+  );
+
+  // Owner can store, update, and clear valid Base64 customAvatarData; invalid/oversized payloads fail
+  await assertSucceeds(
+    aliceProfiles.doc("p_1234abcd").update({
+      customAvatarData: "AQIDBA==",
+      updatedAtMillis: 1700000120000,
+      updatedAt: new Date(Date.now() - 105),
+    })
+  );
+  await assertSucceeds(
+    aliceProfiles.doc("p_1234abcd").update({
+      customAvatarData: "",
+      updatedAtMillis: 1700000125000,
+      updatedAt: new Date(Date.now() - 102),
+    })
+  );
+  await assertFails(
+    aliceProfiles.doc("p_1234abcd").update({
+      customAvatarData: "not valid base64!",
+      updatedAtMillis: 1700000130000,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(
+    aliceProfiles.doc("p_1234abcd").update({
+      customAvatarData: "A".repeat(90001),
+      updatedAtMillis: 1700000135000,
+      updatedAt: new Date(Date.now() - 95),
     })
   );
 

@@ -586,12 +586,18 @@ class JkAnimeParserTest {
             autoPlayNext = false,
             autoSkipOpening = true,
             recentSearches = listOf("Frieren", "Dandadan"),
-            hasCompletedOnboarding = true
+            hasCompletedOnboarding = true,
+            recentSearchesByProfile = mapOf(
+                "p_custom1" to listOf("Naruto", "Bleach")
+            )
         )
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
         val encoded = json.encodeToString(com.example.model.UserPreferences.serializer(), prefs)
         val decoded = json.decodeFromString(com.example.model.UserPreferences.serializer(), encoded)
         assertEquals(prefs, decoded)
+        assertEquals(listOf("Frieren", "Dandadan"), decoded.recentSearchesForProfile("default"))
+        assertEquals(listOf("Naruto", "Bleach"), decoded.recentSearchesForProfile("p_custom1"))
+        assertTrue(decoded.recentSearchesForProfile("p_other").isEmpty())
     }
 
     @Test

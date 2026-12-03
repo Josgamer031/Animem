@@ -225,6 +225,7 @@ class JkAnimeRepository(context: Context? = null) {
 
     private val supplementarySectionsCache = ConcurrentHashMap<AnimeProvider, TimedCacheEntry<HomeSupplementarySections>>()
     private val homeFeedCache = ConcurrentHashMap<AnimeProvider, TimedCacheEntry<HomeFeed>>()
+    private val scheduleCache = ConcurrentHashMap<AnimeProvider, TimedCacheEntry<AnimeSchedule>>()
     private val animeDetailCache = ConcurrentHashMap<String, TimedCacheEntry<AnimeDetail>>()
     private val episodesPageCache = ConcurrentHashMap<String, TimedCacheEntry<JkAnimeParser.EpisodePageResult>>()
     private val relationsCache = ConcurrentHashMap<String, TimedCacheEntry<List<AnimeRelation>>>()
@@ -295,7 +296,7 @@ class JkAnimeRepository(context: Context? = null) {
             isSyncing = true,
             errorMessage = null
         )
-        val localProfiles = profileStore?.profilesFlow?.firstOrNull().orEmpty()
+        val localProfiles = profileStore?.backfillMissingCloudAvatars().orEmpty()
         val localFavs = favoritesStore?.favoritesFlow?.firstOrNull().orEmpty()
         val localHist = historyStore?.historyFlow?.firstOrNull().orEmpty()
         val result = repo.syncAll(user.uid, localProfiles, localFavs, localHist)
@@ -429,7 +430,58 @@ class JkAnimeRepository(context: Context? = null) {
 
     suspend fun togglePremiereFollow(providerId: String, slug: String): Boolean {
         val key = CustomAnimeCollection.buildAnimeKey(providerId, slug)
-        return preferencesStore?.toggleFollowedPremiereAnime(key) ?: false
+        val enabled = preferencesStore?.toggleFollowedPremiereAnime(key) ?: false
+        repositoryScope.launch {
+            syncPremiereScheduleAlerts(fetchIfMissing = enabled)
+        }
+        return enabled
+    }
+
+    suspend fun syncPremiereScheduleAlerts(fetchIfMissing: Boolean = false) {
+        val ctx = appContext ?: return
+        val prefs = preferencesStore?.preferencesFlow?.firstOrNull() ?: UserPreferences()
+        val followedKeys = prefs.followedPremiereAnimes.map { it.lowercase() }.toSet()
+        if (!prefs.premiereAlertsEnabled && followedKeys.isEmpty()) {
+            com.example.notifications.PremiereAlertScheduler.cancelPeriodic(ctx)
+            return
+        }
+        com.example.notifications.PremiereAlertScheduler.schedulePeriodic(ctx)
+
+        val favorites = favoritesStore?.favoritesFlow?.firstOrNull().orEmpty()
+        val trackedFavKeys = if (prefs.premiereAlertsEnabled) {
+            favorites.filter {
+                it.watchStatus == WatchStatus.WATCHING || it.watchStatus == WatchStatus.PLAN_TO_WATCH
+            }.map { "${it.providerId}:${it.animeSlug}".lowercase() }.toSet()
+        } else {
+            emptySet()
+        }
+
+        val allNeededKeys = followedKeys + trackedFavKeys
+        if (allNeededKeys.isEmpty()) return
+
+        val neededProviders = buildSet {
+            if (allNeededKeys.any { it.startsWith("${AnimeProvider.JKANIME.id}:") }) add(AnimeProvider.JKANIME)
+            if (allNeededKeys.any { it.startsWith("${AnimeProvider.LATANIME.id}:") }) add(AnimeProvider.LATANIME)
+        }
+
+        if (fetchIfMissing) {
+            for (prov in neededProviders) {
+                val cached = scheduleCache[prov]
+                if (cached == null || System.currentTimeMillis() - cached.cachedAtMs > 60 * 60_000L) {
+                    getSchedule(prov)
+                }
+            }
+        }
+
+        val schedules = neededProviders.mapNotNull { scheduleCache[it]?.value }
+        if (schedules.isNotEmpty()) {
+            com.example.notifications.PremiereAlertScheduler.syncFromSchedules(
+                context = ctx,
+                schedules = schedules,
+                followedKeys = followedKeys,
+                trackedFavoriteKeys = trackedFavKeys
+            )
+        }
     }
 
     suspend fun markCommunityPostRepliesSeen(postId: String, repliesCount: Int) {
@@ -440,16 +492,19 @@ class JkAnimeRepository(context: Context? = null) {
         preferencesStore?.recordNotifiedPremiereKeys(keys)
     }
 
+    private suspend fun activeProfileId(): String =
+        profileStore?.activeProfileFlow?.firstOrNull()?.id ?: ProfileStore.DEFAULT_PROFILE_ID
+
     suspend fun recordSearchQuery(query: String) {
-        preferencesStore?.recordSearchQuery(query)
+        preferencesStore?.recordSearchQuery(query, activeProfileId())
     }
 
     suspend fun removeSearchQuery(query: String) {
-        preferencesStore?.removeSearchQuery(query)
+        preferencesStore?.removeSearchQuery(query, activeProfileId())
     }
 
     suspend fun clearSearchQueries() {
-        preferencesStore?.clearSearchQueries()
+        preferencesStore?.clearSearchQueries(activeProfileId())
     }
 
     suspend fun setAdFreeWelcomeSeen(seen: Boolean = true) {
@@ -689,6 +744,7 @@ class JkAnimeRepository(context: Context? = null) {
             historyStore?.clearProfile(profileId)
             favoritesStore?.clearProfile(profileId)
             collectionsStore?.clearProfile(profileId)
+            preferencesStore?.clearProfileSearchQueries(profileId)
             val uid = currentSignedInUserId()
             val syncRepo = cloudSyncRepo
             if (uid != null && syncRepo != null) {
@@ -1114,6 +1170,7 @@ class JkAnimeRepository(context: Context? = null) {
                 AnimeProvider.JKANIME -> getJkAnimeSchedule()
             }
         }.onSuccess { schedule ->
+            scheduleCache[provider] = TimedCacheEntry(schedule, System.currentTimeMillis())
             appContext?.let { ctx ->
                 val dayIndex = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK)
                 val todayKey = when (dayIndex) {
@@ -1129,6 +1186,9 @@ class JkAnimeRepository(context: Context? = null) {
                     ?: schedule.days.firstOrNull { it.items.isNotEmpty() }
                 if (today != null && today.items.isNotEmpty()) {
                     WidgetSnapshotStore.updateTodayPremieresFromSchedule(ctx, today.dayLabel, today.items)
+                }
+                repositoryScope.launch {
+                    syncPremiereScheduleAlerts(fetchIfMissing = false)
                 }
             }
         }

@@ -185,4 +185,51 @@ class CloudProfileSyncTest {
         assertEquals(validHash, merged[0].pinHash)
         assertEquals(local.customAvatarPath, merged[0].customAvatarPath)
     }
+
+    @Test
+    fun `CloudProfileDoc validates customAvatarData and mergeProfiles keeps or refreshes avatars`() {
+        val sampleBase64 = "AQIDBAUGBwg="
+        val validCloud = CloudProfileDoc(
+            id = "p_img1",
+            userId = "u_1",
+            profileId = "p_img1",
+            name = "Mikasa",
+            avatarKey = "kitsune",
+            customAvatarData = sampleBase64,
+            createdAtMillis = 100L,
+            updatedAtMillis = 5000L
+        ).toDomain()
+        assertNotNull(validCloud)
+        assertEquals(sampleBase64, validCloud!!.customAvatarData)
+        org.junit.Assert.assertTrue(validCloud.hasCustomAvatar)
+
+        val invalidCloud = CloudProfileDoc(
+            id = "p_img1",
+            userId = "u_1",
+            profileId = "p_img1",
+            name = "Mikasa",
+            avatarKey = "kitsune",
+            customAvatarData = "invalid spaces !@#",
+            createdAtMillis = 100L,
+            updatedAtMillis = 5000L
+        ).toDomain()
+        assertNotNull(invalidCloud)
+        assertEquals("", invalidCloud!!.customAvatarData)
+
+        val olderLocalWithOldPhoto = UserProfile(
+            id = "p_img1",
+            name = "Mikasa",
+            avatarKey = "kitsune",
+            customAvatarPath = "/local/old.jpg",
+            customAvatarData = "OLD_BASE64",
+            createdAtMillis = 100L,
+            updatedAtMillis = 2000L
+        )
+        val mergedNewCloudPhoto = ProfileStore.mergeProfiles(
+            localProfiles = listOf(olderLocalWithOldPhoto),
+            cloudProfiles = listOf(validCloud)
+        )
+        assertEquals(sampleBase64, mergedNewCloudPhoto[0].customAvatarData)
+        assertEquals("", mergedNewCloudPhoto[0].customAvatarPath)
+    }
 }

@@ -8,9 +8,13 @@ import com.example.model.AnimeProvider
 import com.example.model.KitsuneJson
 import com.example.model.ProfilePinUpdate
 import com.example.model.UserProfile
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+import java.io.File
 import java.util.UUID
 
 private val Context.profilesDataStore by preferencesDataStore(name = "kitsune_profiles")
@@ -50,6 +54,13 @@ class ProfileStore(private val context: Context) {
         val newId = "p_${UUID.randomUUID().toString().take(8)}"
         val now = System.currentTimeMillis()
         val cleanCustomAvatar = customAvatarPath.trim()
+        val encodedAvatarData = if (cleanCustomAvatar.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                ProfileAvatarStorage.encodeExistingAvatarToCloudData(cleanCustomAvatar)
+            }
+        } else {
+            ""
+        }
         val pinHash = if (ProfilePinHelper.isValidPin(pin)) {
             ProfilePinHelper.hashPin(newId, pin)
         } else {
@@ -63,7 +74,8 @@ class ProfileStore(private val context: Context) {
             createdAtMillis = now,
             updatedAtMillis = now,
             customAvatarPath = cleanCustomAvatar,
-            pinHash = pinHash
+            pinHash = pinHash,
+            customAvatarData = encodedAvatarData
         )
         context.profilesDataStore.edit { prefs ->
             val current = decodeProfiles(prefs[profilesKey])
@@ -83,6 +95,16 @@ class ProfileStore(private val context: Context) {
     ): UserProfile? {
         val cleanName = name.trim().take(24).ifBlank { "Perfil" }
         val cleanCustomAvatar = customAvatarPath.trim()
+        val existingProfile = profilesFlow.firstOrNull()?.firstOrNull { it.id == profileId }
+        val encodedAvatarData = when {
+            cleanCustomAvatar.isBlank() -> ""
+            existingProfile != null &&
+                existingProfile.customAvatarPath == cleanCustomAvatar &&
+                existingProfile.customAvatarData.isNotBlank() -> existingProfile.customAvatarData
+            else -> withContext(Dispatchers.IO) {
+                ProfileAvatarStorage.encodeExistingAvatarToCloudData(cleanCustomAvatar)
+            }
+        }
         val now = System.currentTimeMillis()
         var updatedProfile: UserProfile? = null
         var replacedAvatarToDelete: String? = null
@@ -106,6 +128,7 @@ class ProfileStore(private val context: Context) {
                         name = cleanName,
                         avatarKey = avatarKey.ifBlank { profile.avatarKey },
                         customAvatarPath = cleanCustomAvatar,
+                        customAvatarData = encodedAvatarData,
                         pinHash = nextPinHash,
                         updatedAtMillis = now
                     ).also { updatedProfile = it }
@@ -119,6 +142,41 @@ class ProfileStore(private val context: Context) {
             ProfileAvatarStorage.deleteLocalAvatar(context, oldPath)
         }
         return updatedProfile
+    }
+
+    suspend fun backfillMissingCloudAvatars(): List<UserProfile> {
+        val current = profilesFlow.firstOrNull().orEmpty()
+        if (current.none { it.customAvatarPath.isNotBlank() && it.customAvatarData.isBlank() }) {
+            return current
+        }
+        val encodedById = withContext(Dispatchers.IO) {
+            buildMap {
+                current.forEach { profile ->
+                    if (profile.customAvatarPath.isNotBlank() && profile.customAvatarData.isBlank()) {
+                        val encoded = ProfileAvatarStorage.encodeExistingAvatarToCloudData(profile.customAvatarPath)
+                        if (encoded.isNotBlank()) {
+                            put(profile.id, encoded)
+                        }
+                    }
+                }
+            }
+        }
+        if (encodedById.isEmpty()) return current
+        var result: List<UserProfile> = current
+        context.profilesDataStore.edit { prefs ->
+            val latest = decodeProfiles(prefs[profilesKey])
+            val updated = latest.map { profile ->
+                val encoded = encodedById[profile.id]
+                if (!encoded.isNullOrBlank() && profile.customAvatarData.isBlank()) {
+                    profile.copy(customAvatarData = encoded)
+                } else {
+                    profile
+                }
+            }
+            prefs[profilesKey] = KitsuneJson.encodeToString(updated)
+            result = updated
+        }
+        return result
     }
 
     suspend fun switchProfile(profileId: String) {
@@ -152,9 +210,40 @@ class ProfileStore(private val context: Context) {
 
     suspend fun mergeFromCloud(cloudProfiles: List<UserProfile>) {
         if (cloudProfiles.isEmpty()) return
+        val restoredFiles = withContext(Dispatchers.IO) {
+            buildMap {
+                cloudProfiles.forEach { profile ->
+                    if (profile.customAvatarData.isNotBlank()) {
+                        val path = ProfileAvatarStorage.materializeCloudAvatar(
+                            context = context,
+                            profileId = profile.id,
+                            cloudData = profile.customAvatarData
+                        )
+                        if (path.isNotBlank()) {
+                            put(profile.id, path)
+                        }
+                    }
+                }
+            }
+        }
         context.profilesDataStore.edit { prefs ->
             val current = decodeProfiles(prefs[profilesKey])
             val result = mergeProfiles(current, cloudProfiles)
+                .map { profile ->
+                    if (profile.customAvatarData.isNotBlank()) {
+                        val existingFile = profile.customAvatarPath.takeIf { it.isNotBlank() }?.let(::File)
+                        val restoredPath = restoredFiles[profile.id]
+                        if ((existingFile == null || !existingFile.exists() || !existingFile.isFile) &&
+                            !restoredPath.isNullOrBlank()
+                        ) {
+                            profile.copy(customAvatarPath = restoredPath)
+                        } else {
+                            profile
+                        }
+                    } else {
+                        profile
+                    }
+                }
                 .ifEmpty { listOf(defaultProfile) }
             prefs[profilesKey] = KitsuneJson.encodeToString(result)
             val activeId = prefs[activeProfileIdKey]
@@ -218,7 +307,11 @@ class ProfileStore(private val context: Context) {
                     val existing = mergedMap[cleanId]
                     if (existing == null || local.updatedAtMillis > existing.updatedAtMillis) {
                         mergedMap[cleanId] = local
-                    } else if (local.customAvatarPath.isNotBlank() && existing.avatarKey == local.avatarKey) {
+                    } else if (
+                        local.customAvatarPath.isNotBlank() &&
+                        existing.avatarKey == local.avatarKey &&
+                        (existing.customAvatarData.isBlank() || existing.customAvatarData == local.customAvatarData)
+                    ) {
                         mergedMap[cleanId] = existing.copy(customAvatarPath = local.customAvatarPath)
                     }
                 }

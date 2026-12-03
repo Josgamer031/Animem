@@ -421,6 +421,7 @@ private fun ProfileSwitcherCard(
                     ProfileAvatarImage(
                         avatarKey = profile.avatarKey,
                         customAvatarPath = profile.customAvatarPath,
+                        customAvatarData = profile.customAvatarData,
                         contentDescription = profile.name,
                         modifier = Modifier
                             .size(76.dp)

@@ -448,7 +448,7 @@ class InterstitialAdManager(private val appContext: Context) {
         activeUnityShowCancelCallback = {
             _adStatus.value = InterstitialAdStatus.Failed(
                 code = CODE_SHOW_TIMEOUT,
-                message = "El anuncio se cerró automáticamente tras 15 s."
+                message = "El anuncio se cerró automáticamente tras 20 s."
             )
             finishAdFlow(rescueToForeground = true, preloadNext = false)
         }
@@ -487,7 +487,7 @@ class InterstitialAdManager(private val appContext: Context) {
                             hasUnityShowStarted = true
                             hasLoadedPlacement = false
                             _isAdReady.value = false
-                            // Hard cap at 15s total from show request so stuck ads auto-close promptly
+                            // Hard cap at 20s total from show request so stuck ads auto-close promptly
                             val elapsedMs = (System.currentTimeMillis() - unityShowRequestedAtMs).coerceAtLeast(0L)
                             val remainingMs = (ACTIVE_SHOW_TIMEOUT_MS - elapsedMs).coerceAtLeast(500L)
                             scheduleShowWatchdog(remainingMs)
@@ -640,7 +640,7 @@ class InterstitialAdManager(private val appContext: Context) {
         const val UNITY_TEST_MODE = false
         const val INIT_WAIT_MAX_MS = 8_000L
         const val START_TIMEOUT_MS = 12_000L
-        const val ACTIVE_SHOW_TIMEOUT_MS = 15_000L
+        const val ACTIVE_SHOW_TIMEOUT_MS = 20_000L
         private val RETRY_BACKOFF_MS = longArrayOf(4_000L, 10_000L, 25_000L)
         private const val CODE_SHOW_TIMEOUT = -11
     }

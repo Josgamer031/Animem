@@ -32,7 +32,15 @@ class ScheduleViewModel(private val repository: JkAnimeRepository) : ViewModel()
     private val _selectedDayIndex = MutableStateFlow(todayMondayFirstIndex())
     val selectedDayIndex: StateFlow<Int> = _selectedDayIndex.asStateFlow()
 
+    private val scrollPositionsByKey = mutableMapOf<String, Pair<Int, Int>>()
     private var loadJob: Job? = null
+
+    fun getScrollPosition(provider: AnimeProvider, dayIndex: Int): Pair<Int, Int> =
+        scrollPositionsByKey["${provider.id}:$dayIndex"] ?: (0 to 0)
+
+    fun saveScrollPosition(provider: AnimeProvider, dayIndex: Int, index: Int, offset: Int) {
+        scrollPositionsByKey["${provider.id}:$dayIndex"] = index to offset
+    }
 
     init {
         viewModelScope.launch {
