@@ -649,4 +649,39 @@ class PlayerViewModel(
             if (idx >= 0) idx else priority.size
         }
     }
+
+    suspend fun publishShort(
+        user: com.google.firebase.auth.FirebaseUser,
+        startPositionMs: Long,
+        endPositionMs: Long,
+        caption: String,
+        spoiler: Boolean
+    ): Result<String> {
+        val communityRepo = repository.createCommunityRepository()
+            ?: return Result.failure(IllegalStateException("Servicio de comunidad no disponible."))
+        val state = _uiState.value
+        val avatarKey = runCatching {
+            repository.activeProfile?.firstOrNull()?.avatarKey
+        }.getOrNull().orEmpty().ifBlank { "kitsune" }
+        val detail = runCatching {
+            repository.getAnimeDetail(state.slug, state.provider).getOrNull()
+        }.getOrNull()
+        return communityRepo.createShort(
+            user = user,
+            authorAvatarKey = avatarKey,
+            animeSlug = state.slug,
+            animeTitle = detail?.title?.takeIf { it.isNotBlank() } ?: state.animeTitle,
+            coverUrl = detail?.coverUrl?.takeIf { it.isNotBlank() } ?: state.coverUrl,
+            providerId = state.provider.id,
+            episodeNumber = state.episodeNumber,
+            episodeUrl = state.episodeUrl,
+            startPositionMs = startPositionMs,
+            endPositionMs = endPositionMs,
+            caption = caption,
+            synopsis = detail?.synopsis.orEmpty(),
+            genres = detail?.genres.orEmpty().take(5),
+            seasonLabel = detail?.airedInfo.orEmpty().ifBlank { detail?.status.orEmpty() },
+            spoiler = spoiler
+        )
+    }
 }

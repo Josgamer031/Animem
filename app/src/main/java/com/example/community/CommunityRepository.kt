@@ -5,6 +5,8 @@ import com.example.R
 import com.example.data.OperationType
 import com.example.data.handleFirestoreError
 import com.example.model.AnimeProvider
+import com.example.model.AnimeShort
+import com.example.model.AnimeShortComment
 import com.example.model.CommunityPost
 import com.example.model.CommunityReply
 import com.example.model.CommunityTopic
@@ -246,4 +248,295 @@ class CommunityRepository(context: Context) {
             Result.failure(Exception(handleFirestoreError(e, OperationType.DELETE, path)))
         }
     }
+
+    // region Shorts (Anime Episode Clips)
+
+    private fun shortsCollection() =
+        db.collection("community").document("global").collection("shorts")
+
+    private fun shortCommentsCollection(shortId: String) =
+        shortsCollection().document(shortId).collection("comments")
+
+    fun observeShorts(): Flow<List<AnimeShort>> =
+        shortsCollection()
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(80)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(
+                        AnimeShort::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+            }
+
+    fun observeShortComments(shortId: String): Flow<List<AnimeShortComment>> =
+        shortCommentsCollection(shortId)
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limit(100)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(
+                        AnimeShortComment::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+            }
+
+    suspend fun createShort(
+        user: FirebaseUser,
+        authorAvatarKey: String,
+        animeSlug: String,
+        animeTitle: String,
+        coverUrl: String,
+        providerId: String,
+        episodeNumber: Int,
+        episodeUrl: String,
+        startPositionMs: Long,
+        endPositionMs: Long,
+        caption: String,
+        synopsis: String = "",
+        genres: List<String> = emptyList(),
+        seasonLabel: String = "",
+        spoiler: Boolean = false
+    ): Result<String> {
+        val cleanSlug = animeSlug.trim().take(160)
+        val cleanTitle = animeTitle.trim().take(200)
+        if (cleanSlug.isEmpty() || cleanTitle.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Datos del anime incompletos para crear el clip."))
+        }
+        val cleanEpisode = episodeNumber.coerceIn(1, 5000)
+        val cleanStart = startPositionMs.coerceIn(0L, 14_400_000L)
+        val cleanEnd = endPositionMs.coerceIn(cleanStart + 3_000L, cleanStart + 60_000L)
+        val cleanCaption = caption.trim().take(400)
+        val cleanProvider = AnimeProvider.fromId(providerId).id
+        val path = "community/global/shorts"
+        return try {
+            val authorName = user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+                ?: "Otaku"
+            val avatarKey = authorAvatarKey.trim().ifBlank { "kitsune" }.take(32)
+            val avatarUrl = user.photoUrl?.toString()?.trim()?.takeIf { it.isNotBlank() }?.take(400)
+            val cleanCover = coverUrl.trim().take(400)
+            val cleanEpisodeUrl = episodeUrl.trim().take(400)
+            val cleanSynopsis = synopsis.trim().take(600)
+            val cleanSeason = seasonLabel.trim().take(60)
+            val cleanGenres = genres
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(5)
+
+            val payload = hashMapOf<String, Any>(
+                "userId" to user.uid,
+                "authorName" to authorName,
+                "authorAvatarKey" to avatarKey,
+                "animeSlug" to cleanSlug,
+                "animeTitle" to cleanTitle,
+                "providerId" to cleanProvider,
+                "episodeNumber" to cleanEpisode,
+                "startPositionMs" to cleanStart,
+                "endPositionMs" to cleanEnd,
+                "caption" to cleanCaption,
+                "spoiler" to spoiler,
+                "likesCount" to 0,
+                "likedUserIds" to emptyList<String>(),
+                "savesCount" to 0,
+                "savedUserIds" to emptyList<String>(),
+                "commentsCount" to 0,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (avatarUrl != null) payload["authorAvatarUrl"] = avatarUrl
+            if (cleanCover.isNotEmpty()) payload["coverUrl"] = cleanCover
+            if (cleanEpisodeUrl.isNotEmpty()) payload["episodeUrl"] = cleanEpisodeUrl
+            if (cleanSynopsis.isNotEmpty()) payload["synopsis"] = cleanSynopsis
+            if (cleanGenres.isNotEmpty()) payload["genres"] = cleanGenres
+            if (cleanSeason.isNotEmpty()) payload["seasonLabel"] = cleanSeason
+
+            val docRef = shortsCollection().document()
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.CREATE, path)))
+        }
+    }
+
+    suspend fun toggleShortLike(shortId: String, userId: String): Result<Unit> {
+        val cleanId = shortId.trim()
+        if (cleanId.isEmpty() || userId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Inicia sesión con Google para dar me gusta."))
+        }
+        val path = "community/global/shorts/$cleanId"
+        return try {
+            val docRef = shortsCollection().document(cleanId)
+            db.runTransaction { transaction ->
+                val snapshot = transaction.get(docRef)
+                if (!snapshot.exists()) {
+                    throw IllegalStateException("El clip ya no existe.")
+                }
+                val current = (snapshot.get("likedUserIds") as? List<*>)
+                    ?.mapNotNull { it?.toString() }
+                    ?.distinct()
+                    .orEmpty()
+                val updated = current.toMutableList()
+                if (userId in updated) {
+                    updated.remove(userId)
+                } else {
+                    if (updated.size >= 200) {
+                        throw IllegalStateException("Este clip alcanzó el máximo de me gusta.")
+                    }
+                    updated.add(userId)
+                }
+                transaction.update(
+                    docRef,
+                    mapOf(
+                        "likedUserIds" to updated,
+                        "likesCount" to updated.size,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path)))
+        }
+    }
+
+    suspend fun toggleShortSave(shortId: String, userId: String): Result<Unit> {
+        val cleanId = shortId.trim()
+        if (cleanId.isEmpty() || userId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Inicia sesión con Google para guardar clips."))
+        }
+        val path = "community/global/shorts/$cleanId"
+        return try {
+            val docRef = shortsCollection().document(cleanId)
+            db.runTransaction { transaction ->
+                val snapshot = transaction.get(docRef)
+                if (!snapshot.exists()) {
+                    throw IllegalStateException("El clip ya no existe.")
+                }
+                val current = (snapshot.get("savedUserIds") as? List<*>)
+                    ?.mapNotNull { it?.toString() }
+                    ?.distinct()
+                    .orEmpty()
+                val updated = current.toMutableList()
+                if (userId in updated) {
+                    updated.remove(userId)
+                } else {
+                    if (updated.size >= 200) {
+                        throw IllegalStateException("Este clip alcanzó el máximo de guardados.")
+                    }
+                    updated.add(userId)
+                }
+                transaction.update(
+                    docRef,
+                    mapOf(
+                        "savedUserIds" to updated,
+                        "savesCount" to updated.size,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path)))
+        }
+    }
+
+    suspend fun createShortComment(
+        shortId: String,
+        user: FirebaseUser,
+        authorAvatarKey: String,
+        text: String,
+        spoiler: Boolean = false
+    ): Result<Unit> {
+        val cleanShortId = shortId.trim()
+        val cleanText = text.trim()
+        if (cleanShortId.isEmpty() || cleanText.isEmpty() || cleanText.length > 500) {
+            return Result.failure(
+                IllegalArgumentException("El comentario debe tener entre 1 y 500 caracteres.")
+            )
+        }
+        val path = "community/global/shorts/$cleanShortId/comments"
+        return try {
+            val shortRef = shortsCollection().document(cleanShortId)
+            val commentRef = shortCommentsCollection(cleanShortId).document()
+            val authorName = user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+                ?: "Otaku"
+            val avatarKey = authorAvatarKey.trim().ifBlank { "kitsune" }.take(32)
+            val avatarUrl = user.photoUrl?.toString()?.trim()?.takeIf { it.isNotBlank() }?.take(400)
+
+            val payload = hashMapOf<String, Any>(
+                "userId" to user.uid,
+                "authorName" to authorName,
+                "authorAvatarKey" to avatarKey,
+                "shortId" to cleanShortId,
+                "text" to cleanText,
+                "spoiler" to spoiler,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (avatarUrl != null) payload["authorAvatarUrl"] = avatarUrl
+
+            val batch = db.batch()
+            batch.set(commentRef, payload)
+            batch.update(
+                shortRef,
+                mapOf(
+                    "commentsCount" to FieldValue.increment(1),
+                    "lastCommentId" to commentRef.id,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.CREATE, path)))
+        }
+    }
+
+    suspend fun deleteShort(shortId: String): Result<Unit> {
+        val cleanId = shortId.trim()
+        if (cleanId.isEmpty()) return Result.success(Unit)
+        val path = "community/global/shorts/$cleanId"
+        return try {
+            shortsCollection().document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.DELETE, path)))
+        }
+    }
+
+    suspend fun deleteShortComment(shortId: String, commentId: String): Result<Unit> {
+        val cleanShortId = shortId.trim()
+        val cleanCommentId = commentId.trim()
+        if (cleanShortId.isEmpty() || cleanCommentId.isEmpty()) return Result.success(Unit)
+        val path = "community/global/shorts/$cleanShortId/comments/$cleanCommentId"
+        return try {
+            shortCommentsCollection(cleanShortId).document(cleanCommentId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.DELETE, path)))
+        }
+    }
+
+    // endregion
 }

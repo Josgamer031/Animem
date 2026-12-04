@@ -260,6 +260,83 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AnimeShort": {
+      "title": "AnimeShort",
+      "description": "Community vertical anime clip/short referencing an episode segment with likes, saves, and comment count.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorAvatarKey": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "animeSlug": { "type": "string" },
+        "animeTitle": { "type": "string" },
+        "coverUrl": { "type": "string" },
+        "providerId": {
+          "type": "string",
+          "enum": ["jkanime", "latanime"]
+        },
+        "episodeNumber": { "type": "integer" },
+        "episodeUrl": { "type": "string" },
+        "startPositionMs": { "type": "integer" },
+        "endPositionMs": { "type": "integer" },
+        "caption": { "type": "string" },
+        "synopsis": { "type": "string" },
+        "genres": { "type": "array" },
+        "seasonLabel": { "type": "string" },
+        "spoiler": { "type": "boolean" },
+        "likesCount": { "type": "integer" },
+        "likedUserIds": { "type": "array" },
+        "savesCount": { "type": "integer" },
+        "savedUserIds": { "type": "array" },
+        "commentsCount": { "type": "integer" },
+        "lastCommentId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "authorName",
+        "animeSlug",
+        "animeTitle",
+        "providerId",
+        "episodeNumber",
+        "startPositionMs",
+        "endPositionMs",
+        "caption",
+        "likesCount",
+        "likedUserIds",
+        "savesCount",
+        "savedUserIds",
+        "commentsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AnimeShortComment": {
+      "title": "AnimeShortComment",
+      "description": "Comment posted on a community anime short/clip.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorAvatarKey": { "type": "string" },
+        "authorAvatarUrl": { "type": "string" },
+        "shortId": { "type": "string" },
+        "text": { "type": "string" },
+        "spoiler": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "authorName",
+        "shortId",
+        "text",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -292,6 +369,18 @@
         "$ref": "#/entities/CommunityReply"
       },
       "description": "Replies scoped under each community post."
+    },
+    "/community/{roomId}/shorts/{shortId}": {
+      "schema": {
+        "$ref": "#/entities/AnimeShort"
+      },
+      "description": "Shared vertical anime episode clips/shorts under global room."
+    },
+    "/community/{roomId}/shorts/{shortId}/comments/{commentId}": {
+      "schema": {
+        "$ref": "#/entities/AnimeShortComment"
+      },
+      "description": "Comments scoped under each community anime short."
     },
     "/users/{userId}/profiles/{profileId}": {
       "schema": {

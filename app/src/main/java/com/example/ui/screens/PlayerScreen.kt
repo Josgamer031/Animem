@@ -76,6 +76,7 @@ import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Forum
@@ -263,6 +264,9 @@ fun PlayerScreen(
     var showEpisodesSheet by remember { mutableStateOf(false) }
     var showServersSheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
+    var showCreateShortSheet by remember { mutableStateOf(false) }
+    var shortInitialPosMs by remember { mutableLongStateOf(0L) }
+    var shortEpisodeDurationMs by remember { mutableLongStateOf(0L) }
     var showTvCastSheet by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
@@ -318,6 +322,36 @@ fun PlayerScreen(
             animeTitle = state.animeTitle,
             episodeNumber = state.episodeNumber,
             onDismiss = { showCommentsSheet = false }
+        )
+    }
+
+    if (showCreateShortSheet && !isInPipMode) {
+        val toastContext = LocalContext.current
+        val successMsg = stringResource(R.string.shorts_create_success)
+        com.example.ui.components.CreateAnimeShortSheet(
+            animeTitle = state.animeTitle,
+            episodeNumber = state.episodeNumber,
+            providerId = state.provider.id,
+            initialPositionMs = shortInitialPosMs,
+            episodeDurationMs = shortEpisodeDurationMs,
+            onDismiss = { showCreateShortSheet = false },
+            onPublish = { user, startMs, endMs, caption, spoiler ->
+                viewModel.publishShort(
+                    user = user,
+                    startPositionMs = startMs,
+                    endPositionMs = endMs,
+                    caption = caption,
+                    spoiler = spoiler
+                )
+            },
+            onPublishedSuccess = {
+                showCreateShortSheet = false
+                android.widget.Toast.makeText(
+                    toastContext,
+                    successMsg,
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
         )
     }
 
@@ -476,13 +510,22 @@ fun PlayerScreen(
                             onOpenEpisodes = { showEpisodesSheet = true },
                             onOpenServers = { showServersSheet = true },
                             onOpenComments = { showCommentsSheet = true },
+                            onOpenCreateShort = { posMs, durMs ->
+                                shortInitialPosMs = posMs
+                                shortEpisodeDurationMs = durMs
+                                showCreateShortSheet = true
+                            },
                             onOpenTvCast = { showTvCastSheet = true },
                             onToggleFullscreen = { isFullscreen = !isFullscreen },
                             onBack = onBack,
                             onPrevEpisode = viewModel::skipToPreviousEpisodeIfAvailable,
                             onNextEpisode = viewModel::skipToNextEpisodeIfAvailable,
                             onPlaybackError = viewModel::onNativePlaybackFailed,
-                            onSaveProgress = viewModel::saveWatchProgress
+                            onSaveProgress = { ep, posMs, durMs, url ->
+                                shortInitialPosMs = posMs
+                                if (durMs > 0L) shortEpisodeDurationMs = durMs
+                                viewModel.saveWatchProgress(ep, posMs, durMs, url)
+                            }
                         )
                     }
                 }
@@ -664,6 +707,17 @@ fun PlayerScreen(
                                     )
                                 }
                             }
+                        }
+                        IconButton(
+                            onClick = { showCreateShortSheet = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("player_create_short_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCut,
+                                contentDescription = stringResource(R.string.player_create_short_cd)
+                            )
                         }
                         IconButton(
                             onClick = { showCommentsSheet = true },
@@ -1019,6 +1073,7 @@ private fun NativeExoPlayerBox(
     onOpenEpisodes: () -> Unit,
     onOpenServers: () -> Unit,
     onOpenComments: () -> Unit,
+    onOpenCreateShort: (currentPosMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     onOpenTvCast: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onBack: () -> Unit,
@@ -2450,6 +2505,32 @@ private fun NativeExoPlayerBox(
                                         .size(20.dp)
                                 )
                             }
+                        }
+
+                        // Clip / Short creator button
+                        Surface(
+                            color = glassPillColor,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, glassPillBorder),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                    val curDur = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+                                    exoPlayer.playWhenReady = false
+                                    if (!isCastingVideoToTv) controlsVisible = false
+                                    onOpenCreateShort(curPos, curDur)
+                                }
+                                .testTag("exo_create_short_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCut,
+                                contentDescription = stringResource(R.string.player_create_short_cd),
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .padding(horizontal = 11.dp, vertical = 10.dp)
+                                    .size(20.dp)
+                            )
                         }
 
                         // Episode comments button

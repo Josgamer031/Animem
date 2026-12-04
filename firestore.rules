@@ -174,6 +174,87 @@ service cloud.firestore {
         data.updatedAt <= request.time;
     }
 
+    function isValidAnimeShort(data) {
+      return data.userId is string &&
+        isValidId(data.userId) &&
+        data.authorName is string &&
+        data.authorName.size() >= 1 &&
+        data.authorName.size() <= 60 &&
+        (!('authorAvatarKey' in data) || (data.authorAvatarKey is string && data.authorAvatarKey.size() >= 1 && data.authorAvatarKey.size() <= 32)) &&
+        (!('authorAvatarUrl' in data) || (data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 400)) &&
+        data.animeSlug is string &&
+        data.animeSlug.size() >= 1 &&
+        data.animeSlug.size() <= 160 &&
+        data.animeTitle is string &&
+        data.animeTitle.size() >= 1 &&
+        data.animeTitle.size() <= 200 &&
+        (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 400)) &&
+        data.providerId is string &&
+        data.providerId in ['jkanime', 'latanime'] &&
+        data.episodeNumber is int &&
+        data.episodeNumber >= 1 &&
+        data.episodeNumber <= 5000 &&
+        (!('episodeUrl' in data) || (data.episodeUrl is string && data.episodeUrl.size() <= 400)) &&
+        data.startPositionMs is int &&
+        data.startPositionMs >= 0 &&
+        data.startPositionMs <= 14400000 &&
+        data.endPositionMs is int &&
+        data.endPositionMs >= data.startPositionMs + 3000 &&
+        data.endPositionMs <= data.startPositionMs + 60000 &&
+        data.caption is string &&
+        data.caption.size() <= 400 &&
+        (!('synopsis' in data) || (data.synopsis is string && data.synopsis.size() <= 600)) &&
+        (!('genres' in data) || (
+          data.genres is list &&
+          data.genres.size() <= 5 &&
+          (data.genres.size() == 0 || data.genres[0] is string)
+        )) &&
+        (!('seasonLabel' in data) || (data.seasonLabel is string && data.seasonLabel.size() <= 60)) &&
+        (!('spoiler' in data) || data.spoiler is bool) &&
+        data.likesCount is int &&
+        data.likesCount >= 0 &&
+        data.likesCount <= 200 &&
+        data.likedUserIds is list &&
+        data.likedUserIds.size() <= 200 &&
+        (data.likedUserIds.size() == 0 || data.likedUserIds[0] is string) &&
+        data.likesCount == data.likedUserIds.size() &&
+        data.savesCount is int &&
+        data.savesCount >= 0 &&
+        data.savesCount <= 200 &&
+        data.savedUserIds is list &&
+        data.savedUserIds.size() <= 200 &&
+        (data.savedUserIds.size() == 0 || data.savedUserIds[0] is string) &&
+        data.savesCount == data.savedUserIds.size() &&
+        data.commentsCount is int &&
+        data.commentsCount >= 0 &&
+        data.commentsCount <= 10000 &&
+        (!('lastCommentId' in data) || isValidId(data.lastCommentId)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    function isValidAnimeShortComment(data, shortId) {
+      return data.userId is string &&
+        isValidId(data.userId) &&
+        data.authorName is string &&
+        data.authorName.size() >= 1 &&
+        data.authorName.size() <= 60 &&
+        (!('authorAvatarKey' in data) || (data.authorAvatarKey is string && data.authorAvatarKey.size() >= 1 && data.authorAvatarKey.size() <= 32)) &&
+        (!('authorAvatarUrl' in data) || (data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 400)) &&
+        data.shortId is string &&
+        data.shortId == shortId &&
+        data.text is string &&
+        data.text.size() >= 1 &&
+        data.text.size() <= 500 &&
+        (!('spoiler' in data) || data.spoiler is bool) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
     function isValidCloudProfile(data, userId, profileId) {
       return data.userId is string &&
         data.userId == userId &&
@@ -378,6 +459,143 @@ service cloud.firestore {
           roomId == 'global' &&
           isValidId(postId) &&
           isValidId(replyId) &&
+          existing().userId == request.auth.uid;
+      }
+    }
+
+    match /community/{roomId}/shorts/{shortId} {
+      allow get: if roomId == 'global' && isValidId(shortId);
+      allow list: if roomId == 'global';
+
+      allow create: if isSignedIn() &&
+        roomId == 'global' &&
+        isValidId(shortId) &&
+        incoming().keys().hasAll([
+          'userId', 'authorName', 'animeSlug', 'animeTitle', 'providerId',
+          'episodeNumber', 'startPositionMs', 'endPositionMs', 'caption',
+          'likesCount', 'likedUserIds', 'savesCount', 'savedUserIds',
+          'commentsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'authorName', 'authorAvatarKey', 'authorAvatarUrl',
+          'animeSlug', 'animeTitle', 'coverUrl', 'providerId', 'episodeNumber',
+          'episodeUrl', 'startPositionMs', 'endPositionMs', 'caption',
+          'synopsis', 'genres', 'seasonLabel', 'spoiler',
+          'likesCount', 'likedUserIds', 'savesCount', 'savedUserIds',
+          'commentsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().userId == request.auth.uid &&
+        incoming().likesCount == 0 &&
+        incoming().likedUserIds.size() == 0 &&
+        incoming().savesCount == 0 &&
+        incoming().savedUserIds.size() == 0 &&
+        incoming().commentsCount == 0 &&
+        isValidAnimeShort(incoming());
+
+      allow update: if isSignedIn() &&
+        roomId == 'global' &&
+        isValidId(shortId) &&
+        isValidAnimeShort(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().animeSlug == existing().animeSlug &&
+        incoming().providerId == existing().providerId &&
+        incoming().episodeNumber == existing().episodeNumber &&
+        incoming().createdAt == existing().createdAt && (
+          // Action 1: Author edits caption/spoiler/genres
+          (
+            existing().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'caption', 'spoiler', 'genres', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Any signed-in user toggles only their own UID in likedUserIds
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'likedUserIds', 'likesCount', 'updatedAt'
+            ]) && (
+              (
+                !(request.auth.uid in existing().likedUserIds) &&
+                (request.auth.uid in incoming().likedUserIds) &&
+                incoming().likedUserIds.hasAll(existing().likedUserIds) &&
+                incoming().likedUserIds.size() == existing().likedUserIds.size() + 1
+              ) ||
+              (
+                (request.auth.uid in existing().likedUserIds) &&
+                !(request.auth.uid in incoming().likedUserIds) &&
+                existing().likedUserIds.hasAll(incoming().likedUserIds) &&
+                incoming().likedUserIds.size() == existing().likedUserIds.size() - 1
+              )
+            )
+          ) ||
+          // Action 3: Any signed-in user toggles only their own UID in savedUserIds
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'savedUserIds', 'savesCount', 'updatedAt'
+            ]) && (
+              (
+                !(request.auth.uid in existing().savedUserIds) &&
+                (request.auth.uid in incoming().savedUserIds) &&
+                incoming().savedUserIds.hasAll(existing().savedUserIds) &&
+                incoming().savedUserIds.size() == existing().savedUserIds.size() + 1
+              ) ||
+              (
+                (request.auth.uid in existing().savedUserIds) &&
+                !(request.auth.uid in incoming().savedUserIds) &&
+                existing().savedUserIds.hasAll(incoming().savedUserIds) &&
+                incoming().savedUserIds.size() == existing().savedUserIds.size() - 1
+              )
+            )
+          ) ||
+          // Action 4: Atomic comment batch increments commentsCount alongside creating comment doc
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'commentsCount', 'lastCommentId', 'updatedAt'
+            ]) &&
+            isValidId(incoming().lastCommentId) &&
+            incoming().commentsCount == existing().commentsCount + 1 &&
+            existsAfter(/databases/$(database)/documents/community/$(roomId)/shorts/$(shortId)/comments/$(incoming().lastCommentId))
+          )
+        );
+
+      allow delete: if isSignedIn() &&
+        roomId == 'global' &&
+        isValidId(shortId) &&
+        existing().userId == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow get: if roomId == 'global' && isValidId(shortId) && isValidId(commentId);
+        allow list: if roomId == 'global' && isValidId(shortId);
+
+        allow create: if isSignedIn() &&
+          roomId == 'global' &&
+          isValidId(shortId) &&
+          isValidId(commentId) &&
+          incoming().keys().hasAll([
+            'userId', 'authorName', 'shortId', 'text', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'authorName', 'authorAvatarKey', 'authorAvatarUrl',
+            'shortId', 'text', 'spoiler', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().userId == request.auth.uid &&
+          isValidAnimeShortComment(incoming(), shortId) &&
+          exists(/databases/$(database)/documents/community/$(roomId)/shorts/$(shortId));
+
+        allow update: if isSignedIn() &&
+          roomId == 'global' &&
+          isValidId(shortId) &&
+          isValidId(commentId) &&
+          isValidAnimeShortComment(incoming(), shortId) &&
+          existing().userId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          incoming().shortId == existing().shortId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'spoiler', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+          roomId == 'global' &&
+          isValidId(shortId) &&
+          isValidId(commentId) &&
           existing().userId == request.auth.uid;
       }
     }

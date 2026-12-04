@@ -788,6 +788,19 @@ private fun KitsuneMainShell(
                                             onOpenAnimeDetail = { slug, providerId ->
                                                 navigateToAnimeDetail(slug, providerId)
                                             },
+                                            onPlayEpisode = { slug, ep, title, cover, providerId, epUrl ->
+                                                navController.navigate(
+                                                    PlayerRoute(
+                                                        slug = slug,
+                                                        episodeNumber = ep,
+                                                        animeTitle = title,
+                                                        coverUrl = cover,
+                                                        providerId = providerId,
+                                                        episodeUrl = epUrl
+                                                    )
+                                                )
+                                            },
+                                            okHttpClient = repository.httpClient.okHttpClient,
                                             modifier = Modifier.statusBarsPadding()
                                         )
                                     }

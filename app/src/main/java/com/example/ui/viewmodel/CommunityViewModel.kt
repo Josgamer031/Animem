@@ -8,9 +8,13 @@ import com.example.data.OperationType
 import com.example.data.authStateFlow
 import com.example.data.handleFirestoreError
 import com.example.model.AnimeProvider
+import com.example.model.AnimeShort
+import com.example.model.AnimeShortComment
 import com.example.model.CommunityPost
 import com.example.model.CommunityReply
 import com.example.model.CommunityTopic
+import com.example.model.ResolvedVideo
+import com.example.model.ShortsFilter
 import com.example.model.UserProfile
 import com.example.model.WatchStatus
 import com.google.firebase.Firebase
@@ -48,6 +52,20 @@ sealed interface CommunityFeedState {
     data object Loading : CommunityFeedState
     data class Error(val message: String) : CommunityFeedState
     data class Ready(val posts: List<CommunityPost>) : CommunityFeedState
+}
+
+sealed interface ShortsFeedState {
+    data object SignedOut : ShortsFeedState
+    data object Unavailable : ShortsFeedState
+    data object Loading : ShortsFeedState
+    data class Error(val message: String) : ShortsFeedState
+    data class Ready(val shorts: List<AnimeShort>) : ShortsFeedState
+}
+
+sealed interface ClipStreamState {
+    data object Loading : ClipStreamState
+    data class Ready(val video: ResolvedVideo) : ClipStreamState
+    data class Unavailable(val reason: String) : ClipStreamState
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -532,9 +550,240 @@ class CommunityViewModel(
         }
     }
 
+    // region Shorts (Anime Episode Clips)
+
+    private val _shortsFilter = MutableStateFlow(ShortsFilter.ALL)
+    val shortsFilter: StateFlow<ShortsFilter> = _shortsFilter.asStateFlow()
+
+    private val _shortsRetryTick = MutableStateFlow(0)
+
+    private val _commentsByShort = MutableStateFlow<Map<String, List<AnimeShortComment>>>(emptyMap())
+    val commentsByShort: StateFlow<Map<String, List<AnimeShortComment>>> = _commentsByShort.asStateFlow()
+
+    private val _loadingCommentsShortIds = MutableStateFlow<Set<String>>(emptySet())
+    val loadingCommentsShortIds: StateFlow<Set<String>> = _loadingCommentsShortIds.asStateFlow()
+
+    private val _submittingShortCommentId = MutableStateFlow<String?>(null)
+    val submittingShortCommentId: StateFlow<String?> = _submittingShortCommentId.asStateFlow()
+
+    private val _resolvedClipStreams = MutableStateFlow<Map<String, ClipStreamState>>(emptyMap())
+    val resolvedClipStreams: StateFlow<Map<String, ClipStreamState>> = _resolvedClipStreams.asStateFlow()
+
+    private val shortCommentJobs = mutableMapOf<String, Job>()
+    private val clipResolveJobs = mutableMapOf<String, Job>()
+
+    val shortsState: StateFlow<ShortsFeedState> = combine(
+        currentUser,
+        _shortsFilter,
+        _shortsRetryTick
+    ) { user, filter, tick -> Triple(user, filter, tick) }
+        .flatMapLatest { (user, filter, _) ->
+            val repo = communityRepository
+            when {
+                !isFirebaseAvailable || repo == null -> flowOf<ShortsFeedState>(ShortsFeedState.Unavailable)
+                else -> flow<ShortsFeedState> {
+                    emit(ShortsFeedState.Loading)
+                    repo.observeShorts()
+                        .map { allShorts ->
+                            val uid = user?.uid
+                            val filtered = when (filter) {
+                                ShortsFilter.ALL -> allShorts
+                                ShortsFilter.SAVED -> if (uid != null) allShorts.filter { it.isSavedBy(uid) } else emptyList()
+                                ShortsFilter.MINE -> if (uid != null) allShorts.filter { it.userId == uid } else emptyList()
+                            }
+                            ShortsFeedState.Ready(filtered) as ShortsFeedState
+                        }
+                        .catch { err ->
+                            if (err is CancellationException) throw err
+                            val friendly = if (err is Exception) {
+                                handleFirestoreError(err, OperationType.LIST, "community/global/shorts")
+                            } else {
+                                "No se pudieron cargar los Shorts."
+                            }
+                            emit(ShortsFeedState.Error(friendly))
+                        }
+                        .collect { emit(it) }
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = ShortsFeedState.Loading
+        )
+
+    fun setShortsFilter(filter: ShortsFilter) {
+        _shortsFilter.value = filter
+    }
+
+    fun retryShorts() {
+        _shortsRetryTick.update { it + 1 }
+    }
+
+    fun toggleShortLike(shortId: String) {
+        val repo = communityRepository ?: return
+        val user = currentUser.value
+        if (user == null) {
+            _actionMessage.value = true to "Inicia sesión con Google para dar me gusta."
+            return
+        }
+        viewModelScope.launch {
+            repo.toggleShortLike(shortId, user.uid).onFailure { err ->
+                _actionMessage.value = true to (err.message ?: "No se pudo actualizar tu me gusta.")
+            }
+        }
+    }
+
+    fun toggleShortSave(shortId: String) {
+        val repo = communityRepository ?: return
+        val user = currentUser.value
+        if (user == null) {
+            _actionMessage.value = true to "Inicia sesión con Google para guardar clips."
+            return
+        }
+        viewModelScope.launch {
+            repo.toggleShortSave(shortId, user.uid).onFailure { err ->
+                _actionMessage.value = true to (err.message ?: "No se pudo guardar el clip.")
+            }
+        }
+    }
+
+    fun deleteShort(shortId: String) {
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.deleteShort(shortId).onSuccess {
+                shortCommentJobs.remove(shortId)?.cancel()
+                _commentsByShort.update { it - shortId }
+                _actionMessage.value = false to "Clip eliminado."
+            }.onFailure { err ->
+                _actionMessage.value = true to (err.message ?: "No se pudo eliminar el clip.")
+            }
+        }
+    }
+
+    fun openShortComments(shortId: String) {
+        val repo = communityRepository ?: return
+        if (shortCommentJobs[shortId]?.isActive == true) return
+        _loadingCommentsShortIds.update { it + shortId }
+        val job = viewModelScope.launch {
+            repo.observeShortComments(shortId)
+                .catch { err ->
+                    if (err is CancellationException) throw err
+                    _loadingCommentsShortIds.update { it - shortId }
+                }
+                .collect { comments ->
+                    _loadingCommentsShortIds.update { it - shortId }
+                    _commentsByShort.update { it + (shortId to comments) }
+                }
+        }
+        shortCommentJobs[shortId] = job
+    }
+
+    fun sendShortComment(
+        shortId: String,
+        text: String,
+        spoiler: Boolean = false,
+        onSuccess: () -> Unit = {}
+    ) {
+        val repo = communityRepository ?: return
+        val user = currentUser.value
+        if (user == null) {
+            _actionMessage.value = true to "Inicia sesión con Google para comentar."
+            return
+        }
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return
+        viewModelScope.launch {
+            _submittingShortCommentId.value = shortId
+            val result = repo.createShortComment(
+                shortId = shortId,
+                user = user,
+                authorAvatarKey = activeProfile.value.avatarKey,
+                text = cleanText,
+                spoiler = spoiler || containsInlineSpoilerTag(cleanText)
+            )
+            _submittingShortCommentId.value = null
+            result.onSuccess {
+                openShortComments(shortId)
+                onSuccess()
+            }.onFailure { err ->
+                _actionMessage.value = true to (err.message ?: "No se pudo publicar el comentario.")
+            }
+        }
+    }
+
+    fun deleteShortComment(shortId: String, commentId: String) {
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.deleteShortComment(shortId, commentId).onFailure { err ->
+                _actionMessage.value = true to (err.message ?: "No se pudo eliminar el comentario.")
+            }
+        }
+    }
+
+    fun resolveShortClipStream(short: AnimeShort, forceRetry: Boolean = false) {
+        val key = short.streamCacheKey
+        val existing = _resolvedClipStreams.value[key]
+        if (!forceRetry && (existing is ClipStreamState.Ready || existing is ClipStreamState.Loading)) {
+            return
+        }
+        if (!forceRetry && clipResolveJobs[key]?.isActive == true) return
+        clipResolveJobs[key]?.cancel()
+        _resolvedClipStreams.update { it + (key to ClipStreamState.Loading) }
+        clipResolveJobs[key] = viewModelScope.launch {
+            val provider = short.providerEnum()
+            val playbackResult = appRepository.getEpisodePlaybackInfo(
+                slug = short.animeSlug,
+                episodeNumber = short.episodeNumber,
+                provider = provider,
+                episodeUrl = short.episodeUrl
+            )
+            val info = playbackResult.getOrNull()
+            if (info == null || info.servers.isEmpty()) {
+                _resolvedClipStreams.update {
+                    it + (key to ClipStreamState.Unavailable("Abre el episodio en el reproductor."))
+                }
+                return@launch
+            }
+            val priority = listOf("desu", "um2.php", "um.php", "streamwish", "ok.ru", "filemoon", "voe", "mp4upload")
+            val ordered = info.servers.sortedBy { s ->
+                val lower = "${s.name} ${s.decodedEmbedUrl}".lowercase()
+                val idx = priority.indexOfFirst { lower.contains(it) }
+                if (idx >= 0) idx else priority.size
+            }
+            var resolved: ResolvedVideo? = null
+            for (server in ordered.take(4)) {
+                val res = appRepository.resolveServerVideo(
+                    server = server,
+                    slug = short.animeSlug,
+                    episodeNumber = short.episodeNumber,
+                    provider = provider,
+                    episodeUrl = info.resolvedEpisodeUrl.ifBlank { short.episodeUrl },
+                    allowWebSniff = false
+                ).getOrNull()
+                if (res != null && !res.streamUrl.isNullOrBlank()) {
+                    resolved = res
+                    break
+                }
+            }
+            if (resolved != null) {
+                _resolvedClipStreams.update { it + (key to ClipStreamState.Ready(resolved)) }
+            } else {
+                _resolvedClipStreams.update {
+                    it + (key to ClipStreamState.Unavailable("Abre el episodio en el reproductor."))
+                }
+            }
+        }
+    }
+
+    // endregion
+
     override fun onCleared() {
         replyListenerJobs.values.forEach { it.cancel() }
         replyListenerJobs.clear()
+        shortCommentJobs.values.forEach { it.cancel() }
+        shortCommentJobs.clear()
+        clipResolveJobs.values.forEach { it.cancel() }
+        clipResolveJobs.clear()
         super.onCleared()
     }
 }

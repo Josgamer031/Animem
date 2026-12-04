@@ -110,6 +110,7 @@ import com.example.model.CommunityPost
 import com.example.model.CommunityReply
 import com.example.model.CommunityTopic
 import com.example.model.UserProfile
+import com.example.ui.components.CommunityShortsSection
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GoogleAuthUiHelper
 import com.example.ui.components.GoogleSignInOutcome
@@ -121,17 +122,34 @@ import com.example.ui.viewmodel.CommunityViewModel
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private enum class CommunityTabMode {
+    POSTS,
+    SHORTS
+}
 
 @Composable
 fun CommunityScreen(
     viewModel: CommunityViewModel,
     onOpenAnimeDetail: (slug: String, providerId: String) -> Unit,
+    onPlayEpisode: (slug: String, episodeNumber: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String) -> Unit = { slug, _, _, _, providerId, _ ->
+        onOpenAnimeDetail(slug, providerId)
+    },
+    okHttpClient: OkHttpClient? = null,
     modifier: Modifier = Modifier
 ) {
     val feedState by viewModel.feedState.collectAsStateWithLifecycle()
+    val shortsState by viewModel.shortsState.collectAsStateWithLifecycle()
+    val shortsFilter by viewModel.shortsFilter.collectAsStateWithLifecycle()
+    val commentsByShort by viewModel.commentsByShort.collectAsStateWithLifecycle()
+    val loadingCommentsShortIds by viewModel.loadingCommentsShortIds.collectAsStateWithLifecycle()
+    val submittingShortCommentId by viewModel.submittingShortCommentId.collectAsStateWithLifecycle()
+    val resolvedClipStreams by viewModel.resolvedClipStreams.collectAsStateWithLifecycle()
+    var activeTab by rememberSaveable { mutableStateOf(CommunityTabMode.POSTS) }
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val selectedTopic by viewModel.selectedTopic.collectAsStateWithLifecycle()
@@ -237,7 +255,7 @@ fun CommunityScreen(
                     }
                 }
 
-                if (currentUser != null) {
+                if (currentUser != null && activeTab == CommunityTabMode.POSTS) {
                     TextButton(
                         onClick = { composerExpanded = !composerExpanded },
                         modifier = Modifier
@@ -252,7 +270,70 @@ fun CommunityScreen(
                 }
             }
 
-            if (currentUser != null) {
+            // Segmented mode switcher: Publicaciones | Shorts
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val isPosts = activeTab == CommunityTabMode.POSTS
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isPosts) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { activeTab = CommunityTabMode.POSTS }
+                            .testTag("community_tab_posts")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                            Text(
+                                text = stringResource(R.string.community_tab_posts),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isPosts) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (!isPosts) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { activeTab = CommunityTabMode.SHORTS }
+                            .testTag("community_tab_shorts")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                            Text(
+                                text = stringResource(R.string.community_tab_shorts),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (!isPosts) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (currentUser != null && activeTab == CommunityTabMode.POSTS) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -437,7 +518,30 @@ fun CommunityScreen(
                 .weight(1f),
             contentAlignment = Alignment.TopCenter
         ) {
-            when (val state = feedState) {
+            if (activeTab == CommunityTabMode.SHORTS) {
+                CommunityShortsSection(
+                    shortsState = shortsState,
+                    selectedFilter = shortsFilter,
+                    currentUserId = currentUser?.uid,
+                    resolvedClipStreams = resolvedClipStreams,
+                    commentsByShort = commentsByShort,
+                    loadingCommentsShortIds = loadingCommentsShortIds,
+                    submittingShortCommentId = submittingShortCommentId,
+                    okHttpClient = okHttpClient,
+                    onSelectFilter = viewModel::setShortsFilter,
+                    onRetryShorts = viewModel::retryShorts,
+                    onResolveStream = viewModel::resolveShortClipStream,
+                    onToggleLike = viewModel::toggleShortLike,
+                    onToggleSave = viewModel::toggleShortSave,
+                    onDeleteShort = viewModel::deleteShort,
+                    onOpenComments = viewModel::openShortComments,
+                    onSendComment = viewModel::sendShortComment,
+                    onDeleteComment = viewModel::deleteShortComment,
+                    onOpenAnimeDetail = onOpenAnimeDetail,
+                    onPlayEpisode = onPlayEpisode,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else when (val state = feedState) {
                 CommunityFeedState.SignedOut -> {
                     CommunitySignedOutView(
                         isSigningIn = isSigningIn,

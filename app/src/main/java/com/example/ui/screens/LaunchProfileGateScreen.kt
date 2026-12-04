@@ -20,10 +20,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,28 +54,39 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MovieFilter
+import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,6 +103,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -99,11 +113,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.model.ProfilePinUpdate
 import com.example.model.UserProfile
 import com.example.ui.components.AnimeSakuraTwilightBackdrop
 import com.example.ui.components.AppWallpaperLayer
+import com.example.ui.components.GoogleAuthUiHelper
+import com.example.ui.components.GoogleSignInOutcome
 import com.example.ui.components.LocalAppWallpaperConfig
 import com.example.ui.components.PROFILE_AVATAR_CHOICES
 import com.example.ui.components.ProfileAvatarImage
@@ -111,6 +128,8 @@ import com.example.ui.components.ProfileEditorDialog
 import com.example.ui.components.ProfilePinActionPurpose
 import com.example.ui.components.ProfilePinPromptDialog
 import com.example.ui.components.tvFocusHighlight
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -152,10 +171,23 @@ fun LaunchProfileGateScreen(
     var pinChallenge by remember { mutableStateOf<Pair<UserProfile, ProfilePinActionPurpose>?>(null) }
     val haptics = LocalHapticFeedback.current
 
+    val resolveInitialPhase: () -> LaunchPhase = {
+        if (!hasCompletedOnboarding) {
+            if (Firebase.auth.currentUser != null) {
+                onCompleteOnboarding()
+                LaunchPhase.PROFILES
+            } else {
+                LaunchPhase.GOOGLE_SIGN_IN_PROMPT
+            }
+        } else {
+            LaunchPhase.PROFILES
+        }
+    }
+
     LaunchedEffect(phase, preferencesReady, hasCompletedOnboarding) {
         if (phase == LaunchPhase.INTRO && preferencesReady) {
-            delay(2_000L)
-            phase = if (!hasCompletedOnboarding) LaunchPhase.ONBOARDING_TOUR else LaunchPhase.PROFILES
+            delay(1_800L)
+            phase = resolveInitialPhase()
         }
     }
 
@@ -224,11 +256,7 @@ fun LaunchProfileGateScreen(
                         tertiaryColor = tertiaryColor,
                         onSkipIntro = {
                             if (preferencesReady) {
-                                phase = if (!hasCompletedOnboarding) {
-                                    LaunchPhase.ONBOARDING_TOUR
-                                } else {
-                                    LaunchPhase.PROFILES
-                                }
+                                phase = resolveInitialPhase()
                             }
                         }
                     )
@@ -237,21 +265,28 @@ fun LaunchProfileGateScreen(
                 LaunchPhase.ONBOARDING_TOUR -> {
                     OnboardingTourStep(
                         onFinishTour = {
-                            phase = LaunchPhase.GOOGLE_SIGN_IN_PROMPT
+                            phase = if (Firebase.auth.currentUser != null) {
+                                onCompleteOnboarding()
+                                LaunchPhase.PROFILES
+                            } else {
+                                LaunchPhase.GOOGLE_SIGN_IN_PROMPT
+                            }
                         }
                     )
                 }
 
                 LaunchPhase.GOOGLE_SIGN_IN_PROMPT -> {
                     GoogleSignInPromptStep(
-                        onSignInClicked = {
-                            onSignInWithGoogle()
+                        onSignInSuccess = {
                             onCompleteOnboarding()
                             phase = LaunchPhase.PROFILES
                         },
-                        onSkipClicked = {
+                        onContinueAsGuest = {
                             onCompleteOnboarding()
                             phase = LaunchPhase.PROFILES
+                        },
+                        onOpenGuide = {
+                            phase = LaunchPhase.ONBOARDING_TOUR
                         }
                     )
                 }
@@ -1058,104 +1093,555 @@ private fun OnboardingTourStep(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GoogleSignInPromptStep(
-    onSignInClicked: () -> Unit,
-    onSkipClicked: () -> Unit
+    onSignInSuccess: () -> Unit,
+    onContinueAsGuest: () -> Unit,
+    onOpenGuide: () -> Unit
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
 
-    Column(
+    var isSigningIn by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showGuestLimitsDialog by remember { mutableStateOf(false) }
+
+    val startGoogleSignIn: () -> Unit = {
+        if (!isSigningIn) {
+            scope.launch {
+                isSigningIn = true
+                errorMessage = null
+                when (val outcome = GoogleAuthUiHelper.signInInteractive(context, credentialManager)) {
+                    is GoogleSignInOutcome.Success -> {
+                        isSigningIn = false
+                        onSignInSuccess()
+                    }
+                    GoogleSignInOutcome.Cancelled -> {
+                        isSigningIn = false
+                    }
+                    is GoogleSignInOutcome.Error -> {
+                        isSigningIn = false
+                        errorMessage = outcome.message
+                    }
+                }
+            }
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 24.dp)
-            .testTag("google_signin_prompt_screen"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+            .testTag("google_signin_prompt_screen")
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        // Subtle manga-panel grid & speed-line atmospheric backdrop matching concept aesthetic
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val panelColor = Color.White.copy(alpha = 0.045f)
+            val stroke = Stroke(width = 2.dp.toPx())
+            val cols = 3
+            val rows = 5
+            val cellW = size.width / cols
+            val cellH = size.height / rows
+            for (c in 0..cols) {
+                val x = c * cellW
+                drawLine(panelColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke.width)
+            }
+            for (r in 0..rows) {
+                val y = r * cellH
+                drawLine(panelColor, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke.width)
+            }
+            // Diagonal manga framing accents
+            drawLine(
+                color = primaryColor.copy(alpha = 0.08f),
+                start = Offset(0f, size.height * 0.22f),
+                end = Offset(size.width, size.height * 0.14f),
+                strokeWidth = 2.5f
+            )
+            drawLine(
+                color = secondaryColor.copy(alpha = 0.07f),
+                start = Offset(0f, size.height * 0.84f),
+                end = Offset(size.width, size.height * 0.78f),
+                strokeWidth = 2.5f
+            )
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xB806080E),
+                        Color(0x96070A12),
+                        Color(0xD405070C)
+                    )
+                )
+            )
+        }
 
         Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .widthIn(max = 560.dp),
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Surface(
-                shape = CircleShape,
-                color = primaryColor.copy(alpha = 0.2f),
-                modifier = Modifier.size(104.dp)
+            // Subtle top-right guide link
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.AccountCircle,
-                        contentDescription = null,
-                        tint = primaryColor,
-                        modifier = Modifier.size(60.dp)
+                TextButton(
+                    onClick = onOpenGuide,
+                    modifier = Modifier.testTag("auth_view_guide_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.auth_view_guide),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.75f)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Centered KitsuneStream emblem + title header
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(listOf(primaryColor, secondaryColor))
+                        )
+                        .padding(3.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_kitsune_avatar_1795551386599),
+                        contentDescription = stringResource(R.string.cd_app_avatar),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        letterSpacing = 0.8.sp
+                    ),
+                    fontWeight = FontWeight.Black,
+                    color = Color.White
+                )
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                // Main dark glass rounded Sign-In card inspired by concept screenshot
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = Color(0xDB0B0F18),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        // Eyebrow pill badge
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = primaryColor.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.42f))
+                        ) {
+                            Text(
+                                text = stringResource(R.string.auth_eyebrow),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    letterSpacing = 1.2.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = primaryColor,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Text(
+                            text = stringResource(R.string.auth_title),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Thin divider with centered accent dot matching concept screenshot
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                thickness = 1.dp,
+                                color = Color.White.copy(alpha = 0.12f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(primaryColor)
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                thickness = 1.dp,
+                                color = Color.White.copy(alpha = 0.12f)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Text(
+                            text = stringResource(R.string.auth_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        // Compact dark sleek benefit rows (adapted in place of non-provisioned email/pass inputs)
+                        AuthBenefitRow(
+                            icon = Icons.Rounded.CloudSync,
+                            text = stringResource(R.string.auth_perk_sync),
+                            accentColor = primaryColor
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        AuthBenefitRow(
+                            icon = Icons.Rounded.MovieFilter,
+                            text = stringResource(R.string.auth_perk_community),
+                            accentColor = secondaryColor
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        AuthBenefitRow(
+                            icon = Icons.Rounded.VerifiedUser,
+                            text = stringResource(R.string.auth_perk_adfree),
+                            accentColor = primaryColor
+                        )
+
+                        if (errorMessage != null) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = errorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        // Prominent primary Google Sign-In CTA ("Entrar con Google ->")
+                        Button(
+                            onClick = startGoogleSignIn,
+                            enabled = !isSigningIn,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = primaryColor,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("auth_google_signin_button")
+                        ) {
+                            if (isSigningIn) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.5.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.auth_signing_in),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.auth_google_cta),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        // Short centered divider
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .width(42.dp)
+                                .height(1.dp)
+                                .background(Color.White.copy(alpha = 0.18f))
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Hold or tap to continue as guest -> opens Guest Limitations dialog
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .combinedClickable(
+                                    enabled = !isSigningIn,
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showGuestLimitsDialog = true
+                                    },
+                                    onClick = {
+                                        showGuestLimitsDialog = true
+                                    }
+                                )
+                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .testTag("auth_guest_continue_button"),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PersonOutline,
+                                contentDescription = null,
+                                tint = primaryColor.copy(alpha = 0.85f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.auth_guest_hold_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.72f),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
 
             Text(
-                text = stringResource(R.string.onboarding_google_ask_title),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = stringResource(R.string.onboarding_google_ask_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = stringResource(R.string.auth_terms_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.50f),
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 10.dp)
+                    .widthIn(max = 360.dp)
             )
         }
+    }
 
-        Column(
+    if (showGuestLimitsDialog) {
+        GuestLimitationsDialog(
+            onDismiss = { showGuestLimitsDialog = false },
+            onSignInWithGoogle = {
+                showGuestLimitsDialog = false
+                startGoogleSignIn()
+            },
+            onConfirmGuest = {
+                showGuestLimitsDialog = false
+                onContinueAsGuest()
+            }
+        )
+    }
+}
+
+@Composable
+private fun AuthBenefitRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    accentColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0x99141A26),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 440.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
-                onClick = onSignInClicked,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.onboarding_google_signin),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            OutlinedButton(
-                onClick = onSkipClicked,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.onboarding_google_later),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.88f)
+            )
         }
     }
 }
 
+@Composable
+private fun GuestLimitationsDialog(
+    onDismiss: () -> Unit,
+    onSignInWithGoogle: () -> Unit,
+    onConfirmGuest: () -> Unit
+) {
+    val errorTint = MaterialTheme.colorScheme.error
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xF5111622),
+        titleContentColor = Color.White,
+        textContentColor = Color.White.copy(alpha = 0.82f),
+        shape = RoundedCornerShape(24.dp),
+        icon = {
+            Surface(
+                shape = CircleShape,
+                color = errorTint.copy(alpha = 0.16f),
+                modifier = Modifier.size(52.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.PersonOutline,
+                        contentDescription = null,
+                        tint = errorTint,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+        },
+        title = {
+            Text(
+                text = stringResource(R.string.guest_limits_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.guest_limits_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.76f)
+                )
+                GuestLimitBullet(
+                    icon = Icons.Rounded.Forum,
+                    text = stringResource(R.string.guest_limits_item_community),
+                    tint = errorTint
+                )
+                GuestLimitBullet(
+                    icon = Icons.Rounded.MovieFilter,
+                    text = stringResource(R.string.guest_limits_item_shorts),
+                    tint = errorTint
+                )
+                GuestLimitBullet(
+                    icon = Icons.Rounded.CloudOff,
+                    text = stringResource(R.string.guest_limits_item_sync),
+                    tint = errorTint
+                )
+                GuestLimitBullet(
+                    icon = Icons.Rounded.Block,
+                    text = stringResource(R.string.guest_limits_item_adfree),
+                    tint = errorTint
+                )
+            }
+        },
+        confirmButton = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onSignInWithGoogle,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("guest_limits_signin_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.guest_limits_signin_cta),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                OutlinedButton(
+                    onClick = onConfirmGuest,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("guest_limits_confirm_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.guest_limits_continue_cta),
+                        color = Color.White.copy(alpha = 0.88f)
+                    )
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun GuestLimitBullet(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    tint: Color
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.86f)
+        )
+    }
+}

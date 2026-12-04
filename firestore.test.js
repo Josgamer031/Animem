@@ -766,4 +766,147 @@ test("Cloud Entitlements enforce owner-only access, valid PayPal/Play schema, an
   await assertFails(aliceEntitlements.doc("ad_free").delete());
 });
 
+function buildValidAnimeShortPayload(uid, overrides = {}) {
+  const now = new Date(Date.now() - 1000);
+  return {
+    userId: uid,
+    authorName: "KitsuneFan",
+    authorAvatarKey: "kitsune",
+    animeSlug: "shinmai-maou-no-testament",
+    animeTitle: "Shinmai Maou no Testament",
+    coverUrl: "https://example.com/cover.jpg",
+    providerId: "jkanime",
+    episodeNumber: 1,
+    episodeUrl: "https://jkanime.net/shinmai-maou-no-testament/1/",
+    startPositionMs: 60000,
+    endPositionMs: 80000,
+    caption: "Momento épico del episodio 1",
+    synopsis: "Basara Toujo vive una situación inesperada...",
+    genres: ["Acción", "Fantasía"],
+    seasonLabel: "Subtitulado",
+    spoiler: false,
+    likesCount: 0,
+    likedUserIds: [],
+    savesCount: 0,
+    savedUserIds: [],
+    commentsCount: 0,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+test("community/global/shorts enforces auth, bounds, like/save toggles, atomic comment batch, and owner delete", async () => {
+  const unauthShorts = testEnv
+    .unauthenticatedContext()
+    .firestore()
+    .collection("community")
+    .doc("global")
+    .collection("shorts");
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceShorts = aliceDb.collection("community").doc("global").collection("shorts");
+  const bobShorts = bobDb.collection("community").doc("global").collection("shorts");
+
+  // Unauthenticated can read public Shorts feed, but cannot write
+  await assertSucceeds(unauthShorts.get());
+  await assertFails(unauthShorts.doc("short_1").set(buildValidAnimeShortPayload(ALICE_UID)));
+
+  // Spoofed userId or invalid clip duration denied
+  await assertFails(
+    aliceShorts.doc("short_bad_uid").set(buildValidAnimeShortPayload(BOB_UID))
+  );
+  await assertFails(
+    aliceShorts
+      .doc("short_too_long")
+      .set(buildValidAnimeShortPayload(ALICE_UID, { startPositionMs: 1000, endPositionMs: 90000 }))
+  );
+  await assertFails(
+    aliceShorts
+      .doc("short_too_short")
+      .set(buildValidAnimeShortPayload(ALICE_UID, { startPositionMs: 10000, endPositionMs: 11000 }))
+  );
+  await assertFails(
+    aliceShorts
+      .doc("short_fake_likes")
+      .set(buildValidAnimeShortPayload(ALICE_UID, { likesCount: 5 }))
+  );
+
+  // Valid create & read (both authenticated and guest read-only)
+  await assertSucceeds(
+    aliceShorts.doc("short_1").set(buildValidAnimeShortPayload(ALICE_UID))
+  );
+  await assertSucceeds(unauthShorts.doc("short_1").get());
+  await assertSucceeds(unauthShorts.doc("short_1").collection("comments").get());
+  await assertFails(
+    unauthShorts.doc("short_1").update({
+      likedUserIds: ["guest"],
+      likesCount: 1,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(unauthShorts.doc("short_1").delete());
+  await assertSucceeds(bobShorts.doc("short_1").get());
+  await assertSucceeds(bobShorts.get());
+
+  // Bob can toggle his own like and save, but not spoof Alice's UID or edit caption
+  await assertSucceeds(
+    bobShorts.doc("short_1").update({
+      likedUserIds: [BOB_UID],
+      likesCount: 1,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertSucceeds(
+    bobShorts.doc("short_1").update({
+      savedUserIds: [BOB_UID],
+      savesCount: 1,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+  await assertFails(
+    bobShorts.doc("short_1").update({
+      likedUserIds: [BOB_UID, ALICE_UID],
+      likesCount: 2,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertFails(
+    bobShorts.doc("short_1").update({
+      caption: "Hacked caption",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // Bob can post a comment atomically updating commentsCount
+  const now = new Date(Date.now() - 100);
+  const batch = bobDb.batch();
+  const commentRef = bobShorts.doc("short_1").collection("comments").doc("c_1");
+  batch.set(commentRef, {
+    userId: BOB_UID,
+    authorName: "Bob",
+    authorAvatarKey: "shinobi",
+    shortId: "short_1",
+    text: "¡Qué buena escena!",
+    spoiler: false,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.update(bobShorts.doc("short_1"), {
+    commentsCount: 1,
+    lastCommentId: "c_1",
+    updatedAt: now,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Cannot delete another user's comment or short
+  await assertFails(aliceShorts.doc("short_1").collection("comments").doc("c_1").delete());
+  await assertFails(bobShorts.doc("short_1").delete());
+
+  // Owner can delete own comment and own short
+  await assertSucceeds(bobShorts.doc("short_1").collection("comments").doc("c_1").delete());
+  await assertSucceeds(aliceShorts.doc("short_1").delete());
+});
+
+
 

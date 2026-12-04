@@ -576,3 +576,91 @@ data class GlobalSearchPage(
     val latRawItems: List<AnimeSummary> = emptyList()
 )
 
+enum class ShortsFilter(val id: String) {
+    ALL("all"),
+    SAVED("saved"),
+    MINE("mine")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AnimeShort(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val authorName: String = "Otaku",
+    val authorAvatarKey: String = "kitsune",
+    val authorAvatarUrl: String = "",
+    val animeSlug: String = "",
+    val animeTitle: String = "",
+    val coverUrl: String = "",
+    val providerId: String = AnimeProvider.JKANIME.id,
+    val episodeNumber: Int = 1,
+    val episodeUrl: String = "",
+    val startPositionMs: Long = 0L,
+    val endPositionMs: Long = 15_000L,
+    val caption: String = "",
+    val synopsis: String = "",
+    val genres: List<String> = emptyList(),
+    val seasonLabel: String = "",
+    val spoiler: Boolean = false,
+    val likesCount: Int = 0,
+    val likedUserIds: List<String> = emptyList(),
+    val savesCount: Int = 0,
+    val savedUserIds: List<String> = emptyList(),
+    val commentsCount: Int = 0,
+    val lastCommentId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: 0L
+
+    val durationMs: Long
+        get() = (endPositionMs - startPositionMs).coerceAtLeast(3_000L)
+
+    val streamCacheKey: String
+        get() = "${providerId}:${animeSlug}:${episodeNumber}"
+
+    fun isLikedBy(uid: String?): Boolean = !uid.isNullOrBlank() && uid in likedUserIds
+
+    fun isSavedBy(uid: String?): Boolean = !uid.isNullOrBlank() && uid in savedUserIds
+
+    fun providerEnum(): AnimeProvider = AnimeProvider.fromId(providerId)
+
+    fun audioLabel(): String =
+        if (providerId.equals(AnimeProvider.LATANIME.id, ignoreCase = true)) {
+            "Doblado Latino"
+        } else {
+            "Subtitulado"
+        }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AnimeShortComment(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val authorName: String = "Otaku",
+    val authorAvatarKey: String = "kitsune",
+    val authorAvatarUrl: String = "",
+    val shortId: String = "",
+    val text: String = "",
+    val spoiler: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val createdAtMillis: Long
+        get() = createdAt?.toDate()?.time ?: 0L
+}
+
+fun formatClipTimestampMs(ms: Long): String {
+    val safeSec = (ms.coerceAtLeast(0L) / 1000L)
+    val hours = safeSec / 3600L
+    val minutes = (safeSec % 3600L) / 60L
+    val seconds = safeSec % 60L
+    return if (hours > 0L) {
+        String.format("%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format("%02d:%02d", minutes, seconds)
+    }
+}
