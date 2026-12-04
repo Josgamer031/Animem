@@ -26,6 +26,8 @@ class JkAnimeViewModelFactory(
                 ScheduleViewModel(repository) as T
             modelClass.isAssignableFrom(CommunityViewModel::class.java) ->
                 CommunityViewModel(repository) as T
+            modelClass.isAssignableFrom(NewsViewModel::class.java) ->
+                NewsViewModel(repository) as T
             modelClass.isAssignableFrom(HistoryViewModel::class.java) ->
                 HistoryViewModel(repository) as T
             modelClass.isAssignableFrom(AnimeDetailViewModel::class.java) ->

@@ -597,10 +597,20 @@ object LatanimeParser {
             "emision" in l || "emisión" in l || "finalizado" in l || "estreno" in l
         }.orEmpty()
 
-        val typeBadge = nonYearBadges.firstOrNull {
+        val slugLower = slug.lowercase()
+        val titleLower = title.lowercase()
+        val explicitBadge = nonYearBadges.firstOrNull {
             val l = it.lowercase()
             !("emision" in l || "emisión" in l || "finalizado" in l || "estreno" in l)
-        } ?: "Latino"
+        }
+        val typeBadge = when {
+            "castellano" in slugLower || "castellano" in titleLower ->
+                explicitBadge?.takeIf { "pel" in it.lowercase() || "ova" in it.lowercase() } ?: "Castellano"
+            "latino" in slugLower || "latino" in titleLower ||
+                nonYearBadges.any { "latino" in it.lowercase() } ->
+                explicitBadge ?: "Latino"
+            else -> explicitBadge ?: "Anime"
+        }
 
         return AnimeSummary(
             slug = slug,

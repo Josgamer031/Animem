@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -35,6 +36,8 @@ class UserPreferencesStore(private val context: Context) {
     private val seenCommunityPostRepliesKey = stringPreferencesKey("seen_community_post_replies")
     private val hasSeenAdFreeWelcomeKey = booleanPreferencesKey("has_seen_ad_free_welcome")
     private val recentSearchesByProfileKey = stringPreferencesKey("recent_searches_by_profile")
+    private val appWallpaperUriKey = stringPreferencesKey("app_wallpaper_uri")
+    private val appWallpaperDimAlphaKey = floatPreferencesKey("app_wallpaper_dim_alpha")
 
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
         val rawTheme = prefs[colorThemeKey]
@@ -56,7 +59,9 @@ class UserPreferencesStore(private val context: Context) {
             hasSeenAdFreeWelcome = prefs[hasSeenAdFreeWelcomeKey] ?: false,
             followedPremiereAnimes = decodeStringList(prefs[followedPremiereAnimesKey]),
             seenCommunityPostReplies = decodeStringIntMap(prefs[seenCommunityPostRepliesKey]),
-            recentSearchesByProfile = decodeStringListMap(prefs[recentSearchesByProfileKey])
+            recentSearchesByProfile = decodeStringListMap(prefs[recentSearchesByProfileKey]),
+            appWallpaperUri = prefs[appWallpaperUriKey].orEmpty(),
+            appWallpaperDimAlpha = (prefs[appWallpaperDimAlphaKey] ?: 0.62f).coerceIn(0.20f, 0.90f)
         )
     }
 
@@ -115,6 +120,23 @@ class UserPreferencesStore(private val context: Context) {
     suspend fun setAmoledBlack(enabled: Boolean) {
         context.userPrefsDataStore.edit { prefs ->
             prefs[amoledBlackKey] = enabled
+        }
+    }
+
+    suspend fun setAppWallpaper(source: String) {
+        val clean = source.trim()
+        context.userPrefsDataStore.edit { prefs ->
+            if (clean.isBlank()) {
+                prefs.remove(appWallpaperUriKey)
+            } else {
+                prefs[appWallpaperUriKey] = clean
+            }
+        }
+    }
+
+    suspend fun setAppWallpaperDimAlpha(dimAlpha: Float) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[appWallpaperDimAlphaKey] = dimAlpha.coerceIn(0.20f, 0.90f)
         }
     }
 

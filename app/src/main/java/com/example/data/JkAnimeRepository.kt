@@ -4,6 +4,9 @@ import android.content.Context
 import com.example.ads.EpisodeAdCadence
 import com.example.ads.EpisodeAdCadenceResult
 import com.example.model.AnimeDetail
+import com.example.model.AnimeNewsArticle
+import com.example.model.AnimeNewsDetail
+import com.example.model.AnimeNewsPage
 import com.example.model.AnimeProvider
 import com.example.model.AnimeRelation
 import com.example.model.AnimeSchedule
@@ -16,8 +19,11 @@ import com.example.model.DirectoryPage
 import com.example.model.EpisodeItem
 import com.example.model.EpisodePageRange
 import com.example.model.FavoriteAnime
+import com.example.model.GlobalSearchPage
 import com.example.model.HomeFeed
 import com.example.model.HomeSupplementarySections
+import com.example.model.KitsuneJson
+import com.example.model.NewsCategory
 import com.example.model.ResolvedVideo
 import com.example.model.ScheduleDay
 import com.example.model.ScheduleItem
@@ -26,6 +32,10 @@ import com.example.model.UserProfile
 import com.example.model.VideoServer
 import com.example.model.WatchHistoryEntry
 import com.example.model.WatchStatus
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import com.example.widget.WidgetSnapshotStore
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
@@ -229,6 +239,10 @@ class JkAnimeRepository(context: Context? = null) {
     private val animeDetailCache = ConcurrentHashMap<String, TimedCacheEntry<AnimeDetail>>()
     private val episodesPageCache = ConcurrentHashMap<String, TimedCacheEntry<JkAnimeParser.EpisodePageResult>>()
     private val relationsCache = ConcurrentHashMap<String, TimedCacheEntry<List<AnimeRelation>>>()
+    private val newsCache = ConcurrentHashMap<String, TimedCacheEntry<AnimeNewsPage>>()
+    private val newsDetailCache = ConcurrentHashMap<String, TimedCacheEntry<AnimeNewsDetail>>()
+    private val wpCategoryIdsCache = ConcurrentHashMap<String, Int>()
+    private val wpCategoryMutex = Mutex()
     private val hasHandledFirstEpisodeInSession = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun getCachedHomeSupplementarySections(provider: AnimeProvider): HomeSupplementarySections? =
@@ -239,6 +253,8 @@ class JkAnimeRepository(context: Context? = null) {
         animeDetailCache.clear()
         episodesPageCache.clear()
         relationsCache.clear()
+        newsCache.clear()
+        newsDetailCache.clear()
         latanimeEpisodeUrlCache.clear()
         httpClient.clearUnlockedHtmlCache()
     }
@@ -375,6 +391,17 @@ class JkAnimeRepository(context: Context? = null) {
         )
     }
 
+    fun requestExploreSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isNotBlank()) {
+            _pendingExploreFilter.value = DirectoryFilter(
+                provider = _selectedProvider.value,
+                query = clean,
+                page = 1
+            )
+        }
+    }
+
     fun consumePendingExploreGenre() {
         _pendingExploreGenre.value = null
     }
@@ -409,6 +436,22 @@ class JkAnimeRepository(context: Context? = null) {
         appContext?.let { ctx ->
             WidgetSnapshotStore.updateTheme(ctx, amoledBlack = enabled)
         }
+    }
+
+    suspend fun setAppWallpaper(source: String) {
+        val store = preferencesStore ?: return
+        val clean = source.trim()
+        val previous = store.preferencesFlow.firstOrNull()?.appWallpaperUri.orEmpty()
+        store.setAppWallpaper(clean)
+        if (previous.isNotBlank() && previous != clean) {
+            appContext?.let { ctx ->
+                AppWallpaperStorage.deleteLocalWallpaper(ctx, previous)
+            }
+        }
+    }
+
+    suspend fun setAppWallpaperDimAlpha(dimAlpha: Float) {
+        preferencesStore?.setAppWallpaperDimAlpha(dimAlpha)
     }
 
     suspend fun setAutoPlayNext(enabled: Boolean) {
@@ -1332,6 +1375,286 @@ class JkAnimeRepository(context: Context? = null) {
                 }
             )
         }
+    }
+
+    suspend fun searchGlobal(
+        query: String,
+        page: Int = 1,
+        fetchJk: Boolean = true,
+        fetchLat: Boolean = true
+    ): Result<GlobalSearchPage> = runCatching {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) {
+            return@runCatching GlobalSearchPage(
+                items = emptyList(),
+                currentPage = page,
+                hasNextPage = false,
+                jkHasNextPage = false,
+                latHasNextPage = false
+            )
+        }
+
+        coroutineScope {
+            val jkDeferred = if (fetchJk) {
+                async {
+                    browseDirectory(
+                        DirectoryFilter(
+                            query = cleanQuery,
+                            page = page,
+                            provider = AnimeProvider.JKANIME
+                        )
+                    )
+                }
+            } else null
+
+            val latDeferred = if (fetchLat) {
+                async {
+                    browseDirectory(
+                        DirectoryFilter(
+                            query = cleanQuery,
+                            page = page,
+                            provider = AnimeProvider.LATANIME
+                        )
+                    )
+                }
+            } else null
+
+            val jkRes = jkDeferred?.await()
+            val latRes = latDeferred?.await()
+
+            val jkOk = jkRes?.isSuccess == true
+            val latOk = latRes?.isSuccess == true
+            if (!jkOk && !latOk) {
+                val jkErr = jkRes?.exceptionOrNull()
+                val latErr = latRes?.exceptionOrNull()
+                throw (jkErr as? CloudflareBlockedException)
+                    ?: (latErr as? CloudflareBlockedException)
+                    ?: jkErr
+                    ?: latErr
+                    ?: IllegalStateException("No se pudo realizar la búsqueda global")
+            }
+
+            val jkPage = jkRes?.getOrNull()
+            val latPage = latRes?.getOrNull()
+            val jkRaw = jkPage?.items.orEmpty()
+            val latRaw = latPage?.items.orEmpty()
+            val merged = GlobalSearchMatcher.mergeResults(
+                query = cleanQuery,
+                jkItems = jkRaw,
+                latItems = latRaw
+            )
+            val jkNext = jkPage?.hasNextPage == true
+            val latNext = latPage?.hasNextPage == true
+
+            GlobalSearchPage(
+                items = merged,
+                currentPage = page,
+                hasNextPage = jkNext || latNext,
+                jkHasNextPage = jkNext,
+                latHasNextPage = latNext,
+                jkRawItems = jkRaw,
+                latRawItems = latRaw
+            )
+        }
+    }
+
+    suspend fun getAnimeNews(
+        category: NewsCategory = NewsCategory.ALL,
+        page: Int = 1,
+        forceRefresh: Boolean = false
+    ): Result<AnimeNewsPage> = runCatching {
+        val safePage = page.coerceAtLeast(1)
+        val cacheKey = "${category.id}:$safePage"
+        if (!forceRefresh) {
+            val cached = newsCache[cacheKey]
+            if (cached != null && System.currentTimeMillis() - cached.cachedAtMs < 300_000L) {
+                return@runCatching cached.value
+            }
+        }
+
+        val base = SomosKudasaiParser.BASE_URL
+        val referer = "$base/"
+        var lastNetworkError: Throwable? = null
+
+        // 1) Try WordPress REST API directly (NO JKAnime Cloudflare bridge)
+        val wpCatId = if (category != NewsCategory.ALL) resolveWpCategoryId(category) else null
+        if (category == NewsCategory.ALL || wpCatId != null) {
+            val catParam = wpCatId?.let { "&categories=$it" }.orEmpty()
+            val wpUrls = listOf(
+                "$base/wp-json/wp/v2/posts?per_page=20&page=$safePage&_embed$catParam",
+                "$base/wp-json/wp/v2/posts?per_page=20&page=$safePage$catParam"
+            )
+            for (wpUrl in wpUrls) {
+                val wpRaw = runCatching {
+                    httpClient.fetchDirectText(
+                        url = wpUrl,
+                        referer = referer,
+                        acceptHeader = "application/json,text/plain,*/*"
+                    )
+                }.onFailure { lastNetworkError = it }.getOrNull().orEmpty()
+                if (wpRaw.trimStart().startsWith("[")) {
+                    val parsed = SomosKudasaiParser.parseWpRestJson(
+                        jsonRaw = wpRaw,
+                        category = if (wpCatId != null) NewsCategory.ALL else category,
+                        currentPage = safePage,
+                        perPage = 20
+                    ).copy(category = category)
+                    if (parsed.articles.isNotEmpty()) {
+                        newsCache[cacheKey] = TimedCacheEntry(parsed, System.currentTimeMillis())
+                        return@runCatching parsed
+                    }
+                }
+            }
+        }
+
+        // 2) Try RSS / Atom feeds directly
+        val rssUrls = buildList {
+            if (category == NewsCategory.ALL) {
+                add(if (safePage > 1) "$base/feed/?paged=$safePage" else "$base/feed/")
+                add(if (safePage > 1) "$base/noticias/feed/?paged=$safePage" else "$base/noticias/feed/")
+            } else {
+                val seg = category.pathSegment.trim('/')
+                add(if (safePage > 1) "$base/$seg/feed/?paged=$safePage" else "$base/$seg/feed/")
+                if (category.wpSlug.isNotBlank()) {
+                    add(if (safePage > 1) "$base/category/${category.wpSlug}/feed/?paged=$safePage" else "$base/category/${category.wpSlug}/feed/")
+                }
+                add(if (safePage > 1) "$base/feed/?paged=$safePage" else "$base/feed/")
+            }
+        }.distinct()
+
+        for (rssUrl in rssUrls) {
+            val xml = runCatching {
+                httpClient.fetchDirectText(
+                    url = rssUrl,
+                    referer = referer,
+                    acceptHeader = "application/rss+xml,application/atom+xml,application/xml,text/xml,*/*;q=0.8"
+                )
+            }.onFailure { lastNetworkError = it }.getOrNull().orEmpty()
+            if (xml.contains("<item", ignoreCase = true) || xml.contains("<entry", ignoreCase = true)) {
+                val isCategoryFeed = category != NewsCategory.ALL && (
+                    rssUrl.contains("/${category.pathSegment}/", ignoreCase = true) ||
+                        (category.wpSlug.isNotBlank() && rssUrl.contains("/${category.wpSlug}/", ignoreCase = true))
+                    )
+                val parsed = SomosKudasaiParser.parseRssFeed(
+                    xmlRaw = xml,
+                    category = if (isCategoryFeed) NewsCategory.ALL else category,
+                    currentPage = safePage
+                ).copy(category = category)
+                if (parsed.articles.isNotEmpty()) {
+                    newsCache[cacheKey] = TimedCacheEntry(parsed, System.currentTimeMillis())
+                    return@runCatching parsed
+                }
+            }
+        }
+
+        // 3) Fallback to direct HTML parsing (never triggers JKAnime CloudflareWebBridge)
+        val htmlUrls = buildList {
+            if (category == NewsCategory.ALL) {
+                add(if (safePage > 1) "$base/page/$safePage/" else "$base/")
+                add(if (safePage > 1) "$base/noticias/page/$safePage/" else "$base/noticias/")
+            } else {
+                val seg = category.pathSegment.trim('/')
+                add(if (safePage > 1) "$base/$seg/page/$safePage/" else "$base/$seg/")
+                if (category.wpSlug.isNotBlank()) {
+                    add(if (safePage > 1) "$base/${category.wpSlug}/page/$safePage/" else "$base/${category.wpSlug}/")
+                }
+                add(if (safePage > 1) "$base/page/$safePage/" else "$base/")
+            }
+        }.distinct()
+
+        for (htmlUrl in htmlUrls) {
+            val html = runCatching {
+                httpClient.fetchDirectText(url = htmlUrl, referer = referer)
+            }.onFailure { lastNetworkError = it }.getOrNull().orEmpty()
+
+            if (html.isNotBlank()) {
+                val isCategoryPage = category != NewsCategory.ALL && (
+                    htmlUrl.contains("/${category.pathSegment}", ignoreCase = true) ||
+                        (category.wpSlug.isNotBlank() && htmlUrl.contains("/${category.wpSlug}", ignoreCase = true))
+                    )
+                val parsedHtml = SomosKudasaiParser.parseNewsHtml(
+                    html = html,
+                    category = if (isCategoryPage) NewsCategory.ALL else category,
+                    currentPage = safePage
+                ).copy(category = category)
+                if (parsedHtml.articles.isNotEmpty()) {
+                    newsCache[cacheKey] = TimedCacheEntry(parsedHtml, System.currentTimeMillis())
+                    return@runCatching parsedHtml
+                }
+            }
+        }
+
+        if (lastNetworkError != null) {
+            throw java.io.IOException("No se pudieron cargar las noticias de somoskudasai.com.", lastNetworkError)
+        }
+        AnimeNewsPage(
+            articles = emptyList(),
+            category = category,
+            currentPage = safePage,
+            hasNextPage = false
+        )
+    }
+
+    private suspend fun resolveWpCategoryId(category: NewsCategory): Int? {
+        if (category == NewsCategory.ALL || category.wpSlug.isBlank()) return null
+        wpCategoryIdsCache[category.wpSlug]?.let { return it }
+
+        return wpCategoryMutex.withLock {
+            wpCategoryIdsCache[category.wpSlug]?.let { return@withLock it }
+            val slugsToTry = listOf(
+                category.wpSlug,
+                category.pathSegment.substringAfterLast('/')
+            ).distinct().filter { it.isNotBlank() }
+
+            for (slug in slugsToTry) {
+                val url = "${SomosKudasaiParser.BASE_URL}/wp-json/wp/v2/categories?slug=${URLEncoder.encode(slug, "UTF-8")}"
+                val raw = runCatching {
+                    httpClient.fetchDirectText(
+                        url = url,
+                        referer = "${SomosKudasaiParser.BASE_URL}/",
+                        acceptHeader = "application/json,text/plain,*/*"
+                    )
+                }.getOrNull().orEmpty()
+                if (raw.trimStart().startsWith("[")) {
+                    val foundId = runCatching {
+                        KitsuneJson.parseToJsonElement(raw).jsonArray
+                            .firstOrNull()?.jsonObject
+                            ?.get("id")?.jsonPrimitive?.intOrNull
+                    }.getOrNull()
+                    if (foundId != null && foundId > 0) {
+                        wpCategoryIdsCache[category.wpSlug] = foundId
+                        return@withLock foundId
+                    }
+                }
+            }
+            null
+        }
+    }
+
+    suspend fun getAnimeNewsDetail(article: AnimeNewsArticle): Result<AnimeNewsDetail> = runCatching {
+        val cached = newsDetailCache[article.url]
+        if (cached != null && System.currentTimeMillis() - cached.cachedAtMs < 600_000L) {
+            return@runCatching cached.value
+        }
+
+        val fetchedHtml = runCatching {
+            httpClient.fetchDirectText(article.url, referer = "${SomosKudasaiParser.BASE_URL}/")
+        }.getOrNull().orEmpty()
+
+        val detail = if (fetchedHtml.isNotBlank()) {
+            SomosKudasaiParser.parseArticleDetail(article, fetchedHtml)
+        } else if (article.contentParagraphs.isNotEmpty() || article.summary.isNotBlank()) {
+            AnimeNewsDetail(
+                article = article,
+                paragraphs = article.contentParagraphs.ifEmpty { listOf(article.summary) },
+                inlineImages = emptyList()
+            )
+        } else {
+            throw IllegalStateException("No se pudo cargar la noticia desde SomosKudasai.")
+        }
+
+        newsDetailCache[article.url] = TimedCacheEntry(detail, System.currentTimeMillis())
+        detail
     }
 
     private suspend fun browseJkAnimeDirectory(filter: DirectoryFilter): DirectoryPage {

@@ -323,6 +323,38 @@ class JkAnimeHttpClient {
             text2
         }
 
+    suspend fun fetchDirectText(
+        url: String,
+        referer: String = "",
+        acceptHeader: String = "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.9,*/*;q=0.8"
+    ): String = withContext(Dispatchers.IO) {
+        fun executeDirect(client: OkHttpClient, userAgent: String): Pair<Int, String> {
+            val builder = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept", acceptHeader)
+                .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+            if (referer.isNotBlank()) {
+                builder.header("Referer", referer)
+            }
+            return client.newCall(builder.build()).execute().use { response ->
+                response.code to response.body?.string().orEmpty()
+            }
+        }
+
+        val (code1, body1) = executeDirect(okHttpClient, DEFAULT_MOBILE_UA)
+        if (code1 in 200..299 && body1.isNotBlank() && !isCloudflareHtml(body1)) {
+            return@withContext body1
+        }
+
+        val (code2, body2) = executeDirect(http11Client, DESKTOP_UA)
+        if (code2 in 200..299 && body2.isNotBlank() && !isCloudflareHtml(body2)) {
+            return@withContext body2
+        }
+
+        throw IOException("HTTP $code2 al cargar $url")
+    }
+
     data class StreamProbeResult(
         val finalUrl: String,
         val isHls: Boolean

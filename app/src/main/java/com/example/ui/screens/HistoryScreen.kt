@@ -116,6 +116,7 @@ import com.example.ui.components.AnimePosterCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GoogleAuthUiHelper
 import com.example.ui.components.GoogleSignInOutcome
+import com.example.ui.components.LocalAppWallpaperConfig
 import com.example.ui.components.SlidingPillTabBar
 import com.example.ui.components.SlidingTabItem
 import com.example.ui.components.StaggeredReveal
@@ -258,10 +259,12 @@ fun HistoryScreen(
         )
     }
 
+    val wallpaperEnabled = LocalAppWallpaperConfig.current.isEnabled
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background)
     ) {
         // Atmospheric Header + 4 Segmented Pill Tabs
         Column(
@@ -271,7 +274,7 @@ fun HistoryScreen(
                     Brush.verticalGradient(
                         listOf(
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            MaterialTheme.colorScheme.background
+                            if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background
                         )
                     )
                 )

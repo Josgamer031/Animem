@@ -421,13 +421,23 @@ data class UserPreferences(
     val hasSeenAdFreeWelcome: Boolean = false,
     val followedPremiereAnimes: List<String> = emptyList(),
     val seenCommunityPostReplies: Map<String, Int> = emptyMap(),
-    val recentSearchesByProfile: Map<String, List<String>> = emptyMap()
+    val recentSearchesByProfile: Map<String, List<String>> = emptyMap(),
+    val appWallpaperUri: String = "",
+    val appWallpaperDimAlpha: Float = 0.62f
 ) {
     fun recentSearchesForProfile(profileId: String): List<String> {
         val cleanId = profileId.trim().ifBlank { "default" }
         recentSearchesByProfile[cleanId]?.let { return it }
         return if (cleanId == "default") recentSearches else emptyList()
     }
+}
+
+data class AppWallpaperConfig(
+    val wallpaperSource: String = "",
+    val dimAlpha: Float = 0.62f
+) {
+    val isEnabled: Boolean
+        get() = wallpaperSource.isNotBlank()
 }
 
 enum class CommunityTopic(val id: String, val label: String) {
@@ -487,3 +497,82 @@ data class CommunityReply(
     val createdAtMillis: Long
         get() = createdAt?.toDate()?.time ?: 0L
 }
+
+enum class NewsCategory(
+    val id: String,
+    val label: String,
+    val pathSegment: String,
+    val wpSlug: String
+) {
+    ALL("all", "Todas", "", ""),
+    ANIME("anime", "Anime", "noticias/anime", "anime"),
+    MANGA("manga", "Manga", "noticias/manga", "manga"),
+    CULTURA("cultura", "Cultura Otaku", "noticias/cultura-otaku", "cultura-otaku"),
+    VIDEOJUEGOS("videojuegos", "Videojuegos", "noticias/videojuegos", "videojuegos"),
+    RESENAS("resenas", "Reseñas", "resenas", "resenas");
+
+    companion object {
+        fun fromId(id: String?): NewsCategory =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: ALL
+    }
+}
+
+data class AnimeNewsArticle(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val url: String,
+    val imageUrl: String = "",
+    val categoryLabel: String = "Noticias",
+    val author: String = "SomosKudasai",
+    val publishedLabel: String = "",
+    val publishedMillis: Long = 0L,
+    val contentParagraphs: List<String> = emptyList()
+)
+
+data class AnimeNewsPage(
+    val articles: List<AnimeNewsArticle> = emptyList(),
+    val category: NewsCategory = NewsCategory.ALL,
+    val currentPage: Int = 1,
+    val hasNextPage: Boolean = false
+)
+
+data class AnimeNewsDetail(
+    val article: AnimeNewsArticle,
+    val paragraphs: List<String> = emptyList(),
+    val inlineImages: List<String> = emptyList()
+)
+
+enum class GlobalAudioFilter(val label: String) {
+    ALL("Todos"),
+    DUBBED("Doblado"),
+    SUBBED("Subtitulado")
+}
+
+data class GlobalSearchItem(
+    val id: String,
+    val title: String,
+    val coverUrl: String,
+    val type: String = "",
+    val status: String = "",
+    val episodeBadge: String = "",
+    val jkAnime: AnimeSummary? = null,
+    val latAnime: AnimeSummary? = null
+) {
+    val hasSub: Boolean get() = jkAnime != null
+    val hasDub: Boolean get() = latAnime != null
+    val hasBoth: Boolean get() = hasSub && hasDub
+    val primarySummary: AnimeSummary
+        get() = jkAnime ?: latAnime ?: throw IllegalStateException("GlobalSearchItem must have at least one provider")
+}
+
+data class GlobalSearchPage(
+    val items: List<GlobalSearchItem> = emptyList(),
+    val currentPage: Int = 1,
+    val hasNextPage: Boolean = false,
+    val jkHasNextPage: Boolean = false,
+    val latHasNextPage: Boolean = false,
+    val jkRawItems: List<AnimeSummary> = emptyList(),
+    val latRawItems: List<AnimeSummary> = emptyList()
+)
+

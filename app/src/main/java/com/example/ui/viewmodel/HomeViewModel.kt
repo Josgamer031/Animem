@@ -160,6 +160,18 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
         }
     }
 
+    fun setAppWallpaper(source: String) {
+        viewModelScope.launch {
+            repository.setAppWallpaper(source)
+        }
+    }
+
+    fun setAppWallpaperDimAlpha(dimAlpha: Float) {
+        viewModelScope.launch {
+            repository.setAppWallpaperDimAlpha(dimAlpha)
+        }
+    }
+
     fun syncCloudNow() {
         viewModelScope.launch {
             repository.syncWithCloudNow()

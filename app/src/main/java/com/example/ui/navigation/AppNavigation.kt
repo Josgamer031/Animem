@@ -41,12 +41,14 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -99,12 +101,15 @@ import androidx.navigation.toRoute
 import com.example.R
 import com.example.data.JkAnimeRepository
 import com.example.model.AnimeProvider
+import com.example.model.AppWallpaperConfig
 import com.example.model.LaunchDeepLink
 import com.example.model.UserPreferences
 import com.example.model.UserProfile
 import com.example.notifications.PremiereAlertScheduler
+import com.example.ui.components.AppWallpaperLayer
 import com.example.ui.components.CloudflareUnlockDialog
 import com.example.ui.components.LocalAnimatedVisibilityScope
+import com.example.ui.components.LocalAppWallpaperConfig
 import com.example.ui.components.LocalPipController
 import com.example.ui.components.LocalSharedTransitionScope
 import com.example.ui.screens.AnimeDetailScreen
@@ -113,6 +118,7 @@ import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LaunchProfileGateScreen
+import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.viewmodel.AnimeDetailViewModel
@@ -121,6 +127,7 @@ import com.example.ui.viewmodel.ExploreViewModel
 import com.example.ui.viewmodel.HistoryViewModel
 import com.example.ui.viewmodel.HomeViewModel
 import com.example.ui.viewmodel.JkAnimeViewModelFactory
+import com.example.ui.viewmodel.NewsViewModel
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.ScheduleViewModel
 import kotlinx.coroutines.flow.Flow
@@ -144,6 +151,9 @@ object HistoryRoute
 
 @Serializable
 object CommunityRoute
+
+@Serializable
+object NewsRoute
 
 @Serializable
 data class AnimeDetailRoute(
@@ -190,6 +200,13 @@ private val TOP_DESTINATIONS = listOf(
         selectedIcon = Icons.Rounded.CalendarMonth,
         unselectedIcon = Icons.Outlined.CalendarMonth,
         testTag = "nav_schedule"
+    ),
+    TopLevelDestination(
+        route = NewsRoute,
+        labelRes = R.string.nav_news,
+        selectedIcon = Icons.Rounded.Newspaper,
+        unselectedIcon = Icons.Outlined.Newspaper,
+        testTag = "nav_news"
     ),
     TopLevelDestination(
         route = CommunityRoute,
@@ -251,62 +268,71 @@ fun KitsuneApp(
         }
     }
 
-    AnimatedContent(
-        targetState = showLaunchGate,
-        transitionSpec = {
-            (fadeIn(tween(420)) + scaleIn(initialScale = 0.96f, animationSpec = tween(420))) togetherWith
-                fadeOut(tween(300))
-        },
-        label = "launch_gate_to_app",
-        modifier = Modifier.fillMaxSize()
-    ) { inLaunchGate ->
-        if (inLaunchGate) {
-            LaunchProfileGateScreen(
-                profiles = profiles,
-                activeProfile = activeProfile,
-                hasCompletedOnboarding = prefs.hasCompletedOnboarding,
-                preferencesReady = preferencesReady,
-                onSelectProfile = { profileId ->
-                    scope.launch {
-                        repository.switchProfile(profileId)
+    val wallpaperConfig = remember(prefs.appWallpaperUri, prefs.appWallpaperDimAlpha) {
+        AppWallpaperConfig(
+            wallpaperSource = prefs.appWallpaperUri,
+            dimAlpha = prefs.appWallpaperDimAlpha
+        )
+    }
+
+    CompositionLocalProvider(LocalAppWallpaperConfig provides wallpaperConfig) {
+        AnimatedContent(
+            targetState = showLaunchGate,
+            transitionSpec = {
+                (fadeIn(tween(420)) + scaleIn(initialScale = 0.96f, animationSpec = tween(420))) togetherWith
+                    fadeOut(tween(300))
+            },
+            label = "launch_gate_to_app",
+            modifier = Modifier.fillMaxSize()
+        ) { inLaunchGate ->
+            if (inLaunchGate) {
+                LaunchProfileGateScreen(
+                    profiles = profiles,
+                    activeProfile = activeProfile,
+                    hasCompletedOnboarding = prefs.hasCompletedOnboarding,
+                    preferencesReady = preferencesReady,
+                    onSelectProfile = { profileId ->
+                        scope.launch {
+                            repository.switchProfile(profileId)
+                        }
+                    },
+                    onCreateProfile = { name, avatarKey, customAvatarPath, pin ->
+                        scope.launch {
+                            repository.createProfile(name, avatarKey, customAvatarPath, pin)
+                        }
+                    },
+                    onUpdateProfile = { profileId, name, avatarKey, customAvatarPath, pinUpdate ->
+                        scope.launch {
+                            repository.updateProfile(profileId, name, avatarKey, customAvatarPath, pinUpdate)
+                        }
+                    },
+                    onDeleteProfile = { profileId ->
+                        scope.launch {
+                            repository.deleteProfile(profileId)
+                        }
+                    },
+                    onCompleteOnboarding = {
+                        scope.launch {
+                            repository.setOnboardingCompleted(true)
+                        }
+                    },
+                    onSignInWithGoogle = {
+                        scope.launch {
+                            val cm = androidx.credentials.CredentialManager.create(appContext)
+                            com.example.ui.components.GoogleAuthUiHelper.signInInteractive(appContext, cm)
+                        }
+                    },
+                    onEnterApp = {
+                        showLaunchGate = false
                     }
-                },
-                onCreateProfile = { name, avatarKey, customAvatarPath, pin ->
-                    scope.launch {
-                        repository.createProfile(name, avatarKey, customAvatarPath, pin)
-                    }
-                },
-                onUpdateProfile = { profileId, name, avatarKey, customAvatarPath, pinUpdate ->
-                    scope.launch {
-                        repository.updateProfile(profileId, name, avatarKey, customAvatarPath, pinUpdate)
-                    }
-                },
-                onDeleteProfile = { profileId ->
-                    scope.launch {
-                        repository.deleteProfile(profileId)
-                    }
-                },
-                onCompleteOnboarding = {
-                    scope.launch {
-                        repository.setOnboardingCompleted(true)
-                    }
-                },
-                onSignInWithGoogle = {
-                    scope.launch {
-                        val cm = androidx.credentials.CredentialManager.create(appContext)
-                        com.example.ui.components.GoogleAuthUiHelper.signInInteractive(appContext, cm)
-                    }
-                },
-                onEnterApp = {
-                    showLaunchGate = false
-                }
-            )
-        } else {
-            KitsuneMainShell(
-                repository = repository,
-                deepLinkState = deepLinkState,
-                onConsumeDeepLink = onConsumeDeepLink
-            )
+                )
+            } else {
+                KitsuneMainShell(
+                    repository = repository,
+                    deepLinkState = deepLinkState,
+                    onConsumeDeepLink = onConsumeDeepLink
+                )
+            }
         }
     }
 }
@@ -398,6 +424,7 @@ private fun KitsuneMainShell(
         dest.hasRoute<HomeRoute>() ||
             dest.hasRoute<ExploreRoute>() ||
             dest.hasRoute<ScheduleRoute>() ||
+            dest.hasRoute<NewsRoute>() ||
             dest.hasRoute<CommunityRoute>() ||
             dest.hasRoute<HistoryRoute>()
     } ?: true
@@ -407,6 +434,7 @@ private fun KitsuneMainShell(
             is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
             is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
             is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
+            is NewsRoute -> currentDest?.hasRoute<NewsRoute>() == true
             is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
             is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
             else -> false
@@ -444,7 +472,22 @@ private fun KitsuneMainShell(
         navController.navigate(AnimeDetailRoute(cleanSlug, providerId))
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val wallpaperConfig = LocalAppWallpaperConfig.current
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        if (wallpaperConfig.isEnabled) {
+            AppWallpaperLayer(
+                config = wallpaperConfig,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(0.5f)
+            )
+        }
+
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -455,7 +498,11 @@ private fun KitsuneMainShell(
 
             Scaffold(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                containerColor = MaterialTheme.colorScheme.background,
+                containerColor = if (wallpaperConfig.isEnabled) {
+                    Color.Transparent
+                } else {
+                    MaterialTheme.colorScheme.background
+                },
                 bottomBar = {
                     AnimatedVisibility(
                         visible = isTopLevel && !useRail && !isInPipMode,
@@ -473,17 +520,22 @@ private fun KitsuneMainShell(
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(26.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                                tonalElevation = 6.dp,
+                                shape = androidx.compose.foundation.shape.CutCornerShape(
+                                    topStart = 18.dp,
+                                    topEnd = 10.dp,
+                                    bottomEnd = 18.dp,
+                                    bottomStart = 10.dp
+                                ),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                                tonalElevation = 8.dp,
                                 shadowElevation = 0.dp,
                                 border = BorderStroke(
-                                    width = 1.dp,
+                                    width = 1.2.dp,
                                     brush = Brush.horizontalGradient(
                                         listOf(
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.68f),
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.68f)
                                         )
                                     )
                                 ),
@@ -502,6 +554,7 @@ private fun KitsuneMainShell(
                                             is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
                                             is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
                                             is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
+                                            is NewsRoute -> currentDest?.hasRoute<NewsRoute>() == true
                                             is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
                                             is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
                                             else -> false
@@ -585,6 +638,7 @@ private fun KitsuneMainShell(
                                             is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
                                             is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
                                             is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
+                                            is NewsRoute -> currentDest?.hasRoute<NewsRoute>() == true
                                             is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
                                             is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
                                             else -> false
@@ -660,6 +714,7 @@ private fun KitsuneMainShell(
                                             onOpenSearch = { navigateTopLevel(ExploreRoute) },
                                             onOpenExplore = { navigateTopLevel(ExploreRoute) },
                                             onOpenSchedule = { navigateTopLevel(ScheduleRoute) },
+                                            onOpenNews = { navigateTopLevel(NewsRoute) },
                                             onOpenGenre = { genreSlug ->
                                                 vm.openGenreInExplore(genreSlug)
                                                 navigateTopLevel(ExploreRoute)
@@ -699,6 +754,23 @@ private fun KitsuneMainShell(
                                             viewModel = vm,
                                             onOpenAnime = { slug, providerId ->
                                                 navigateToAnimeDetail(slug, providerId)
+                                            },
+                                            onUnlockCloudflare = openCloudflareUnlock,
+                                            modifier = Modifier.statusBarsPadding()
+                                        )
+                                    }
+                                }
+
+                                composable<NewsRoute> {
+                                    CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                        val vm: NewsViewModel = viewModel(
+                                            factory = JkAnimeViewModelFactory(repository)
+                                        )
+                                        NewsScreen(
+                                            viewModel = vm,
+                                            onSearchAnimeInCatalog = { query ->
+                                                repository.requestExploreSearch(query)
+                                                navigateTopLevel(ExploreRoute)
                                             },
                                             onUnlockCloudflare = openCloudflareUnlock,
                                             modifier = Modifier.statusBarsPadding()

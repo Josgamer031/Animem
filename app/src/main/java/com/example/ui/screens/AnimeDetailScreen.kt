@@ -159,6 +159,7 @@ import com.example.ui.components.AnimePosterCard
 import com.example.ui.components.CoverPalette
 import com.example.ui.components.EpisodeCommentsSheet
 import com.example.ui.components.ErrorStateView
+import com.example.ui.components.LocalAppWallpaperConfig
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StaggeredReveal
 import com.example.ui.components.kitsuneSharedPoster
@@ -362,9 +363,11 @@ fun AnimeDetailScreen(
         prevFav = isFavorite
     }
 
+    val wallpaperEnabled = LocalAppWallpaperConfig.current.isEnabled
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -1009,6 +1012,7 @@ private fun DetailHeroHeader(
             }
         }
 
+        val wallpaperEnabled = LocalAppWallpaperConfig.current.isEnabled
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -1017,7 +1021,11 @@ private fun DetailHeroHeader(
                         listOf(
                             coverPalette.ambientGlow,
                             Color(0xB80B0D14),
-                            MaterialTheme.colorScheme.background
+                            if (wallpaperEnabled) {
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.background
+                            }
                         )
                     )
                 )

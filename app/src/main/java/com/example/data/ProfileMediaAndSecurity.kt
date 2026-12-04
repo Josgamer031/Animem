@@ -219,3 +219,100 @@ object ProfileAvatarStorage {
         return scaled
     }
 }
+
+object AppWallpaperStorage {
+    private const val WALLPAPER_DIR = "app_wallpapers"
+    private const val TARGET_MAX_DIM_PX = 1920
+    const val PRESET_SAKURA_SKY = "preset:sakura_sky"
+    const val PRESET_CINEMA_SHRINE = "preset:cinema_shrine"
+
+    fun isPreset(source: String): Boolean = source.startsWith("preset:")
+
+    fun isCustomFile(source: String): Boolean = source.isNotBlank() && !isPreset(source)
+
+    suspend fun importFromUri(
+        context: Context,
+        uri: Uri
+    ): String? = withContext(Dispatchers.IO) {
+        try {
+            val bitmap = decodeScaledWallpaperBitmap(context, uri) ?: return@withContext null
+            val dir = File(context.filesDir, WALLPAPER_DIR).apply { mkdirs() }
+            val outFile = File(dir, "wallpaper_${UUID.randomUUID().toString().take(8)}.jpg")
+            FileOutputStream(outFile).use { stream ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream)
+            }
+            bitmap.recycle()
+            outFile.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun isManagedWallpaperFile(context: Context, path: String): Boolean {
+        if (path.isBlank() || isPreset(path)) return false
+        val dir = File(context.filesDir, WALLPAPER_DIR)
+        return runCatching {
+            File(path).canonicalPath.startsWith(dir.canonicalPath + File.separator)
+        }.getOrDefault(false)
+    }
+
+    fun deleteLocalWallpaper(context: Context, path: String) {
+        if (!isManagedWallpaperFile(context, path)) return
+        runCatching {
+            val file = File(path)
+            if (file.exists()) {
+                file.delete()
+            }
+        }
+    }
+
+    private fun decodeScaledWallpaperBitmap(context: Context, uri: Uri): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val maxDim = maxOf(info.size.width, info.size.height).coerceAtLeast(1)
+                if (maxDim > TARGET_MAX_DIM_PX) {
+                    val scale = TARGET_MAX_DIM_PX.toFloat() / maxDim.toFloat()
+                    decoder.setTargetSize(
+                        (info.size.width * scale).toInt().coerceAtLeast(1),
+                        (info.size.height * scale).toInt().coerceAtLeast(1)
+                    )
+                }
+            }
+        }
+
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+        var sampleSize = 1
+        if (maxDim > TARGET_MAX_DIM_PX) {
+            while (maxDim / (sampleSize * 2) >= TARGET_MAX_DIM_PX) {
+                sampleSize *= 2
+            }
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: return null
+
+        val decodedMax = maxOf(decoded.width, decoded.height)
+        if (decodedMax <= TARGET_MAX_DIM_PX) return decoded
+        val scale = TARGET_MAX_DIM_PX.toFloat() / decodedMax.toFloat()
+        val scaled = Bitmap.createScaledBitmap(
+            decoded,
+            (decoded.width * scale).toInt().coerceAtLeast(1),
+            (decoded.height * scale).toInt().coerceAtLeast(1),
+            true
+        )
+        if (scaled !== decoded) {
+            decoded.recycle()
+        }
+        return scaled
+    }
+}

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -28,6 +29,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,12 +57,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
@@ -75,6 +79,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
@@ -91,6 +96,7 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
@@ -109,6 +115,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -158,6 +166,7 @@ import com.example.billing.LocalAdFreeCheckoutLauncher
 import com.example.billing.LocalPayPalCheckoutManager
 import com.example.billing.PayPalCheckoutUiState
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.data.AppWallpaperStorage
 import com.example.model.AnimeProvider
 import com.example.model.AnimeSummary
 import com.example.model.AppColorTheme
@@ -171,19 +180,25 @@ import com.example.model.WatchHistoryEntry
 import com.example.notifications.PremiereAlertScheduler
 import com.example.tvcast.LocalTvCastController
 import com.example.tvcast.TvCastUiState
-import com.example.ui.components.AnimatedProviderSwitcher
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.ui.unit.sp
 import com.example.ui.components.AnimePosterCard
+import com.example.ui.components.AnimeSakuraTwilightBackdrop
 import com.example.ui.components.CoverPalette
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.GoogleAuthUiHelper
 import com.example.ui.components.GoogleSignInOutcome
 import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.components.LatestEpisodeCard
+import com.example.ui.components.LocalAppWallpaperConfig
 import com.example.ui.components.ProfileSwitcherDialog
+import com.example.ui.components.ProviderMenuButton
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StaggeredReveal
 import com.example.ui.components.TvCastBottomSheet
 import com.example.ui.components.TvCastIconButton
+import com.example.ui.components.animeAtmosphericHeader
+import com.example.ui.components.animeCornerBrackets
 import com.example.ui.components.kitsuneSharedPoster
 import com.example.ui.components.posterSharedKey
 import com.example.ui.components.rememberCoverPalette
@@ -198,7 +213,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.absoluteValue
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -209,6 +226,7 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     onOpenExplore: () -> Unit,
     onOpenSchedule: () -> Unit,
+    onOpenNews: () -> Unit = {},
     onOpenGenre: (genreSlug: String) -> Unit,
     onOpenCategory: (status: String, type: String) -> Unit,
     onUnlockCloudflare: (targetUrl: String, onUnlocked: () -> Unit) -> Unit,
@@ -264,6 +282,8 @@ fun HomeScreen(
             onToggleDownloadsWifiOnly = viewModel::setDownloadsWifiOnly,
             onSelectColorTheme = viewModel::setColorTheme,
             onToggleAmoledBlack = viewModel::setAmoledBlack,
+            onSetAppWallpaper = viewModel::setAppWallpaper,
+            onSetAppWallpaperDimAlpha = viewModel::setAppWallpaperDimAlpha,
             onSyncCloudNow = viewModel::syncCloudNow,
             onOpenTvCast = {
                 showSettingsSheet = false
@@ -325,23 +345,23 @@ fun HomeScreen(
         label = "home_topbar_bg"
     )
 
+    val wallpaperEnabled = LocalAppWallpaperConfig.current.isEnabled
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background)
     ) {
-        // Subtle atmospheric dynamic glow behind the top area
+        // Anime-styled Neo-Tokyo atmospheric glow with faint manga speed-lines & halftone dots
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(260.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            heroPalette.ambientGlow,
-                            MaterialTheme.colorScheme.background
-                        )
-                    )
+                .height(310.dp)
+                .animeAtmosphericHeader(
+                    primaryAccent = heroPalette.vibrant,
+                    secondaryAccent = MaterialTheme.colorScheme.secondary,
+                    baseColor = if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background,
+                    showSpeedLines = true
                 )
         )
 
@@ -362,13 +382,13 @@ fun HomeScreen(
             ) { _ ->
                 when (val state = uiState) {
                     is HomeUiState.Loading -> HomeLoadingSkeleton(
-                        modifier = Modifier.padding(top = 130.dp)
+                        modifier = Modifier.padding(top = 74.dp)
                     )
                     is HomeUiState.Error -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = 130.dp),
+                                .padding(top = 74.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             ErrorStateView(
@@ -402,6 +422,7 @@ fun HomeScreen(
                             onPlayEpisode = onPlayEpisode,
                             onOpenExplore = onOpenExplore,
                             onOpenSchedule = onOpenSchedule,
+                            onOpenNews = onOpenNews,
                             onOpenGenre = onOpenGenre,
                             onOpenCategory = onOpenCategory,
                             onSurpriseMe = {
@@ -416,7 +437,7 @@ fun HomeScreen(
             }
         }
 
-        // Translucent Sticky Top Bar
+        // Compact Translucent Sticky Top Bar (providers tucked inside 3-lines menu)
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -425,6 +446,8 @@ fun HomeScreen(
         ) {
             HomeTopHeader(
                 selectedProvider = selectedProvider,
+                onSelectProvider = viewModel::selectProvider,
+                onRefresh = { viewModel.loadHome(isRefresh = true, provider = selectedProvider) },
                 activeProfile = activeProfile,
                 onCastTvClick = { showTvCastSheet = true },
                 onAvatarClick = { showProfileDialog = true },
@@ -432,49 +455,9 @@ fun HomeScreen(
                 onSettingsClick = { showSettingsSheet = true }
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AnimatedProviderSwitcher(
-                    selectedProvider = selectedProvider,
-                    onSelectProvider = viewModel::selectProvider,
-                    tagPrefix = "provider_chip",
-                    modifier = Modifier.weight(1f)
-                )
-
-                Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
-                    ),
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    IconButton(
-                        onClick = { viewModel.loadHome(isRefresh = true, provider = selectedProvider) },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("home_refresh_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.cd_refresh),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
             AnimatedVisibility(visible = isHeaderScrolled) {
                 HorizontalDivider(
-                    color = heroPalette.vibrant.copy(alpha = 0.28f),
+                    color = heroPalette.vibrant.copy(alpha = 0.34f),
                     thickness = 1.dp
                 )
             }
@@ -485,16 +468,24 @@ fun HomeScreen(
 @Composable
 private fun HomeTopHeader(
     selectedProvider: AnimeProvider,
+    onSelectProvider: (AnimeProvider) -> Unit,
+    onRefresh: () -> Unit,
     activeProfile: UserProfile,
     onCastTvClick: () -> Unit,
     onAvatarClick: () -> Unit,
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
+    val isLatino = selectedProvider == AnimeProvider.LATANIME
+    val modeLabel = if (isLatino) {
+        stringResource(R.string.audio_mode_dubbed_label)
+    } else {
+        stringResource(R.string.audio_mode_subbed_label)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -504,7 +495,7 @@ private fun HomeTopHeader(
                 .weight(1f)
                 .clip(RoundedCornerShape(24.dp))
                 .clickable(onClick = onAvatarClick)
-                .padding(end = 8.dp, top = 2.dp, bottom = 2.dp)
+                .padding(end = 6.dp, top = 2.dp, bottom = 2.dp)
                 .testTag("home_avatar_button")
         ) {
             Box {
@@ -546,28 +537,47 @@ private fun HomeTopHeader(
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                        shape = CutCornerShape(4.dp),
+                        border = BorderStroke(
+                            0.8.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        )
+                    ) {
+                        Text(
+                            text = "狐",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "Cambiar perfil",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
                 Text(
-                    text = "${activeProfile.name} · ${selectedProvider.displayName}",
+                    text = "${activeProfile.name} · $modeLabel",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selectedProvider == AnimeProvider.LATANIME) {
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isLatino) {
                         MaterialTheme.colorScheme.secondary
                     } else {
                         MaterialTheme.colorScheme.primary
@@ -583,7 +593,7 @@ private fun HomeTopHeader(
             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
         )
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TvCastIconButton(
@@ -591,7 +601,7 @@ private fun HomeTopHeader(
                 testTagName = "home_cast_tv_button"
             )
             Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
                 shape = CircleShape,
                 border = actionBorder
             ) {
@@ -609,7 +619,7 @@ private fun HomeTopHeader(
                 }
             }
             Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
                 shape = CircleShape,
                 border = actionBorder
             ) {
@@ -626,6 +636,12 @@ private fun HomeTopHeader(
                     )
                 }
             }
+            ProviderMenuButton(
+                selectedProvider = selectedProvider,
+                onSelectProvider = onSelectProvider,
+                onRefresh = onRefresh,
+                testTag = "home_provider_menu_button"
+            )
         }
     }
 }
@@ -663,6 +679,7 @@ private fun HomeFeedContent(
     onPlayEpisode: (slug: String, episode: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String) -> Unit,
     onOpenExplore: () -> Unit,
     onOpenSchedule: () -> Unit,
+    onOpenNews: () -> Unit,
     onOpenGenre: (genreSlug: String) -> Unit,
     onOpenCategory: (status: String, type: String) -> Unit,
     onSurpriseMe: () -> Unit
@@ -727,7 +744,7 @@ private fun HomeFeedContent(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 130.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(top = 74.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
         if (feed.featured.isNotEmpty()) {
@@ -742,89 +759,92 @@ private fun HomeFeedContent(
         }
 
         item(key = "quick_actions_row", contentType = "quick_actions") {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp)
             ) {
-                FilledTonalButton(
-                    onClick = onSurpriseMe,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = heroPalette.vibrant.copy(alpha = 0.16f),
-                        contentColor = heroPalette.vibrant
-                    ),
-                    modifier = Modifier
-                        .weight(1.1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("home_surprise_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.home_surprise_me),
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onOpenSchedule,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("home_schedule_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CalendarMonth,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.home_open_schedule),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onOpenExplore,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .weight(0.95f)
-                        .heightIn(min = 48.dp)
-                        .testTag("home_browse_all_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Explore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.nav_explore),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                val singleRow = maxWidth >= 560.dp
+                if (singleRow) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HomeSurpriseActionButton(
+                            accentColor = heroPalette.vibrant,
+                            onClick = onSurpriseMe,
+                            modifier = Modifier.weight(1.1f)
+                        )
+                        HomeSecondaryActionButton(
+                            label = stringResource(R.string.home_open_schedule),
+                            icon = Icons.Rounded.CalendarMonth,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            testTag = "home_schedule_button",
+                            onClick = onOpenSchedule,
+                            modifier = Modifier.weight(1f)
+                        )
+                        HomeSecondaryActionButton(
+                            label = stringResource(R.string.nav_news),
+                            icon = Icons.Rounded.Newspaper,
+                            iconTint = MaterialTheme.colorScheme.tertiary,
+                            testTag = "home_news_button",
+                            onClick = onOpenNews,
+                            modifier = Modifier.weight(1f)
+                        )
+                        HomeSecondaryActionButton(
+                            label = stringResource(R.string.nav_explore),
+                            icon = Icons.Rounded.Explore,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            testTag = "home_browse_all_button",
+                            onClick = onOpenExplore,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HomeSurpriseActionButton(
+                                accentColor = heroPalette.vibrant,
+                                onClick = onSurpriseMe,
+                                modifier = Modifier.weight(1.05f)
+                            )
+                            HomeSecondaryActionButton(
+                                label = stringResource(R.string.home_open_schedule),
+                                icon = Icons.Rounded.CalendarMonth,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                testTag = "home_schedule_button",
+                                onClick = onOpenSchedule,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HomeSecondaryActionButton(
+                                label = stringResource(R.string.nav_news),
+                                icon = Icons.Rounded.Newspaper,
+                                iconTint = MaterialTheme.colorScheme.tertiary,
+                                testTag = "home_news_button",
+                                onClick = onOpenNews,
+                                modifier = Modifier.weight(1f)
+                            )
+                            HomeSecondaryActionButton(
+                                label = stringResource(R.string.nav_explore),
+                                icon = Icons.Rounded.Explore,
+                                iconTint = MaterialTheme.colorScheme.secondary,
+                                testTag = "home_browse_all_button",
+                                onClick = onOpenExplore,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1236,6 +1256,99 @@ private fun HomeFeedContent(
 }
 
 @Composable
+private fun HomeSurpriseActionButton(
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val actionShape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp)
+    Surface(
+        onClick = onClick,
+        shape = actionShape,
+        color = accentColor.copy(alpha = 0.20f),
+        border = BorderStroke(
+            width = 1.2.dp,
+            brush = Brush.horizontalGradient(
+                listOf(accentColor.copy(alpha = 0.85f), MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f))
+            )
+        ),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .testTag("home_surprise_button")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.home_surprise_me),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeSecondaryActionButton(
+    label: String,
+    icon: ImageVector,
+    iconTint: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val actionShape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp)
+    Surface(
+        onClick = onClick,
+        shape = actionShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.horizontalGradient(
+                listOf(iconTint.copy(alpha = 0.48f), MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+            )
+        ),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun FeaturedHeroCarousel(
     items: List<AnimeSummary>,
     heroPalette: CoverPalette,
@@ -1298,26 +1411,33 @@ private fun FeaturedHeroCarousel(
             val cardScale = 1f - (0.05f * pageOffset)
             val cardAlpha = 1f - (0.22f * pageOffset)
 
+            val heroShape = RoundedCornerShape(22.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(296.dp)
+                    .height(314.dp)
                     .graphicsLayer {
                         scaleX = cardScale
                         scaleY = cardScale
                         alpha = cardAlpha
                     }
-                    .clip(MaterialTheme.shapes.large)
+                    .clip(heroShape)
+                    .animeCornerBrackets(
+                        color = heroPalette.vibrant.copy(alpha = 0.72f),
+                        bracketLength = 15.dp,
+                        strokeWidth = 1.8.dp,
+                        inset = 8.dp
+                    )
                     .border(
-                        width = 1.5.dp,
-                        brush = Brush.verticalGradient(
+                        width = 1.6.dp,
+                        brush = Brush.linearGradient(
                             listOf(
-                                heroPalette.vibrant.copy(alpha = 0.72f),
-                                Color.White.copy(alpha = 0.14f),
-                                MaterialTheme.colorScheme.outlineVariant
+                                heroPalette.vibrant.copy(alpha = 0.85f),
+                                Color.White.copy(alpha = 0.16f),
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
                             )
                         ),
-                        shape = MaterialTheme.shapes.large
+                        shape = heroShape
                     )
                     .clickable { triggerOpen(anime) }
                     .testTag("hero_card_${anime.slug}")
@@ -1362,12 +1482,13 @@ private fun FeaturedHeroCarousel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        color = heroPalette.vibrant.copy(alpha = 0.90f),
-                        shape = RoundedCornerShape(999.dp)
+                        color = heroPalette.vibrant.copy(alpha = 0.92f),
+                        shape = CutCornerShape(topStart = 8.dp, topEnd = 3.dp, bottomEnd = 8.dp, bottomStart = 3.dp),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.35f))
                     ) {
                         Text(
-                            text = "DESTACADO · ${anime.provider.shortLabel}",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "注目 · DESTACADO · ${anime.provider.shortLabel}",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1456,18 +1577,19 @@ private fun FeaturedHeroCarousel(
 
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val ctaShape = CutCornerShape(topStart = 10.dp, topEnd = 4.dp, bottomEnd = 10.dp, bottomStart = 4.dp)
                         Button(
                             onClick = { triggerOpen(anime) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = heroPalette.vibrant
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = ctaShape,
                             modifier = Modifier
                                 .height(48.dp)
                                 .border(
                                     width = 1.2.dp,
-                                    color = heroPalette.vibrant.copy(alpha = 0.8f),
-                                    shape = RoundedCornerShape(12.dp)
+                                    color = Color.White.copy(alpha = 0.38f),
+                                    shape = ctaShape
                                 )
                                 .testTag("hero_watch_button")
                         ) {
@@ -1479,16 +1601,16 @@ private fun FeaturedHeroCarousel(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = stringResource(R.string.hero_watch_now),
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
 
                         OutlinedButton(
                             onClick = { triggerOpen(anime) },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            shape = ctaShape,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = Color(0x66090B12),
+                                containerColor = Color(0x78090B12),
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
@@ -1500,7 +1622,10 @@ private fun FeaturedHeroCarousel(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = stringResource(R.string.hero_details))
+                            Text(
+                                text = stringResource(R.string.hero_details),
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -1556,6 +1681,8 @@ private fun PlaybackSettingsBottomSheet(
     onToggleDownloadsWifiOnly: (Boolean) -> Unit,
     onSelectColorTheme: (AppColorTheme) -> Unit,
     onToggleAmoledBlack: (Boolean) -> Unit,
+    onSetAppWallpaper: (String) -> Unit,
+    onSetAppWallpaperDimAlpha: (Float) -> Unit,
     onSyncCloudNow: () -> Unit,
     onOpenTvCast: () -> Unit,
     onOpenProfileSwitcher: () -> Unit,
@@ -1573,6 +1700,24 @@ private fun PlaybackSettingsBottomSheet(
     var authBusy by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
     var expandedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var isImportingWallpaper by remember { mutableStateOf(false) }
+    val wallpaperImportError = stringResource(R.string.settings_wallpaper_import_error)
+
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            isImportingWallpaper = true
+            val importedPath = AppWallpaperStorage.importFromUri(context, uri)
+            isImportingWallpaper = false
+            if (importedPath != null) {
+                onSetAppWallpaper(importedPath)
+            } else {
+                Toast.makeText(context, wallpaperImportError, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -1990,11 +2135,16 @@ private fun PlaybackSettingsBottomSheet(
             }
 
             // 3. Apariencia
-            val appearanceSummary = remember(preferences.colorTheme, preferences.amoledBlack) {
-                buildString {
-                    append(preferences.colorTheme.label)
-                    append(if (preferences.amoledBlack) " · AMOLED negro" else " · Oscuro")
-                }
+            val appearanceSummary = remember(
+                preferences.colorTheme,
+                preferences.amoledBlack,
+                preferences.appWallpaperUri
+            ) {
+                buildList {
+                    add(preferences.colorTheme.label)
+                    add(if (preferences.amoledBlack) "AMOLED negro" else "Oscuro")
+                    if (preferences.appWallpaperUri.isNotBlank()) add("Con fondo")
+                }.joinToString(" · ")
             }
             SettingsCategoryCard(
                 title = stringResource(R.string.settings_category_appearance),
@@ -2107,6 +2257,225 @@ private fun PlaybackSettingsBottomSheet(
                                 maxLines = 1
                             )
                         }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // App Wallpaper Customization inside Apariencia
+                val activeWallpaper = preferences.appWallpaperUri
+                val wallpaperOptions = remember {
+                    listOf(
+                        "" to R.string.settings_wallpaper_preset_none,
+                        AppWallpaperStorage.PRESET_SAKURA_SKY to R.string.settings_wallpaper_preset_sakura,
+                        AppWallpaperStorage.PRESET_CINEMA_SHRINE to R.string.settings_wallpaper_preset_shrine
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Wallpaper,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_wallpaper_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.settings_wallpaper_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(wallpaperOptions, key = { it.first }) { (sourceKey, labelRes) ->
+                        val selected = activeWallpaper == sourceKey
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSetAppWallpaper(sourceKey)
+                                }
+                                .padding(4.dp)
+                                .testTag(
+                                    "settings_wallpaper_preset_${sourceKey.ifBlank { "none" }.replace(":", "_")}"
+                                )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 76.dp, height = 52.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(
+                                        width = if (selected) 2.2.dp else 1.dp,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when (sourceKey) {
+                                    "" -> Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(labelRes),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    AppWallpaperStorage.PRESET_SAKURA_SKY -> AnimeSakuraTwilightBackdrop(
+                                        modifier = Modifier.fillMaxSize(),
+                                        animatePetals = false
+                                    )
+                                    AppWallpaperStorage.PRESET_CINEMA_SHRINE -> Image(
+                                        painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
+                                        contentDescription = stringResource(labelRes),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stringResource(labelRes),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    if (AppWallpaperStorage.isCustomFile(activeWallpaper)) {
+                        item(key = "custom_wallpaper_preview") {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 76.dp, height = 52.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .border(
+                                            width = 2.2.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                ) {
+                                    AsyncImage(
+                                        model = File(activeWallpaper),
+                                        contentDescription = stringResource(R.string.settings_wallpaper_custom_label),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.settings_wallpaper_custom_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            wallpaperPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        enabled = !isImportingWallpaper,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_wallpaper_pick_button")
+                    ) {
+                        if (isImportingWallpaper) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.settings_wallpaper_pick),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (activeWallpaper.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSetAppWallpaper("")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_wallpaper_clear_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_wallpaper_clear),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = activeWallpaper.isNotBlank()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val dimPercent = (preferences.appWallpaperDimAlpha * 100f).roundToInt()
+                        Text(
+                            text = stringResource(R.string.settings_wallpaper_dim_label, dimPercent),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Slider(
+                            value = preferences.appWallpaperDimAlpha.coerceIn(0.20f, 0.90f),
+                            onValueChange = { onSetAppWallpaperDimAlpha(it) },
+                            valueRange = 0.20f..0.90f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.primary,
+                                activeTrackColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_wallpaper_dim_slider")
+                        )
                     }
                 }
 

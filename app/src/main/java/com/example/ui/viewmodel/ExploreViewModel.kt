@@ -3,10 +3,13 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CloudflareBlockedException
+import com.example.data.GlobalSearchMatcher
 import com.example.data.JkAnimeRepository
 import com.example.model.AnimeProvider
 import com.example.model.AnimeSummary
 import com.example.model.DirectoryFilter
+import com.example.model.GlobalAudioFilter
+import com.example.model.GlobalSearchItem
 import com.example.model.UserPreferences
 import com.example.model.UserProfile
 import kotlinx.coroutines.Job
@@ -22,12 +25,24 @@ import kotlinx.coroutines.launch
 data class ExploreUiState(
     val filter: DirectoryFilter = DirectoryFilter(),
     val items: List<AnimeSummary> = emptyList(),
+    val isGlobalSearch: Boolean = false,
+    val globalItems: List<GlobalSearchItem> = emptyList(),
+    val audioFilter: GlobalAudioFilter = GlobalAudioFilter.ALL,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val hasNextPage: Boolean = false,
+    val jkHasNextPage: Boolean = false,
+    val latHasNextPage: Boolean = false,
     val errorMessage: String? = null,
     val blockedUrl: String? = null
-)
+) {
+    val visibleGlobalItems: List<GlobalSearchItem>
+        get() = when (audioFilter) {
+            GlobalAudioFilter.ALL -> globalItems
+            GlobalAudioFilter.DUBBED -> globalItems.filter { it.hasDub }
+            GlobalAudioFilter.SUBBED -> globalItems.filter { it.hasSub }
+        }
+}
 
 class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() {
 
@@ -47,19 +62,22 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
             prefs.recentSearchesForProfile(profile.id)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val scrollPositionsByProvider = mutableMapOf<AnimeProvider, Pair<Int, Int>>()
+    private val scrollPositionsByKey = mutableMapOf<String, Pair<Int, Int>>()
     private val _scrollToTopSeq = MutableStateFlow(0)
     val scrollToTopSeq: StateFlow<Int> = _scrollToTopSeq.asStateFlow()
     private var lastConsumedScrollToTopSeq = 0
 
+    private val accumulatedGlobalJk = mutableListOf<AnimeSummary>()
+    private val accumulatedGlobalLat = mutableListOf<AnimeSummary>()
+
     private var fetchJob: Job? = null
     private var suppressNextProviderEmission = false
 
-    fun getScrollPosition(provider: AnimeProvider): Pair<Int, Int> =
-        scrollPositionsByProvider[provider] ?: (0 to 0)
+    fun getScrollPosition(key: String): Pair<Int, Int> =
+        scrollPositionsByKey[key] ?: (0 to 0)
 
-    fun saveScrollPosition(provider: AnimeProvider, index: Int, offset: Int) {
-        scrollPositionsByProvider[provider] = index to offset
+    fun saveScrollPosition(key: String, index: Int, offset: Int) {
+        scrollPositionsByKey[key] = index to offset
     }
 
     fun hasPendingScrollToTop(seq: Int): Boolean = seq > lastConsumedScrollToTopSeq
@@ -83,11 +101,22 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
                         suppressNextProviderEmission = false
                         return@collect
                     }
+                    val activeQuery = _uiState.value.filter.query.trim()
+                    if (activeQuery.isNotBlank() || _uiState.value.isGlobalSearch) {
+                        _uiState.update {
+                            it.copy(filter = it.filter.copy(provider = provider))
+                        }
+                        return@collect
+                    }
                     _uiState.update {
                         it.copy(
-                            filter = DirectoryFilter(provider = provider, query = it.filter.query),
+                            filter = DirectoryFilter(provider = provider),
                             items = emptyList(),
+                            isGlobalSearch = false,
+                            globalItems = emptyList(),
                             hasNextPage = false,
+                            jkHasNextPage = false,
+                            latHasNextPage = false,
                             errorMessage = null,
                             blockedUrl = null
                         )
@@ -98,11 +127,19 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
         viewModelScope.launch {
             repository.pendingExploreFilter.collect { pending ->
                 if (pending != null) {
+                    val hasPendingQuery = pending.query.trim().isNotBlank()
+                    accumulatedGlobalJk.clear()
+                    accumulatedGlobalLat.clear()
                     _uiState.update {
                         it.copy(
-                            filter = pending.copy(query = "", page = 1),
+                            filter = pending.copy(page = 1),
                             items = emptyList(),
+                            isGlobalSearch = hasPendingQuery,
+                            globalItems = emptyList(),
+                            audioFilter = GlobalAudioFilter.ALL,
                             hasNextPage = false,
+                            jkHasNextPage = false,
+                            latHasNextPage = false,
                             errorMessage = null,
                             blockedUrl = null
                         )
@@ -123,6 +160,13 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
         _uiState.update { it.copy(filter = it.filter.copy(query = newQuery)) }
     }
 
+    fun setGlobalAudioFilter(audioFilter: GlobalAudioFilter) {
+        if (_uiState.value.audioFilter == audioFilter) return
+        _uiState.update { it.copy(audioFilter = audioFilter) }
+        scrollPositionsByKey[GLOBAL_SCROLL_KEY] = 0 to 0
+        _scrollToTopSeq.update { it + 1 }
+    }
+
     fun submitSearch() {
         val q = _uiState.value.filter.query.trim()
         if (q.isNotBlank()) {
@@ -139,7 +183,8 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
                 filter = it.filter.copy(
                     query = query,
                     page = 1
-                )
+                ),
+                audioFilter = GlobalAudioFilter.ALL
             )
         }
         submitSearch()
@@ -166,8 +211,10 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
                     status = next,
                     type = if (isJk && next.isNotBlank()) "" else it.filter.type,
                     genre = if (isJk && next.isNotBlank()) "" else it.filter.genre,
-                    query = if (isJk && next.isNotBlank()) "" else it.filter.query
-                )
+                    query = ""
+                ),
+                isGlobalSearch = false,
+                globalItems = emptyList()
             )
         }
         searchOrFilter(resetPage = true)
@@ -182,8 +229,10 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
                     type = next,
                     status = if (isJk && next.isNotBlank()) "" else it.filter.status,
                     genre = if (isJk && next.isNotBlank()) "" else it.filter.genre,
-                    query = if (isJk && next.isNotBlank()) "" else it.filter.query
-                )
+                    query = ""
+                ),
+                isGlobalSearch = false,
+                globalItems = emptyList()
             )
         }
         searchOrFilter(resetPage = true)
@@ -196,10 +245,12 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
             it.copy(
                 filter = it.filter.copy(
                     genre = next,
-                    query = if (isJk && next.isNotBlank()) "" else it.filter.query,
+                    query = "",
                     status = if (isJk && next.isNotBlank()) "" else it.filter.status,
                     type = if (isJk && next.isNotBlank()) "" else it.filter.type
-                )
+                ),
+                isGlobalSearch = false,
+                globalItems = emptyList()
             )
         }
         searchOrFilter(resetPage = true)
@@ -207,7 +258,16 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
 
     fun clearAllFilters() {
         val currentProvider = _uiState.value.filter.provider
-        _uiState.update { it.copy(filter = DirectoryFilter(provider = currentProvider)) }
+        accumulatedGlobalJk.clear()
+        accumulatedGlobalLat.clear()
+        _uiState.update {
+            it.copy(
+                filter = DirectoryFilter(provider = currentProvider),
+                isGlobalSearch = false,
+                globalItems = emptyList(),
+                audioFilter = GlobalAudioFilter.ALL
+            )
+        }
         searchOrFilter(resetPage = true)
     }
 
@@ -225,47 +285,128 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
         } else {
             _uiState.value.filter
         }
+        val cleanQuery = targetFilter.query.trim()
+        val useGlobalSearch = cleanQuery.isNotBlank()
+
         if (resetPage) {
-            scrollPositionsByProvider[targetFilter.provider] = 0 to 0
+            val scrollKey = if (useGlobalSearch) GLOBAL_SCROLL_KEY else targetFilter.provider.id
+            scrollPositionsByKey[scrollKey] = 0 to 0
             _scrollToTopSeq.update { it + 1 }
+            if (useGlobalSearch) {
+                accumulatedGlobalJk.clear()
+                accumulatedGlobalLat.clear()
+            }
         }
+
         fetchJob = viewModelScope.launch {
             _uiState.update {
                 if (resetPage) {
-                    it.copy(filter = targetFilter, isLoading = true, errorMessage = null, blockedUrl = null)
+                    it.copy(
+                        filter = targetFilter,
+                        isGlobalSearch = useGlobalSearch,
+                        audioFilter = if (useGlobalSearch) it.audioFilter else GlobalAudioFilter.ALL,
+                        isLoading = true,
+                        errorMessage = null,
+                        blockedUrl = null
+                    )
                 } else {
-                    it.copy(isLoadingMore = true, errorMessage = null, blockedUrl = null)
+                    it.copy(
+                        isGlobalSearch = useGlobalSearch,
+                        isLoadingMore = true,
+                        errorMessage = null,
+                        blockedUrl = null
+                    )
                 }
             }
 
-            repository.browseDirectory(targetFilter)
-                .onSuccess { page ->
+            if (useGlobalSearch) {
+                val fetchJk = if (resetPage) true else _uiState.value.jkHasNextPage
+                val fetchLat = if (resetPage) true else _uiState.value.latHasNextPage
+                repository.searchGlobal(
+                    query = cleanQuery,
+                    page = targetFilter.page,
+                    fetchJk = fetchJk,
+                    fetchLat = fetchLat
+                ).onSuccess { page ->
+                    if (resetPage) {
+                        accumulatedGlobalJk.clear()
+                        accumulatedGlobalLat.clear()
+                    }
+                    val existingJkSlugs = accumulatedGlobalJk.map { it.slug }.toHashSet()
+                    page.jkRawItems.forEach { item ->
+                        if (existingJkSlugs.add(item.slug)) accumulatedGlobalJk.add(item)
+                    }
+                    val existingLatSlugs = accumulatedGlobalLat.map { it.slug }.toHashSet()
+                    page.latRawItems.forEach { item ->
+                        if (existingLatSlugs.add(item.slug)) accumulatedGlobalLat.add(item)
+                    }
+                    val merged = GlobalSearchMatcher.mergeResults(
+                        query = cleanQuery,
+                        jkItems = accumulatedGlobalJk.toList(),
+                        latItems = accumulatedGlobalLat.toList()
+                    )
                     _uiState.update { state ->
-                        val merged = if (resetPage) {
-                            page.items
-                        } else {
-                            (state.items + page.items).distinctBy { it.slug }
-                        }
                         state.copy(
-                            items = merged,
+                            isGlobalSearch = true,
+                            globalItems = merged,
+                            items = emptyList(),
                             isLoading = false,
                             isLoadingMore = false,
                             hasNextPage = page.hasNextPage,
+                            jkHasNextPage = page.jkHasNextPage,
+                            latHasNextPage = page.latHasNextPage,
                             errorMessage = null,
                             blockedUrl = null
                         )
                     }
-                }
-                .onFailure { err ->
+                }.onFailure { err ->
                     _uiState.update { state ->
                         state.copy(
                             isLoading = false,
                             isLoadingMore = false,
-                            errorMessage = err.localizedMessage ?: "Error al explorar el directorio",
+                            errorMessage = err.localizedMessage ?: "Error en la búsqueda global",
                             blockedUrl = (err as? CloudflareBlockedException)?.targetUrl
                         )
                     }
                 }
+            } else {
+                repository.browseDirectory(targetFilter)
+                    .onSuccess { page ->
+                        _uiState.update { state ->
+                            val merged = if (resetPage) {
+                                page.items
+                            } else {
+                                (state.items + page.items).distinctBy { it.slug }
+                            }
+                            state.copy(
+                                isGlobalSearch = false,
+                                globalItems = emptyList(),
+                                items = merged,
+                                isLoading = false,
+                                isLoadingMore = false,
+                                hasNextPage = page.hasNextPage,
+                                jkHasNextPage = false,
+                                latHasNextPage = false,
+                                errorMessage = null,
+                                blockedUrl = null
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _uiState.update { state ->
+                            state.copy(
+                                isLoading = false,
+                                isLoadingMore = false,
+                                errorMessage = err.localizedMessage ?: "Error al explorar el directorio",
+                                blockedUrl = (err as? CloudflareBlockedException)?.targetUrl
+                            )
+                        }
+                    }
+            }
         }
+    }
+
+    companion object {
+        const val GLOBAL_SCROLL_KEY = "GLOBAL_SEARCH"
     }
 }

@@ -30,8 +30,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Path
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -152,9 +156,22 @@ fun AnimePosterCard(
             )
 
             if (badge.isNotBlank()) {
+                val isLatinoBadge = badge.contains("latino", ignoreCase = true) ||
+                    badge.contains("dob", ignoreCase = true)
+                val badgeBg = if (isLatinoBadge) {
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.94f)
+                } else {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.94f)
+                }
+                val badgeFg = if (isLatinoBadge) {
+                    MaterialTheme.colorScheme.onSecondary
+                } else {
+                    Color.White
+                }
                 Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
-                    shape = RoundedCornerShape(8.dp),
+                    color = badgeBg,
+                    shape = CutCornerShape(topStart = 2.dp, topEnd = 8.dp, bottomEnd = 8.dp, bottomStart = 2.dp),
+                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.3f)),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
@@ -162,8 +179,8 @@ fun AnimePosterCard(
                     Text(
                         text = badge,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = badgeFg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -279,7 +296,8 @@ fun LatestEpisodeCard(
 
                 Surface(
                     color = MaterialTheme.colorScheme.secondary,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CutCornerShape(topStart = 2.dp, topEnd = 8.dp, bottomEnd = 8.dp, bottomStart = 2.dp),
+                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.3f)),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
@@ -287,7 +305,7 @@ fun LatestEpisodeCard(
                     Text(
                         text = episodeLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onSecondary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
@@ -360,25 +378,32 @@ fun SectionHeader(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f)
         ) {
+            val primarySlash = MaterialTheme.colorScheme.primary
+            val secondarySlash = MaterialTheme.colorScheme.secondary
             Box(
                 modifier = Modifier
-                    .width(4.dp)
+                    .width(9.dp)
                     .height(22.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondary
-                            )
+                    .drawBehind {
+                        val skew = size.width * 0.42f
+                        val path = Path().apply {
+                            moveTo(skew, 0f)
+                            lineTo(size.width, 0f)
+                            lineTo(size.width - skew, size.height)
+                            lineTo(0f, size.height)
+                            close()
+                        }
+                        drawPath(
+                            path = path,
+                            brush = Brush.verticalGradient(listOf(primarySlash, secondarySlash))
                         )
-                    )
+                    }
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -386,15 +411,19 @@ fun SectionHeader(
             if (accentLabel.isNotBlank()) {
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(999.dp)
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    shape = CutCornerShape(topStart = 6.dp, topEnd = 2.dp, bottomEnd = 6.dp, bottomStart = 2.dp),
+                    border = BorderStroke(
+                        0.8.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    )
                 ) {
                     Text(
                         text = accentLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
             }

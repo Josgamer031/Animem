@@ -113,6 +113,7 @@ import com.example.model.UserProfile
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.GoogleAuthUiHelper
 import com.example.ui.components.GoogleSignInOutcome
+import com.example.ui.components.LocalAppWallpaperConfig
 import com.example.ui.components.StaggeredReveal
 import com.example.ui.viewmodel.CommunityAnimeSuggestion
 import com.example.ui.viewmodel.CommunityFeedState
@@ -169,10 +170,12 @@ fun CommunityScreen(
         }
     }
 
+    val wallpaperEnabled = LocalAppWallpaperConfig.current.isEnabled
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background)
             .imePadding()
     ) {
         // Atmospheric Community Header
@@ -183,7 +186,7 @@ fun CommunityScreen(
                     Brush.verticalGradient(
                         listOf(
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                            MaterialTheme.colorScheme.background
+                            if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background
                         )
                     )
                 )

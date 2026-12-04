@@ -64,12 +64,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.model.AnimeProvider
-import com.example.ui.components.AnimatedProviderSwitcher
+import com.example.ui.components.AnimeJpEyebrow
 import com.example.ui.components.AnimePosterCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ExploreLoadingSkeleton
+import com.example.ui.components.LocalAppWallpaperConfig
+import com.example.ui.components.ProviderMenuButton
 import com.example.ui.components.StaggeredReveal
+import com.example.ui.components.animeAtmosphericHeader
 import com.example.ui.components.posterSharedKey
 import com.example.ui.viewmodel.ScheduleUiState
 import com.example.ui.viewmodel.ScheduleViewModel
@@ -88,32 +91,51 @@ fun ScheduleScreen(
     val selectedDayIndex by viewModel.selectedDayIndex.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
 
+    val wallpaperEnabled = LocalAppWallpaperConfig.current.isEnabled
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background)
     ) {
-        // Atmospheric Gradient Header
+        // Anime Atmospheric Header (providers tucked inside 3-lines menu)
+        val isLatino = selectedProvider == AnimeProvider.LATANIME
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            MaterialTheme.colorScheme.background
-                        )
-                    )
+                .animeAtmosphericHeader(
+                    primaryAccent = if (isLatino) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    secondaryAccent = if (isLatino) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.secondary
+                    },
+                    baseColor = if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background
                 )
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
+                    .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    AnimeJpEyebrow(
+                        jpText = "放送予定 · EMISIÓN",
+                        accentColor = if (isLatino) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    )
                     Text(
                         text = stringResource(R.string.schedule_title),
                         style = MaterialTheme.typography.headlineMedium,
@@ -121,41 +143,49 @@ fun ScheduleScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "${selectedProvider.displayName} · ${selectedProvider.shortLabel}",
+                        text = if (isLatino) {
+                            stringResource(R.string.audio_mode_dubbed_label)
+                        } else {
+                            stringResource(R.string.audio_mode_subbed_label)
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (selectedProvider == AnimeProvider.LATANIME) {
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isLatino) {
                             MaterialTheme.colorScheme.secondary
                         } else {
                             MaterialTheme.colorScheme.primary
                         }
                     )
                 }
-                Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                    shape = CircleShape
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = { viewModel.loadSchedule(isRefresh = true, provider = selectedProvider) },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("schedule_refresh_button")
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                        shape = CircleShape
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.cd_refresh),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        IconButton(
+                            onClick = { viewModel.loadSchedule(isRefresh = true, provider = selectedProvider) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("schedule_refresh_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.cd_refresh),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
+                    ProviderMenuButton(
+                        selectedProvider = selectedProvider,
+                        onSelectProvider = viewModel::selectProvider,
+                        onRefresh = { viewModel.loadSchedule(isRefresh = true, provider = selectedProvider) },
+                        testTag = "schedule_provider_menu_button"
+                    )
                 }
             }
-
-            // Animated Provider Switcher
-            AnimatedProviderSwitcher(
-                selectedProvider = selectedProvider,
-                onSelectProvider = viewModel::selectProvider,
-                tagPrefix = "schedule_provider",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            )
         }
 
         PullToRefreshBox(
