@@ -1,6 +1,11 @@
 package com.example.ui.components
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -14,24 +19,39 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.Base64
+import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.example.BuildConfig
 import com.example.model.AnimeProvider
 import com.example.model.ProfileWatchStats
 import com.example.model.UserProfile
 import com.example.model.formatWatchDuration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+enum class WrappedShareOutcome {
+    SHARED,
+    SAVED_TO_GALLERY
+}
 
 enum class WrappedThemePalette(
     val id: String,
@@ -87,8 +107,10 @@ enum class WrappedThemePalette(
 
 object WrappedPosterExporter {
 
+    private const val TAG = "WrappedPosterExporter"
     private const val WIDTH = 1080
     private const val HEIGHT = 1920
+    private const val COVER_FETCH_TIMEOUT_MS = 4_000L
 
     fun currentPeriodStamp(): String {
         val fmt = SimpleDateFormat("MMMM yyyy", Locale("es", "ES"))
@@ -100,50 +122,176 @@ object WrappedPosterExporter {
         profile: UserProfile,
         stats: ProfileWatchStats,
         palette: WrappedThemePalette
-    ): Result<Unit> = runCatching {
-        val file = withContext(Dispatchers.IO) {
-            val avatarBitmap = loadProfileAvatarBitmap(context, profile)
+    ): Result<WrappedShareOutcome> = runCatching {
+        val appContext = context.applicationContext ?: context
+        val fileName = "kitsune_wrapped_${System.currentTimeMillis()}.png"
+
+        val (pngBytes, shareUri) = withContext(Dispatchers.IO) {
+            val avatarBitmap = loadProfileAvatarBitmap(appContext, profile)
             val coverBitmaps = stats.topAnimes.take(3).map { anime ->
-                loadRemoteBitmap(context, anime.coverUrl)
+                loadRemoteBitmap(appContext, anime.coverUrl)
             }
-            val bitmap = renderPosterBitmap(
-                profile = profile,
-                stats = stats,
-                palette = palette,
-                avatarBitmap = avatarBitmap,
-                topCovers = coverBitmaps
-            )
-            val shareDir = File(context.cacheDir, "wrapped_shares").apply {
-                if (!exists()) mkdirs()
-                // Clean up older exports to keep cache small
-                listFiles()?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
+            val bitmap = try {
+                renderPosterBitmapWithFallback(
+                    profile = profile,
+                    stats = stats,
+                    palette = palette,
+                    avatarBitmap = avatarBitmap,
+                    topCovers = coverBitmaps
+                )
+            } finally {
+                avatarBitmap?.let { if (!it.isRecycled) it.recycle() }
+                coverBitmaps.forEach { bmp -> bmp?.let { if (!it.isRecycled) it.recycle() } }
             }
-            val outFile = File(shareDir, "kitsune_wrapped_${System.currentTimeMillis()}.png")
-            FileOutputStream(outFile).use { stream ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 95, stream)
+
+            val bytes = try {
+                ByteArrayOutputStream().use { baos ->
+                    val ok = bitmap.compress(Bitmap.CompressFormat.PNG, 95, baos)
+                    check(ok && baos.size() > 0) { "PNG compression returned empty output" }
+                    baos.toByteArray()
+                }
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
-            bitmap.recycle()
-            avatarBitmap?.recycle()
-            coverBitmaps.forEach { it?.recycle() }
-            outFile
+
+            val uri = resolveShareableUri(appContext, fileName, bytes)
+            bytes to uri
         }
 
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
         val caption = buildShareCaption(profile.name, stats)
+        val launched = withContext(Dispatchers.Main) {
+            launchShareSheet(context, shareUri, caption)
+        }
+        if (launched) {
+            WrappedShareOutcome.SHARED
+        } else {
+            // No share handler (e.g. TV / stripped emulator): save directly to Gallery on Android 10+
+            val saved = withContext(Dispatchers.IO) {
+                insertIntoMediaStore(appContext, fileName, pngBytes) != null
+            }
+            if (saved) {
+                WrappedShareOutcome.SAVED_TO_GALLERY
+            } else {
+                error("No hay aplicaciones disponibles para compartir la imagen.")
+            }
+        }
+    }.onFailure { err ->
+        Log.e(TAG, "Failed to generate or share Kitsune Wrapped poster", err)
+    }
+
+    private fun resolveShareableUri(appContext: Context, fileName: String, pngBytes: ByteArray): Uri {
+        val authorities = listOf(
+            "${appContext.packageName}.fileprovider",
+            "${BuildConfig.APPLICATION_ID}.fileprovider"
+        ).distinct()
+
+        val candidateDirs = listOfNotNull(
+            File(appContext.cacheDir, "wrapped_shares"),
+            appContext.cacheDir,
+            File(appContext.filesDir, "wrapped_shares"),
+            appContext.externalCacheDir?.let { File(it, "wrapped_shares") }
+        )
+
+        var lastError: Throwable? = null
+        for (dir in candidateDirs) {
+            val writtenFile = runCatching {
+                if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory) {
+                    error("Cannot create directory: ${dir.absolutePath}")
+                }
+                // Keep share cache tidy (only prune files inside wrapped_shares)
+                if (dir.name == "wrapped_shares") {
+                    dir.listFiles()
+                        ?.filter { it.isFile && it.name.startsWith("kitsune_wrapped_") }
+                        ?.sortedByDescending { it.lastModified() }
+                        ?.drop(4)
+                        ?.forEach { runCatching { it.delete() } }
+                }
+                val outFile = File(dir, fileName)
+                FileOutputStream(outFile).use { stream ->
+                    stream.write(pngBytes)
+                    stream.flush()
+                }
+                check(outFile.exists() && outFile.length() > 0L) { "Written file is empty" }
+                outFile
+            }.onFailure { lastError = it }.getOrNull() ?: continue
+
+            for (authority in authorities) {
+                val uri = runCatching {
+                    FileProvider.getUriForFile(appContext, authority, writtenFile)
+                }.onFailure { lastError = it }.getOrNull()
+                if (uri != null) return uri
+            }
+        }
+
+        // Zero-permission scoped storage fallback on Android 10+ (API 29+)
+        insertIntoMediaStore(appContext, fileName, pngBytes)?.let { return it }
+
+        throw IllegalStateException(
+            "Unable to resolve share URI: ${lastError?.javaClass?.simpleName}: ${lastError?.message}",
+            lastError
+        )
+    }
+
+    private fun insertIntoMediaStore(appContext: Context, fileName: String, pngBytes: ByteArray): Uri? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        return runCatching {
+            val resolver = appContext.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/KitsuneStream")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    out.write(pngBytes)
+                    out.flush()
+                } ?: error("Null MediaStore output stream")
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                uri
+            } catch (t: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw t
+            }
+        }.onFailure { Log.w(TAG, "MediaStore fallback failed", it) }.getOrNull()
+    }
+
+    private fun launchShareSheet(context: Context, uri: Uri, caption: String): Boolean {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_TEXT, caption)
+            clipData = ClipData.newRawUri("Kitsune Wrapped", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val chooser = Intent.createChooser(sendIntent, "Compartir mi Kitsune Wrapped").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(chooser)
+        val activity = context.findActivity()
+        return try {
+            if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                activity.startActivity(chooser)
+            } else {
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                (context.applicationContext ?: context).startActivity(chooser)
+            }
+            true
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "No activity found to handle Wrapped share intent", e)
+            false
+        }
+    }
+
+    private fun Context.findActivity(): Activity? {
+        var current: Context? = this
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return null
     }
 
     private fun buildShareCaption(profileName: String, stats: ProfileWatchStats): String {
@@ -154,47 +302,171 @@ object WrappedPosterExporter {
 
     private suspend fun loadRemoteBitmap(context: Context, url: String): Bitmap? {
         if (url.isBlank()) return null
-        return runCatching {
-            val req = ImageRequest.Builder(context)
-                .data(url)
-                .allowHardware(false)
-                .size(280, 390)
-                .build()
-            val result = context.imageLoader.execute(req)
-            val drawable = (result as? SuccessResult)?.drawable
-            (drawable as? BitmapDrawable)?.bitmap?.copy(Bitmap.Config.ARGB_8888, false)
-        }.getOrNull()
+        return withTimeoutOrNull(COVER_FETCH_TIMEOUT_MS) {
+            runCatching {
+                val req = ImageRequest.Builder(context)
+                    .data(url)
+                    .allowHardware(false)
+                    .size(280, 390)
+                    .build()
+                val result = context.imageLoader.execute(req)
+                val drawable = (result as? SuccessResult)?.drawable ?: return@runCatching null
+                drawableToSafeSoftwareBitmap(drawable, maxWidth = 280, maxHeight = 390)
+            }.getOrNull()
+        }
     }
 
     private fun loadProfileAvatarBitmap(context: Context, profile: UserProfile): Bitmap? {
-        runCatching {
-            val path = profile.customAvatarPath.trim()
-            if (path.isNotBlank()) {
-                val f = File(path)
-                if (f.exists() && f.isFile) {
-                    BitmapFactory.decodeFile(f.absolutePath)?.let { return it }
+        val path = profile.customAvatarPath.trim()
+        if (path.isNotBlank()) {
+            runCatching {
+                if (path.startsWith("content://", ignoreCase = true)) {
+                    val uri = Uri.parse(path)
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        decodeSampledBytes(stream.readBytes(), targetSize = 256)
+                    }
+                } else {
+                    val f = File(path)
+                    if (f.exists() && f.isFile) {
+                        decodeSampledFile(f.absolutePath, targetSize = 256)
+                    } else null
                 }
-            }
-            val b64 = profile.customAvatarData.trim()
-            if (b64.isNotBlank()) {
-                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { return it }
-            }
+            }.getOrNull()?.let { return it }
+        }
+
+        val rawB64 = profile.customAvatarData.trim()
+        if (rawB64.isNotBlank()) {
+            runCatching {
+                val cleanB64 = rawB64.substringAfter("base64,", rawB64)
+                val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
+                decodeSampledBytes(bytes, targetSize = 256)
+            }.getOrNull()?.let { return it }
+        }
+
+        return runCatching {
             val resId = profileAvatarDrawable(profile.avatarKey.ifBlank { "kitsune" })
-            BitmapFactory.decodeResource(context.resources, resId)
-        }.getOrNull()?.let { return it }
-        return null
+            val opts = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeResource(context.resources, resId, opts)
+            if (opts.outWidth > 0 && opts.outHeight > 0) {
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = calculateInSampleSize(opts.outWidth, opts.outHeight, 256, 256)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeResource(context.resources, resId, decodeOpts)
+                    ?.ensureSoftwareArgb8888()
+            } else {
+                val drawable = ContextCompat.getDrawable(context, resId) ?: return@runCatching null
+                drawableToSafeSoftwareBitmap(drawable, maxWidth = 256, maxHeight = 256)
+            }
+        }.getOrNull()
     }
 
-    private fun renderPosterBitmap(
+    private fun decodeSampledFile(filePath: String, targetSize: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(filePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetSize, targetSize)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(filePath, opts)?.ensureSoftwareArgb8888()
+    }
+
+    private fun decodeSampledBytes(bytes: ByteArray, targetSize: Int): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, targetSize, targetSize)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.ensureSoftwareArgb8888()
+    }
+
+    private fun calculateInSampleSize(width: Int, height: Int, reqW: Int, reqH: Int): Int {
+        var inSampleSize = 1
+        if (height > reqH || width > reqW) {
+            val halfH = height / 2
+            val halfW = width / 2
+            while ((halfH / inSampleSize) >= reqH && (halfW / inSampleSize) >= reqW) {
+                inSampleSize *= 2
+            }
+        }
+        return inSampleSize.coerceAtLeast(1)
+    }
+
+    private fun drawableToSafeSoftwareBitmap(drawable: Drawable, maxWidth: Int, maxHeight: Int): Bitmap? {
+        if (drawable is BitmapDrawable) {
+            val src = drawable.bitmap
+            if (src != null && !src.isRecycled && src.width > 0 && src.height > 0) {
+                return src.copy(Bitmap.Config.ARGB_8888, false)
+            }
+        }
+        val w = drawable.intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(maxWidth) ?: maxWidth
+        val h = drawable.intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(maxHeight) ?: maxHeight
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        drawable.setBounds(0, 0, w, h)
+        drawable.draw(canvas)
+        return out
+    }
+
+    private fun Bitmap.ensureSoftwareArgb8888(): Bitmap? {
+        if (isRecycled || width <= 0 || height <= 0) return null
+        if (config == Bitmap.Config.ARGB_8888) return this
+        val copy = copy(Bitmap.Config.ARGB_8888, false)
+        recycle()
+        return copy
+    }
+
+    private fun renderPosterBitmapWithFallback(
         profile: UserProfile,
         stats: ProfileWatchStats,
         palette: WrappedThemePalette,
         avatarBitmap: Bitmap?,
         topCovers: List<Bitmap?>
     ): Bitmap {
-        val bmp = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+        return try {
+            renderPosterBitmap(
+                outWidth = WIDTH,
+                outHeight = HEIGHT,
+                profile = profile,
+                stats = stats,
+                palette = palette,
+                avatarBitmap = avatarBitmap,
+                topCovers = topCovers
+            )
+        } catch (oom: OutOfMemoryError) {
+            Log.w(TAG, "OOM at 1080x1920, falling back to 720x1280", oom)
+            renderPosterBitmap(
+                outWidth = 720,
+                outHeight = 1280,
+                profile = profile,
+                stats = stats,
+                palette = palette,
+                avatarBitmap = avatarBitmap,
+                topCovers = topCovers
+            )
+        }
+    }
+
+    private fun renderPosterBitmap(
+        outWidth: Int,
+        outHeight: Int,
+        profile: UserProfile,
+        stats: ProfileWatchStats,
+        palette: WrappedThemePalette,
+        avatarBitmap: Bitmap?,
+        topCovers: List<Bitmap?>
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+        if (outWidth != WIDTH || outHeight != HEIGHT) {
+            canvas.scale(outWidth.toFloat() / WIDTH.toFloat(), outHeight.toFloat() / HEIGHT.toFloat())
+        }
 
         val bgTop = palette.bgTop.toInt()
         val bgMid = palette.bgMid.toInt()
@@ -296,7 +568,7 @@ object WrappedPosterExporter {
                 primary, secondary, Shader.TileMode.CLAMP
             )
         }
-        if (avatarBitmap != null) {
+        if (avatarBitmap != null && !avatarBitmap.isRecycled && avatarBitmap.width > 0 && avatarBitmap.height > 0) {
             val clipPath = Path().apply {
                 addCircle(avatarCx, avatarCy, avatarSize / 2f - 4f, Path.Direction.CW)
             }
@@ -324,8 +596,14 @@ object WrappedPosterExporter {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textSize = 44f
         }
-        val nameTrunc = TextUtils.ellipsize(profile.name, profilePaint, WIDTH - pad * 2 - 140f, TextUtils.TruncateAt.END).toString()
-        canvas.drawText("Resumen de $nameTrunc", pad, 272f, profilePaint)
+        val safeName = profile.name.ifBlank { "Perfil" }
+        val nameTrunc = TextUtils.ellipsize(
+            "Resumen de $safeName",
+            profilePaint,
+            (WIDTH - pad * 2).coerceAtLeast(1f),
+            TextUtils.TruncateAt.END
+        ).toString()
+        canvas.drawText(nameTrunc, pad, 272f, profilePaint)
 
         // 5. Big Hero KPI Card (Watch time + Episodes + Animes + Streak)
         val heroRect = RectF(pad, 318f, WIDTH - pad, 650f)
@@ -339,12 +617,17 @@ object WrappedPosterExporter {
         }
         canvas.drawText("TIEMPO TOTAL VIENDO ANIME", heroRect.left + 44f, heroRect.top + 66f, labelPaint)
 
+        val durationText = formatWatchDuration(stats.totalWatchTimeMs)
+        val maxDurationW = (heroRect.width() - 88f).coerceAtLeast(1f)
         val hugePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFFFFFFF.toInt()
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textSize = 112f
         }
-        val durationText = formatWatchDuration(stats.totalWatchTimeMs)
+        val measured = hugePaint.measureText(durationText)
+        if (measured > maxDurationW) {
+            hugePaint.textSize = (112f * (maxDurationW / measured)).coerceAtLeast(52f)
+        }
         canvas.drawText(durationText, heroRect.left + 44f, heroRect.top + 188f, hugePaint)
 
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -434,7 +717,7 @@ object WrappedPosterExporter {
                 val coverPath = Path().apply { addRoundRect(coverRect, 14f, 14f, Path.Direction.CW) }
                 canvas.save()
                 canvas.clipPath(coverPath)
-                if (coverBmp != null) {
+                if (coverBmp != null && !coverBmp.isRecycled && coverBmp.width > 0 && coverBmp.height > 0) {
                     drawCenterCrop(canvas, coverBmp, coverRect)
                 } else {
                     val fallback = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -450,7 +733,7 @@ object WrappedPosterExporter {
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                     textSize = 33f
                 }
-                val maxTitleW = rowRect.right - (coverRect.right + 48f)
+                val maxTitleW = (rowRect.right - (coverRect.right + 48f)).coerceAtLeast(1f)
                 val ellipsized = TextUtils.ellipsize(anime.animeTitle, titlePaint, maxTitleW, TextUtils.TruncateAt.END).toString()
                 canvas.drawText(ellipsized, coverRect.right + 26f, rowRect.centerY() - 6f, titlePaint)
 
@@ -532,14 +815,15 @@ object WrappedPosterExporter {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textSize = 52f
         }
-        val rankTrunc = TextUtils.ellipsize(stats.otakuRankTitle, rankTitlePaint, archRect.width() - 80f, TextUtils.TruncateAt.END).toString()
+        val archTextW = (archRect.width() - 80f).coerceAtLeast(1f)
+        val rankTrunc = TextUtils.ellipsize(stats.otakuRankTitle, rankTitlePaint, archTextW, TextUtils.TruncateAt.END).toString()
         canvas.drawText(rankTrunc, archRect.left + 40f, archRect.top + 122f, rankTitlePaint)
 
         val rankSubPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = withAlpha(0xFFFFFFFF.toInt(), 215)
             textSize = 25f
         }
-        val subTrunc = TextUtils.ellipsize(stats.otakuRankSubtitle, rankSubPaint, archRect.width() - 80f, TextUtils.TruncateAt.END).toString()
+        val subTrunc = TextUtils.ellipsize(stats.otakuRankSubtitle, rankSubPaint, archTextW, TextUtils.TruncateAt.END).toString()
         canvas.drawText(subTrunc, archRect.left + 40f, archRect.top + 168f, rankSubPaint)
 
         val schedulePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -547,8 +831,14 @@ object WrappedPosterExporter {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textSize = 22f
         }
-        canvas.drawText(
+        val scheduleTrunc = TextUtils.ellipsize(
             "Día favorito: ${stats.favoriteWeekdayLabel}  ·  ${stats.favoriteHourRangeLabel}",
+            schedulePaint,
+            archTextW,
+            TextUtils.TruncateAt.END
+        ).toString()
+        canvas.drawText(
+            scheduleTrunc,
             archRect.left + 40f,
             archRect.top + 214f,
             schedulePaint
@@ -585,16 +875,17 @@ object WrappedPosterExporter {
     }
 
     private fun drawCenterCrop(canvas: Canvas, src: Bitmap, dst: RectF) {
+        if (src.isRecycled || src.width <= 0 || src.height <= 0) return
         val srcRatio = src.width.toFloat() / src.height.toFloat().coerceAtLeast(1f)
         val dstRatio = dst.width() / dst.height().coerceAtLeast(1f)
         val srcRect = if (srcRatio > dstRatio) {
-            val newW = (src.height * dstRatio).toInt()
-            val left = (src.width - newW) / 2
-            Rect(left, 0, left + newW, src.height)
+            val newW = (src.height * dstRatio).toInt().coerceIn(1, src.width)
+            val left = ((src.width - newW) / 2).coerceAtLeast(0)
+            Rect(left, 0, (left + newW).coerceAtMost(src.width), src.height)
         } else {
-            val newH = (src.width / dstRatio).toInt()
-            val top = (src.height - newH) / 2
-            Rect(0, top, src.width, top + newH)
+            val newH = (src.width / dstRatio).toInt().coerceIn(1, src.height)
+            val top = ((src.height - newH) / 2).coerceAtLeast(0)
+            Rect(0, top, src.width, (top + newH).coerceAtMost(src.height))
         }
         canvas.drawBitmap(src, srcRect, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
     }

@@ -119,6 +119,7 @@ import com.example.model.ProfileWatchStats
 import com.example.model.UserProfile
 import com.example.ui.components.KitsuneWrappedDialog
 import com.example.ui.components.WrappedPosterExporter
+import com.example.ui.components.WrappedShareOutcome
 import com.example.ui.components.WrappedThemePalette
 import com.example.model.WatchHistoryEntry
 import com.example.model.WatchStatus
@@ -1061,83 +1062,161 @@ private fun ProfileStatsTab(
                             )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = {
+                        val shareWrappedAction: () -> Unit = {
+                            if (!isSharingWrapped) {
+                                scope.launch {
+                                    isSharingWrapped = true
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showWrappedDialog = true
-                                },
-                                shape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("stats_open_wrapped_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Ver mi Wrapped",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    if (!isSharingWrapped) {
-                                        scope.launch {
-                                            isSharingWrapped = true
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            val res = WrappedPosterExporter.shareWrappedPoster(
-                                                context = context,
-                                                profile = profile,
-                                                stats = stats,
-                                                palette = WrappedThemePalette.KITSUNE
-                                            )
-                                            isSharingWrapped = false
-                                            res.onFailure {
-                                                Toast.makeText(
-                                                    context,
-                                                    "No se pudo generar la imagen para compartir.",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
+                                    val res = WrappedPosterExporter.shareWrappedPoster(
+                                        context = context,
+                                        profile = profile,
+                                        stats = stats,
+                                        palette = WrappedThemePalette.KITSUNE
+                                    )
+                                    isSharingWrapped = false
+                                    res.onSuccess { outcome ->
+                                        if (outcome == WrappedShareOutcome.SAVED_TO_GALLERY) {
+                                            Toast.makeText(
+                                                context,
+                                                "Póster guardado en Galería (Pictures/KitsuneStream).",
+                                                Toast.LENGTH_LONG
+                                            ).show()
                                         }
                                     }
-                                },
-                                enabled = !isSharingWrapped,
-                                shape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp),
-                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("stats_share_wrapped_button")
-                            ) {
-                                if (isSharingWrapped) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Share,
-                                        contentDescription = "Compartir estadísticas",
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    res.onFailure {
+                                        Toast.makeText(
+                                            context,
+                                            "No se pudo generar la imagen para compartir.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Compartir",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
+                            }
+                        }
+
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val stackButtons = maxWidth < 310.dp
+                            if (stackButtons) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            showWrappedDialog = true
+                                        },
+                                        shape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stats_open_wrapped_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Ver mi Wrapped",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = shareWrappedAction,
+                                        enabled = !isSharingWrapped,
+                                        shape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp),
+                                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stats_share_wrapped_button")
+                                    ) {
+                                        if (isSharingWrapped) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = "Compartir estadísticas",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Compartir",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            showWrappedDialog = true
+                                        },
+                                        shape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stats_open_wrapped_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Ver mi Wrapped",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = shareWrappedAction,
+                                        enabled = !isSharingWrapped,
+                                        shape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp),
+                                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stats_share_wrapped_button")
+                                    ) {
+                                        if (isSharingWrapped) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = "Compartir estadísticas",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Compartir",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
