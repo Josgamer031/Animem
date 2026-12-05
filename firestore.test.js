@@ -418,8 +418,8 @@ test("Community posts and replies enforce auth, PII absence, bounded like toggli
   const bobPosts = bobDb.collection("community").doc("global").collection("posts");
   const unauthPosts = unauthDb.collection("community").doc("global").collection("posts");
 
-  // Unauthenticated cannot read or write
-  await assertFails(unauthPosts.orderBy("createdAt", "desc").limit(100).get());
+  // Unauthenticated can read public posts feed, but cannot write
+  await assertSucceeds(unauthPosts.orderBy("createdAt", "desc").limit(100).get());
   await assertFails(
     unauthPosts.doc("post_1").set(buildValidCommunityPostPayload(ALICE_UID))
   );
@@ -509,6 +509,30 @@ test("Community posts and replies enforce auth, PII absence, bounded like toggli
   await assertSucceeds(
     alicePosts.doc("post_1").collection("replies").orderBy("createdAt", "asc").get()
   );
+  // Guest can read post and replies, but cannot like, reply, edit, or delete
+  await assertSucceeds(unauthPosts.doc("post_1").get());
+  await assertSucceeds(
+    unauthPosts.doc("post_1").collection("replies").orderBy("createdAt", "asc").get()
+  );
+  await assertSucceeds(
+    unauthPosts.doc("post_1").collection("replies").doc("reply_1").get()
+  );
+  await assertFails(
+    unauthPosts.doc("post_1").update({
+      likedUserIds: ["guest"],
+      likesCount: 1,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+  await assertFails(
+    unauthPosts
+      .doc("post_1")
+      .collection("replies")
+      .doc("guest_reply")
+      .set(buildValidCommunityReplyPayload("guest", "post_1"))
+  );
+  await assertFails(unauthPosts.doc("post_1").delete());
+  await assertFails(unauthPosts.doc("post_1").collection("replies").doc("reply_1").delete());
 
   // Alice cannot delete Bob's reply, Bob can delete Bob's reply, Alice can delete Alice's post
   await assertFails(alicePosts.doc("post_1").collection("replies").doc("reply_1").delete());

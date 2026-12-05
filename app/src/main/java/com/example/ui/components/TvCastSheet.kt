@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.model.formatClipTimestampMs
+import com.example.tvcast.ChromecastDevice
 import com.example.tvcast.DlnaRendererDevice
 import com.example.tvcast.LocalTvCastController
 import com.example.tvcast.TvCastUiState
@@ -471,7 +472,7 @@ fun TvCastBottomSheet(
                 }
             }
 
-            // Section 1: Auto-discovered Smart TVs on Wi-Fi (DLNA / UPnP)
+            // Section 1: Auto-discovered Chromecast & DLNA Smart TVs on Wi-Fi
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -479,12 +480,12 @@ fun TvCastBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.cast_tv_dlna_section_title),
+                        text = stringResource(R.string.cast_tv_devices_section_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     TextButton(
-                        onClick = { controller.scanForDlnaDevices() },
+                        onClick = { controller.scanForDevices() },
                         enabled = !castState.isScanningDlna,
                         modifier = Modifier.testTag("cast_tv_scan_dlna_button")
                     ) {
@@ -503,7 +504,10 @@ fun TvCastBottomSheet(
                     }
                 }
 
-                if (castState.isScanningDlna && castState.discoveredDlnaDevices.isEmpty()) {
+                val noDevicesFound = castState.discoveredChromecasts.isEmpty() &&
+                    castState.discoveredDlnaDevices.isEmpty()
+
+                if (castState.isScanningDlna && noDevicesFound) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -522,7 +526,7 @@ fun TvCastBottomSheet(
                             )
                         }
                     }
-                } else if (castState.discoveredDlnaDevices.isEmpty()) {
+                } else if (noDevicesFound) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -530,13 +534,20 @@ fun TvCastBottomSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = stringResource(R.string.cast_tv_no_dlna_found),
+                            text = stringResource(R.string.cast_tv_no_devices_found),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(14.dp)
                         )
                     }
                 } else {
+                    castState.discoveredChromecasts.forEach { cc ->
+                        ChromecastDeviceRow(
+                            device = cc,
+                            isConnected = castState.connectedChromecast?.id == cc.id,
+                            onClick = { controller.connectChromecast(cc) }
+                        )
+                    }
                     castState.discoveredDlnaDevices.forEach { device ->
                         DlnaDeviceRow(
                             device = device,
@@ -721,7 +732,7 @@ private fun DlnaDeviceRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val meta = listOf(device.manufacturer, device.modelName)
+                val meta = listOf(stringResource(R.string.cast_tv_badge_dlna), device.manufacturer, device.modelName)
                     .filter { it.isNotBlank() }
                     .distinct()
                     .joinToString(" · ")
@@ -746,3 +757,76 @@ private fun DlnaDeviceRow(
         }
     }
 }
+
+@Composable
+private fun ChromecastDeviceRow(
+    device: ChromecastDevice,
+    isConnected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isConnected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (isConnected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag("cast_chromecast_device_${device.id.hashCode()}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = if (isConnected) Icons.Rounded.CheckCircle else Icons.Rounded.Cast,
+                contentDescription = null,
+                tint = if (isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = device.friendlyName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val meta = listOf(stringResource(R.string.cast_tv_badge_chromecast), device.modelName)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" · ")
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = stringResource(
+                    if (isConnected) R.string.cast_tv_connected_action else R.string.cast_tv_connect_action
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+

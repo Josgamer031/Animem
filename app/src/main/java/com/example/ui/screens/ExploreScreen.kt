@@ -801,10 +801,43 @@ fun ExploreScreen(
                             )
                         }
 
+                        val activeGenreSlug = state.filter.genre.trim()
+                        val customGenreOption = remember(activeGenreSlug) {
+                            if (activeGenreSlug.isNotBlank() && GENRE_OPTIONS.none { it.first == activeGenreSlug }) {
+                                val formatted = activeGenreSlug
+                                    .split("-")
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" ") { part ->
+                                        part.replaceFirstChar { ch -> ch.uppercaseChar() }
+                                    }
+                                activeGenreSlug to formatted
+                            } else {
+                                null
+                            }
+                        }
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (customGenreOption != null) {
+                                item(key = "custom_genre_${customGenreOption.first}") {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = { viewModel.selectGenre(customGenreOption.first) },
+                                        label = {
+                                            Text(
+                                                text = customGenreOption.second,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
+                                            selectedLabelColor = MaterialTheme.colorScheme.tertiary
+                                        ),
+                                        modifier = Modifier.testTag("filter_genre_${customGenreOption.first}")
+                                    )
+                                }
+                            }
                             items(GENRE_OPTIONS) { (key, label) ->
                                 val selected = state.filter.genre == key
                                 FilterChip(
@@ -840,7 +873,12 @@ fun ExploreScreen(
                     buildList {
                         STATUS_OPTIONS.firstOrNull { it.first == state.filter.status }?.second?.let(::add)
                         TYPE_OPTIONS.firstOrNull { it.first == state.filter.type }?.second?.let(::add)
-                        GENRE_OPTIONS.firstOrNull { it.first == state.filter.genre }?.second?.let(::add)
+                        if (state.filter.genre.isNotBlank()) {
+                            val label = GENRE_OPTIONS.firstOrNull { it.first == state.filter.genre }?.second
+                                ?: state.filter.genre.split("-").filter { it.isNotBlank() }
+                                    .joinToString(" ") { p -> p.replaceFirstChar { it.uppercaseChar() } }
+                            add(label)
+                        }
                     }.joinToString(" · ")
                 }
 

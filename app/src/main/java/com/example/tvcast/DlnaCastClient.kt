@@ -26,13 +26,16 @@ data class DlnaRendererDevice(
     val modelName: String,
     val locationUrl: String,
     val avTransportControlUrl: String,
-    val renderingControlUrl: String?
+    val renderingControlUrl: String?,
+    val avTransportServiceType: String = "urn:schemas-upnp-org:service:AVTransport:1",
+    val renderingControlServiceType: String = "urn:schemas-upnp-org:service:RenderingControl:1"
 )
 
 data class DlnaPositionSnapshot(
     val positionMs: Long,
     val durationMs: Long,
-    val isPlaying: Boolean
+    val isPlaying: Boolean,
+    val hasValidTransportState: Boolean = true
 )
 
 /**
@@ -118,27 +121,40 @@ class DlnaCastClient(
         startPositionMs: Long = 0L
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val avNs = device.avTransportServiceType.ifBlank { AV_TRANSPORT_NS }
+            // Some TVs reject SetAVTransportURI unless stopped first
+            runCatching {
+                sendSoapAction(
+                    device.avTransportControlUrl,
+                    avNs,
+                    "Stop",
+                    "<u:Stop xmlns:u=\"$avNs\"><InstanceID>0</InstanceID></u:Stop>"
+                )
+            }
             val mime = if (isHls) "application/vnd.apple.mpegurl" else "video/mp4"
             val didl = buildDidlLiteMetadata(streamUrl, title, mime)
             val setUriBody = """
-                <u:SetAVTransportURI xmlns:u="$AV_TRANSPORT_NS">
+                <u:SetAVTransportURI xmlns:u="$avNs">
                   <InstanceID>0</InstanceID>
                   <CurrentURI>${escapeXml(streamUrl)}</CurrentURI>
                   <CurrentURIMetaData>${escapeXml(didl)}</CurrentURIMetaData>
                 </u:SetAVTransportURI>
             """.trimIndent()
-            sendSoapAction(device.avTransportControlUrl, AV_TRANSPORT_NS, "SetAVTransportURI", setUriBody)
+            sendSoapAction(device.avTransportControlUrl, avNs, "SetAVTransportURI", setUriBody)
 
             val playBody = """
-                <u:Play xmlns:u="$AV_TRANSPORT_NS">
+                <u:Play xmlns:u="$avNs">
                   <InstanceID>0</InstanceID>
                   <Speed>1</Speed>
                 </u:Play>
             """.trimIndent()
-            sendSoapAction(device.avTransportControlUrl, AV_TRANSPORT_NS, "Play", playBody)
+            sendSoapAction(device.avTransportControlUrl, avNs, "Play", playBody)
 
             if (startPositionMs > 2_000L) {
-                runCatching { seek(device, startPositionMs) }
+                runCatching {
+                    kotlinx.coroutines.delay(900L)
+                    seek(device, startPositionMs)
+                }
             }
             Unit
         }
@@ -146,37 +162,40 @@ class DlnaCastClient(
 
     suspend fun play(device: DlnaRendererDevice): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val avNs = device.avTransportServiceType.ifBlank { AV_TRANSPORT_NS }
             val body = """
-                <u:Play xmlns:u="$AV_TRANSPORT_NS">
+                <u:Play xmlns:u="$avNs">
                   <InstanceID>0</InstanceID>
                   <Speed>1</Speed>
                 </u:Play>
             """.trimIndent()
-            sendSoapAction(device.avTransportControlUrl, AV_TRANSPORT_NS, "Play", body)
+            sendSoapAction(device.avTransportControlUrl, avNs, "Play", body)
             Unit
         }
     }
 
     suspend fun pause(device: DlnaRendererDevice): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val avNs = device.avTransportServiceType.ifBlank { AV_TRANSPORT_NS }
             val body = """
-                <u:Pause xmlns:u="$AV_TRANSPORT_NS">
+                <u:Pause xmlns:u="$avNs">
                   <InstanceID>0</InstanceID>
                 </u:Pause>
             """.trimIndent()
-            sendSoapAction(device.avTransportControlUrl, AV_TRANSPORT_NS, "Pause", body)
+            sendSoapAction(device.avTransportControlUrl, avNs, "Pause", body)
             Unit
         }
     }
 
     suspend fun stop(device: DlnaRendererDevice): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val avNs = device.avTransportServiceType.ifBlank { AV_TRANSPORT_NS }
             val body = """
-                <u:Stop xmlns:u="$AV_TRANSPORT_NS">
+                <u:Stop xmlns:u="$avNs">
                   <InstanceID>0</InstanceID>
                 </u:Stop>
             """.trimIndent()
-            sendSoapAction(device.avTransportControlUrl, AV_TRANSPORT_NS, "Stop", body)
+            sendSoapAction(device.avTransportControlUrl, avNs, "Stop", body)
             Unit
         }
     }
@@ -184,15 +203,28 @@ class DlnaCastClient(
     suspend fun seek(device: DlnaRendererDevice, positionMs: Long): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
+                val avNs = device.avTransportServiceType.ifBlank { AV_TRANSPORT_NS }
                 val target = formatUpnpTime(positionMs.coerceAtLeast(0L))
-                val body = """
-                    <u:Seek xmlns:u="$AV_TRANSPORT_NS">
+                val relBody = """
+                    <u:Seek xmlns:u="$avNs">
                       <InstanceID>0</InstanceID>
                       <Unit>REL_TIME</Unit>
                       <Target>$target</Target>
                     </u:Seek>
                 """.trimIndent()
-                sendSoapAction(device.avTransportControlUrl, AV_TRANSPORT_NS, "Seek", body)
+                val relResult = runCatching {
+                    sendSoapAction(device.avTransportControlUrl, avNs, "Seek", relBody)
+                }
+                if (relResult.isFailure) {
+                    val absBody = """
+                        <u:Seek xmlns:u="$avNs">
+                          <InstanceID>0</InstanceID>
+                          <Unit>ABS_TIME</Unit>
+                          <Target>$target</Target>
+                        </u:Seek>
+                    """.trimIndent()
+                    sendSoapAction(device.avTransportControlUrl, avNs, "Seek", absBody)
+                }
                 Unit
             }
         }
@@ -200,15 +232,16 @@ class DlnaCastClient(
     suspend fun setMute(device: DlnaRendererDevice, muted: Boolean): Result<Unit> =
         withContext(Dispatchers.IO) {
             val url = device.renderingControlUrl ?: return@withContext Result.success(Unit)
+            val rcNs = device.renderingControlServiceType.ifBlank { RENDERING_CONTROL_NS }
             runCatching {
                 val body = """
-                    <u:SetMute xmlns:u="$RENDERING_CONTROL_NS">
+                    <u:SetMute xmlns:u="$rcNs">
                       <InstanceID>0</InstanceID>
                       <Channel>Master</Channel>
                       <DesiredMute>${if (muted) "1" else "0"}</DesiredMute>
                     </u:SetMute>
                 """.trimIndent()
-                sendSoapAction(url, RENDERING_CONTROL_NS, "SetMute", body)
+                sendSoapAction(url, rcNs, "SetMute", body)
                 Unit
             }
         }
@@ -216,28 +249,34 @@ class DlnaCastClient(
     suspend fun getPositionSnapshot(device: DlnaRendererDevice): DlnaPositionSnapshot? =
         withContext(Dispatchers.IO) {
             runCatching {
+                val avNs = device.avTransportServiceType.ifBlank { AV_TRANSPORT_NS }
                 val posXml = sendSoapAction(
                     device.avTransportControlUrl,
-                    AV_TRANSPORT_NS,
+                    avNs,
                     "GetPositionInfo",
-                    "<u:GetPositionInfo xmlns:u=\"$AV_TRANSPORT_NS\"><InstanceID>0</InstanceID></u:GetPositionInfo>"
+                    "<u:GetPositionInfo xmlns:u=\"$avNs\"><InstanceID>0</InstanceID></u:GetPositionInfo>"
                 )
                 val infoXml = runCatching {
                     sendSoapAction(
                         device.avTransportControlUrl,
-                        AV_TRANSPORT_NS,
+                        avNs,
                         "GetTransportInfo",
-                        "<u:GetTransportInfo xmlns:u=\"$AV_TRANSPORT_NS\"><InstanceID>0</InstanceID></u:GetTransportInfo>"
+                        "<u:GetTransportInfo xmlns:u=\"$avNs\"><InstanceID>0</InstanceID></u:GetTransportInfo>"
                     )
                 }.getOrDefault("")
                 val relTime = extractXmlTag(posXml, "RelTime").orEmpty()
+                val absTime = extractXmlTag(posXml, "AbsTime").orEmpty()
                 val trackDur = extractXmlTag(posXml, "TrackDuration").orEmpty()
                 val transportState = extractXmlTag(infoXml, "CurrentTransportState").orEmpty()
+                val posMs = parseUpnpTime(relTime).takeIf { it > 0L } ?: parseUpnpTime(absTime)
+                val durMs = parseUpnpTime(trackDur)
+                val hasState = transportState.isNotBlank()
                 DlnaPositionSnapshot(
-                    positionMs = parseUpnpTime(relTime),
-                    durationMs = parseUpnpTime(trackDur),
+                    positionMs = posMs,
+                    durationMs = durMs,
                     isPlaying = transportState.equals("PLAYING", ignoreCase = true) ||
-                        transportState.equals("TRANSITIONING", ignoreCase = true)
+                        transportState.equals("TRANSITIONING", ignoreCase = true),
+                    hasValidTransportState = hasState
                 )
             }.getOrNull()
         }
@@ -262,7 +301,9 @@ class DlnaCastClient(
             var currentServiceType = ""
             var currentControlUrl = ""
             var avTransportUrl: String? = null
+            var avTransportType: String = AV_TRANSPORT_NS
             var renderingUrl: String? = null
+            var renderingType: String = RENDERING_CONTROL_NS
             var currentTag = ""
 
             var eventType = parser.eventType
@@ -301,10 +342,12 @@ class DlnaCastClient(
                                 currentControlUrl.isNotBlank()
                             ) {
                                 avTransportUrl = resolveUrl(locationUrl, currentControlUrl)
+                                avTransportType = currentServiceType
                             } else if (currentServiceType.contains("RenderingControl", ignoreCase = true) &&
                                 currentControlUrl.isNotBlank()
                             ) {
                                 renderingUrl = resolveUrl(locationUrl, currentControlUrl)
+                                renderingType = currentServiceType
                             }
                             inService = false
                         }
@@ -322,7 +365,9 @@ class DlnaCastClient(
                 modelName = modelName,
                 locationUrl = locationUrl,
                 avTransportControlUrl = control,
-                renderingControlUrl = renderingUrl
+                renderingControlUrl = renderingUrl,
+                avTransportServiceType = avTransportType,
+                renderingControlServiceType = renderingType
             )
         }.getOrNull()
     }
@@ -391,12 +436,14 @@ class DlnaCastClient(
     }
 
     private fun parseUpnpTime(raw: String): Long {
-        val parts = raw.substringBefore('.').split(':')
+        val clean = raw.trim()
+        if (clean.isEmpty() || clean.equals("NOT_IMPLEMENTED", ignoreCase = true)) return 0L
+        val parts = clean.substringBefore('.').split(':')
         if (parts.size != 3) return 0L
         val h = parts[0].toLongOrNull() ?: return 0L
         val m = parts[1].toLongOrNull() ?: return 0L
         val s = parts[2].toLongOrNull() ?: return 0L
-        return (h * 3600L + m * 60L + s) * 1000L
+        return ((h * 3600L + m * 60L + s) * 1000L).coerceAtLeast(0L)
     }
 
     companion object {

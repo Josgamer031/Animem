@@ -333,7 +333,7 @@ fun CommunityScreen(
                 }
             }
 
-            if (currentUser != null && activeTab == CommunityTabMode.POSTS) {
+            if (activeTab == CommunityTabMode.POSTS) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -350,34 +350,36 @@ fun CommunityScreen(
                             modifier = Modifier.testTag("community_filter_all")
                         )
                     }
-                    item {
-                        val unreadCount = unreadActivityPostIds.size
-                        FilterChip(
-                            selected = onlyActivityFilter,
-                            onClick = { viewModel.toggleOnlyActivityFilter() },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.NotificationsActive,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    if (unreadCount > 0) {
-                                        "${stringResource(R.string.community_filter_activity)} ($unreadCount)"
-                                    } else {
-                                        stringResource(R.string.community_filter_activity)
-                                    }
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
-                            ),
-                            modifier = Modifier.testTag("community_filter_activity")
-                        )
+                    if (currentUser != null) {
+                        item {
+                            val unreadCount = unreadActivityPostIds.size
+                            FilterChip(
+                                selected = onlyActivityFilter,
+                                onClick = { viewModel.toggleOnlyActivityFilter() },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsActive,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        if (unreadCount > 0) {
+                                            "${stringResource(R.string.community_filter_activity)} ($unreadCount)"
+                                        } else {
+                                            stringResource(R.string.community_filter_activity)
+                                        }
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                modifier = Modifier.testTag("community_filter_activity")
+                            )
+                        }
                     }
                     items(CommunityTopic.entries) { topic ->
                         val selected = selectedTopic == topic && !onlyActivityFilter
@@ -660,6 +662,77 @@ fun CommunityScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        if (currentUser == null) {
+                            item(key = "community_guest_banner") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("community_guest_readonly_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Modo lectura (invitado)",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = signInError ?: "Inicia sesión con Google para publicar, dar me gusta o responder.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (signInError != null) {
+                                                    MaterialTheme.colorScheme.error
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                if (isSigningIn) return@Button
+                                                isSigningIn = true
+                                                signInError = null
+                                                scope.launch {
+                                                    when (val res = GoogleAuthUiHelper.signInInteractive(context, credentialManager)) {
+                                                        is GoogleSignInOutcome.Success -> isSigningIn = false
+                                                        is GoogleSignInOutcome.Cancelled -> isSigningIn = false
+                                                        is GoogleSignInOutcome.Error -> {
+                                                            isSigningIn = false
+                                                            signInError = res.message
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            enabled = !isSigningIn,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("community_guest_signin_button")
+                                        ) {
+                                            if (isSigningIn) {
+                                                CircularProgressIndicator(
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            } else {
+                                                Text("Entrar", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (composerExpanded && currentUser != null) {
                             item(key = "community_composer") {
                                 CommunityPostComposerCard(
@@ -1481,70 +1554,85 @@ private fun CommunityPostCard(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = replyDraft,
-                            onValueChange = { if (it.length <= 500) replyDraft = it },
-                            placeholder = { Text(stringResource(R.string.community_reply_placeholder)) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { replySpoiler = !replySpoiler },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (replySpoiler) {
-                                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                                    }
-                                )
-                                .testTag("community_reply_spoiler_toggle_${post.id}")
+                    if (currentUserId.isBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = if (replySpoiler) Icons.Rounded.VisibilityOff else Icons.Rounded.WarningAmber,
-                                contentDescription = stringResource(R.string.community_spoiler_toggle),
-                                tint = if (replySpoiler) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                            Text(
+                                text = "Inicia sesión con Google para responder a esta publicación.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             )
                         }
-                        IconButton(
-                            onClick = {
-                                if (replyDraft.isNotBlank()) {
-                                    onSendReply(replyDraft, replySpoiler) {
-                                        replyDraft = ""
-                                        replySpoiler = false
-                                    }
-                                }
-                            },
-                            enabled = replyDraft.isNotBlank() && !isSubmittingReply,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (replyDraft.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-                                )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (isSubmittingReply) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            } else {
+                            OutlinedTextField(
+                                value = replyDraft,
+                                onValueChange = { if (it.length <= 500) replyDraft = it },
+                                placeholder = { Text(stringResource(R.string.community_reply_placeholder)) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { replySpoiler = !replySpoiler },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (replySpoiler) {
+                                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                        }
+                                    )
+                                    .testTag("community_reply_spoiler_toggle_${post.id}")
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Send,
-                                    contentDescription = "Enviar respuesta",
-                                    tint = if (replyDraft.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    imageVector = if (replySpoiler) Icons.Rounded.VisibilityOff else Icons.Rounded.WarningAmber,
+                                    contentDescription = stringResource(R.string.community_spoiler_toggle),
+                                    tint = if (replySpoiler) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (replyDraft.isNotBlank()) {
+                                        onSendReply(replyDraft, replySpoiler) {
+                                            replyDraft = ""
+                                            replySpoiler = false
+                                        }
+                                    }
+                                },
+                                enabled = replyDraft.isNotBlank() && !isSubmittingReply,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (replyDraft.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                            ) {
+                                if (isSubmittingReply) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Send,
+                                        contentDescription = "Enviar respuesta",
+                                        tint = if (replyDraft.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }

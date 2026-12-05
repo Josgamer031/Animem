@@ -180,7 +180,12 @@ import com.example.model.WatchHistoryEntry
 import com.example.notifications.PremiereAlertScheduler
 import com.example.tvcast.LocalTvCastController
 import com.example.tvcast.TvCastUiState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.AnimePosterCard
 import com.example.ui.components.AnimeSakuraTwilightBackdrop
@@ -1699,7 +1704,7 @@ private fun PlaybackSettingsBottomSheet(
         .collectAsStateWithLifecycle()
     var authBusy by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
-    var expandedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var expandedCategory by rememberSaveable { mutableStateOf<String?>("appearance") }
     var isImportingWallpaper by remember { mutableStateOf(false) }
     val wallpaperImportError = stringResource(R.string.settings_wallpaper_import_error)
 
@@ -1795,22 +1800,291 @@ private fun PlaybackSettingsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Text(
-                text = stringResource(R.string.settings_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Header with KitsuneStream kicker + title + close button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "KITSUNESTREAM",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("settings_close_button")
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Cerrar configuración",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Hero Profile & Account Status Card
+                Surface(
+                    shape = CutCornerShape(topStart = 18.dp, topEnd = 8.dp, bottomEnd = 18.dp, bottomStart = 8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        1.2.dp,
+                        Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                            )
+                        )
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_profile_hero_card")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                        Color.Transparent,
+                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                                    )
+                                )
+                            )
+                            .padding(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = 2.dp,
+                                        brush = Brush.linearGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.primary,
+                                                MaterialTheme.colorScheme.secondary
+                                            )
+                                        ),
+                                        shape = CircleShape
+                                    )
+                            ) {
+                                com.example.ui.components.ProfileAvatarImage(
+                                    avatarKey = activeProfile.avatarKey,
+                                    customAvatarPath = activeProfile.customAvatarPath,
+                                    customAvatarData = activeProfile.customAvatarData,
+                                    contentDescription = activeProfile.name,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = activeProfile.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (isAdFreeActive) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = CutCornerShape(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "PRO",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Black,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (cloudSyncState.isSignedIn) {
+                                            Icons.Rounded.CloudDone
+                                        } else {
+                                            Icons.Rounded.CloudOff
+                                        },
+                                        contentDescription = null,
+                                        tint = if (cloudSyncState.isSignedIn) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (cloudSyncState.isSignedIn) {
+                                            cloudSyncState.userEmail.ifBlank { "Google conectado" }
+                                        } else {
+                                            "Modo invitado · ${selectedProvider.displayName}"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenProfileSwitcher()
+                                },
+                                shape = CutCornerShape(topStart = 10.dp, topEnd = 4.dp, bottomEnd = 10.dp, bottomStart = 4.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_hero_switch_profile")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapHoriz,
+                                    contentDescription = "Cambiar perfil",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Quick-Access Action Tiles (Cast TV, Solo Wi-Fi, AMOLED)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SettingsQuickTile(
+                        label = if (tvCastState.isPresentationShowing) "TV activa" else "Enviar TV",
+                        icon = if (tvCastState.isPresentationShowing) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                        active = tvCastState.isPresentationShowing,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenTvCast()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_quick_cast")
+                    )
+                    SettingsQuickTile(
+                        label = "Solo Wi-Fi",
+                        icon = Icons.Rounded.Wifi,
+                        active = preferences.downloadsWifiOnly,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleDownloadsWifiOnly(!preferences.downloadsWifiOnly)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_quick_wifi")
+                    )
+                    SettingsQuickTile(
+                        label = "AMOLED",
+                        icon = Icons.Rounded.DarkMode,
+                        active = preferences.amoledBlack,
+                        accentColor = Color(preferences.colorTheme.primaryHex),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleAmoledBlack(!preferences.amoledBlack)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_quick_amoled")
+                    )
+                }
+
+                // Category quick-jump pill bar
+                val categoryTabs = remember {
+                    listOf(
+                        "appearance" to R.string.settings_category_appearance,
+                        "playback" to R.string.settings_category_playback,
+                        "downloads" to R.string.settings_category_downloads,
+                        "account" to R.string.settings_category_account
+                    )
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(categoryTabs, key = { it.first }) { (key, labelRes) ->
+                        val isSelected = expandedCategory == key
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                expandedCategory = if (isSelected) null else key
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            shape = CutCornerShape(topStart = 10.dp, topEnd = 4.dp, bottomEnd = 10.dp, bottomStart = 4.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("settings_tab_$key")
+                        )
+                    }
+                }
 
             // 1. Reproducción
             val playbackSummary = remember(
@@ -2380,12 +2654,23 @@ private fun PlaybackSettingsBottomSheet(
                                             shape = RoundedCornerShape(10.dp)
                                         )
                                 ) {
-                                    AsyncImage(
-                                        model = File(activeWallpaper),
-                                        contentDescription = stringResource(R.string.settings_wallpaper_custom_label),
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                    val customFile = remember(activeWallpaper) { File(activeWallpaper) }
+                                    val isAnimatedPreview = remember(activeWallpaper) {
+                                        AppWallpaperStorage.isAnimatedWallpaperFile(activeWallpaper)
+                                    }
+                                    if (isAnimatedPreview) {
+                                        com.example.ui.components.AnimatedWallpaperImage(
+                                            file = customFile,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        AsyncImage(
+                                            model = customFile,
+                                            contentDescription = stringResource(R.string.settings_wallpaper_custom_label),
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
                                 Text(
                                     text = stringResource(R.string.settings_wallpaper_custom_label),
@@ -3358,6 +3643,71 @@ private fun PlaybackSettingsBottomSheet(
                 }
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun SettingsQuickTile(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tileShape = RoundedCornerShape(14.dp)
+    Surface(
+        shape = tileShape,
+        color = if (active) {
+            accentColor.copy(alpha = 0.18f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            width = if (active) 1.3.dp else 1.dp,
+            color = if (active) accentColor.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        ),
+        modifier = modifier
+            .heightIn(min = 66.dp)
+            .clip(tileShape)
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+                if (active) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(accentColor)
+                    )
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) accentColor else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -3372,13 +3722,26 @@ private fun SettingsCategoryCard(
     testTag: String,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
 ) {
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "settings_chevron_$testTag"
+    )
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (expanded) 0.52f else 0.40f),
+        color = if (expanded) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+        },
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(
-            width = 1.dp,
-            color = if (expanded) accentColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+            width = if (expanded) 1.3.dp else 1.dp,
+            color = if (expanded) {
+                accentColor.copy(alpha = 0.62f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            }
         ),
+        tonalElevation = if (expanded) 3.dp else 1.dp,
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize()
@@ -3387,17 +3750,40 @@ private fun SettingsCategoryCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 64.dp)
+                    .heightIn(min = 68.dp)
+                    .background(
+                        if (expanded) {
+                            Brush.horizontalGradient(
+                                listOf(
+                                    accentColor.copy(alpha = 0.14f),
+                                    Color.Transparent
+                                )
+                            )
+                        } else {
+                            Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                        }
+                    )
                     .clickable(onClick = onToggle)
                     .padding(horizontal = 14.dp, vertical = 12.dp)
                     .testTag(testTag),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Subtle anime vertical accent indicator
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            if (expanded) accentColor else accentColor.copy(alpha = 0.35f)
+                        )
+                )
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = accentColor.copy(alpha = 0.15f),
-                    modifier = Modifier.size(40.dp)
+                    shape = CutCornerShape(topStart = 10.dp, topEnd = 4.dp, bottomEnd = 10.dp, bottomStart = 4.dp),
+                    color = accentColor.copy(alpha = if (expanded) 0.22f else 0.14f),
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = if (expanded) 0.55f else 0.25f)),
+                    modifier = Modifier.size(42.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -3415,7 +3801,7 @@ private fun SettingsCategoryCard(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
@@ -3426,12 +3812,26 @@ private fun SettingsCategoryCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = if (expanded) "Contraer $title" else "Expandir $title",
-                    tint = if (expanded) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = if (expanded) {
+                        accentColor.copy(alpha = 0.18f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (expanded) "Contraer $title" else "Expandir $title",
+                            tint = if (expanded) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = chevronRotation }
+                        )
+                    }
+                }
             }
 
             AnimatedVisibility(
@@ -3442,10 +3842,10 @@ private fun SettingsCategoryCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    HorizontalDivider(color = accentColor.copy(alpha = 0.22f))
                     content()
                 }
             }

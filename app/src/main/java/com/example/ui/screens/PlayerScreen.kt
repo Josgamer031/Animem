@@ -61,6 +61,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -205,6 +206,7 @@ import com.example.ui.components.EpisodeCommentsSheet
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.LocalPipController
 import com.example.ui.components.TvCastBottomSheet
+import com.example.ui.components.TvCastSplitPlayerView
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.ui.viewmodel.ServerPlaybackSupport
@@ -328,12 +330,19 @@ fun PlayerScreen(
     if (showCreateShortSheet && !isInPipMode) {
         val toastContext = LocalContext.current
         val successMsg = stringResource(R.string.shorts_create_success)
+        val currentResolved = state.resolvedVideo
         com.example.ui.components.CreateAnimeShortSheet(
             animeTitle = state.animeTitle,
             episodeNumber = state.episodeNumber,
             providerId = state.provider.id,
             initialPositionMs = shortInitialPosMs,
             episodeDurationMs = shortEpisodeDurationMs,
+            streamUrl = currentResolved?.streamUrl,
+            isHls = currentResolved?.isHls == true,
+            headers = currentResolved?.headers.orEmpty(),
+            okHttpClient = okHttpClient,
+            coverUrl = state.coverUrl,
+            offlineCacheKey = currentResolved?.offlineCacheKey,
             onDismiss = { showCreateShortSheet = false },
             onPublish = { user, startMs, endMs, caption, spoiler ->
                 viewModel.publishShort(
@@ -426,23 +435,103 @@ fun PlayerScreen(
         }
     }
 
+    val isCastingEpisodeToTv = tvCastState.isPresentationShowing &&
+        tvCastState.isSharingEnabled &&
+        tvCastState.isVideoRoutedToTv &&
+        !isInPipMode
+
+    // Automatically return to vertical orientation when casting so the split view
+    // (controls on top, episode selector on bottom) is immediately ergonomic.
+    LaunchedEffect(isCastingEpisodeToTv) {
+        if (isCastingEpisodeToTv && isFullscreen) {
+            isFullscreen = false
+        }
+    }
+
+    // Keep TvScreenCastController updated whenever an episode resolves (including while in split TV cast view)
+    LaunchedEffect(
+        tvCastController,
+        state.resolvedVideo?.streamUrl,
+        state.resolvedVideo?.isHls,
+        state.resolvedVideo?.headers,
+        state.animeTitle,
+        state.episodeNumber,
+        state.coverUrl,
+        isCastingEpisodeToTv
+    ) {
+        val resolved = state.resolvedVideo
+        val url = resolved?.streamUrl
+        if (tvCastController != null && !url.isNullOrBlank()) {
+            val isHlsStream = resolved.isHls ||
+                url.contains(".m3u8", ignoreCase = true) ||
+                url.contains("master.txt", ignoreCase = true)
+            val safeHeaders = OfflineMediaEngine.sanitizeMediaHeaders(resolved.headers)
+            tvCastController.updateActiveMediaSource(
+                streamUrl = url,
+                isHls = isHlsStream,
+                headers = safeHeaders,
+                animeTitle = state.animeTitle,
+                episodeNumber = state.episodeNumber,
+                coverUrl = state.coverUrl,
+                startPositionMs = state.resumePositionMs.coerceAtLeast(0L)
+            )
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        Column(
+        if (isCastingEpisodeToTv) {
+            val hasPrevEp = state.episodeNumber > 1 ||
+                state.episodes.any { it.number < state.episodeNumber }
+            TvCastSplitPlayerView(
+                animeTitle = state.animeTitle,
+                episodeNumber = state.episodeNumber,
+                coverUrl = state.coverUrl,
+                episodes = state.episodes,
+                isLoadingEpisodes = state.isLoadingEpisodesList,
+                isResolvingStream = state.isLoadingServers || state.isResolvingStream,
+                hasPrevEpisode = hasPrevEp,
+                hasNextEpisode = state.hasNextEpisode,
+                tvCastState = tvCastState,
+                onBack = onBack,
+                onOpenCastSheet = { showTvCastSheet = true },
+                onOpenServers = { showServersSheet = true },
+                onPrevEpisode = viewModel::skipToPreviousEpisodeIfAvailable,
+                onNextEpisode = viewModel::skipToNextEpisodeIfAvailable,
+                onSelectEpisode = { epNum ->
+                    val epUrl = state.episodes.firstOrNull { it.number == epNum }?.url.orEmpty()
+                    viewModel.loadEpisode(epNum, epUrl)
+                },
+                onTogglePlayPause = { tvCastController?.toggleRemotePlayPause() },
+                onSeekBy = { delta -> tvCastController?.seekRemoteBy(delta) },
+                onSeekTo = { target -> tvCastController?.seekRemoteTo(target) },
+                onToggleMute = { tvCastController?.toggleRemoteMute() },
+                onWatchOnPhone = { tvCastController?.setVideoRoutedToTv(false) },
+                onDisconnect = { tvCastController?.disconnectAll() },
+                modifier = Modifier.padding(innerPadding)
+            )
+        } else {
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .let { if (!isFullscreen && !isInPipMode) it.statusBarsPadding().navigationBarsPadding() else it }
         ) {
+        val adaptiveTheaterMaxHeight = if (!isFullscreen && !isInPipMode && maxWidth > maxHeight) {
+            (maxHeight * 0.62f).coerceAtLeast(180.dp)
+        } else {
+            maxHeight
+        }
+        Column(modifier = Modifier.fillMaxSize()) {
             // Video Theater Box
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .let {
                         if (isFullscreen || isInPipMode) it.fillMaxSize()
-                        else it.aspectRatio(16f / 9f)
+                        else it.heightIn(max = adaptiveTheaterMaxHeight).aspectRatio(16f / 9f)
                     }
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
@@ -524,7 +613,7 @@ fun PlayerScreen(
                             onSaveProgress = { ep, posMs, durMs, url ->
                                 shortInitialPosMs = posMs
                                 if (durMs > 0L) shortEpisodeDurationMs = durMs
-                                tvCastController?.updateLocalPositionHint(posMs)
+                                tvCastController?.updateLocalPositionHint(posMs, durMs)
                                 viewModel.saveWatchProgress(ep, posMs, durMs, url)
                             }
                         )
@@ -1019,6 +1108,8 @@ fun PlayerScreen(
                 }
             }
         }
+        }
+        }
     }
 }
 
@@ -1140,6 +1231,12 @@ private fun NativeExoPlayerBox(
         val mediaItemBuilder = MediaItem.Builder().setUri(streamUrl)
         if (isHlsMedia) {
             mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            if (!offlineCacheKey.isNullOrBlank()) {
+                val cachedKeys = OfflineMediaEngine.getDownloadStreamKeys(context, offlineCacheKey)
+                if (cachedKeys.isNotEmpty()) {
+                    mediaItemBuilder.setStreamKeys(cachedKeys)
+                }
+            }
         } else if (!offlineCacheKey.isNullOrBlank()) {
             mediaItemBuilder.setCustomCacheKey(offlineCacheKey)
         }
@@ -1462,14 +1559,28 @@ private fun NativeExoPlayerBox(
         )
     }
 
+    val currentIsCastingToTv by rememberUpdatedState(isCastingVideoToTv)
     // Periodic UI position, buffered fraction & watch history sync (isolated in clockState)
     LaunchedEffect(exoPlayer) {
         var tick = 0
         var lastSavedPosMs = -1L
         while (true) {
+            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            if (currentIsCastingToTv) {
+                if (dur > 0L) {
+                    tvCastController?.updateLocalPositionHint(
+                        positionMs = tvCastState.remotePositionMs,
+                        durationMs = dur
+                    )
+                }
+                delay(1_000L)
+                continue
+            }
             val playing = exoPlayer.isPlaying
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            if (dur > 0L) {
+                tvCastController?.updateLocalPositionHint(pos, dur)
+            }
             if (playing || clockState.durationMs <= 0L || kotlin.math.abs(clockState.positionMs - pos) >= 250L) {
                 clockState.positionMs = pos
                 clockState.bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
@@ -1509,6 +1620,7 @@ private fun NativeExoPlayerBox(
     LaunchedEffect(tvCastController, streamUrl, isHlsMedia, headers, animeTitle, episodeNumber, coverUrl) {
         val safeHeaders = OfflineMediaEngine.sanitizeMediaHeaders(headers)
         val startPos = exoPlayer.currentPosition.coerceAtLeast(resumePositionMs).coerceAtLeast(0L)
+        val durHint = exoPlayer.duration.coerceAtLeast(0L)
         tvCastController?.updateActiveMediaSource(
             streamUrl = streamUrl,
             isHls = isHlsMedia,
@@ -1516,7 +1628,8 @@ private fun NativeExoPlayerBox(
             animeTitle = animeTitle,
             episodeNumber = episodeNumber,
             coverUrl = coverUrl,
-            startPositionMs = startPos
+            startPositionMs = startPos,
+            durationHintMs = durHint
         )
     }
 
@@ -2366,9 +2479,10 @@ private fun NativeExoPlayerBox(
                     .let { if (isFullscreen) it.displayCutoutPadding() else it }
                     .padding(12.dp)
             ) {
-                // Top Bar inside ExoPlayer controls (frosted glass pills)
-                val glassPillColor = Color(0xA80A0E18)
-                val glassPillBorder = Color.White.copy(alpha = 0.14f)
+                // Top Bar inside ExoPlayer controls (aligned with app's anime surface & accent design)
+                val glassPillColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)
+                val glassPillBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                val exoAnimeShape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp, topEnd = 4.dp, bottomStart = 4.dp)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -2824,9 +2938,9 @@ private fun NativeExoPlayerBox(
                             },
                             modifier = Modifier
                                 .size(48.dp)
-                                .clip(CircleShape)
+                                .clip(exoAnimeShape)
                                 .background(glassPillColor)
-                                .border(1.dp, glassPillBorder, CircleShape)
+                                .border(1.dp, glassPillBorder, exoAnimeShape)
                                 .testTag("exo_prev_episode")
                         ) {
                             Icon(
@@ -2848,9 +2962,9 @@ private fun NativeExoPlayerBox(
                         },
                         modifier = Modifier
                             .size(50.dp)
-                            .clip(CircleShape)
+                            .clip(exoAnimeShape)
                             .background(glassPillColor)
-                            .border(1.dp, glassPillBorder, CircleShape)
+                            .border(1.dp, glassPillBorder, exoAnimeShape)
                             .testTag("exo_replay_10")
                     ) {
                         Icon(
@@ -2864,12 +2978,17 @@ private fun NativeExoPlayerBox(
                     Box(
                         modifier = Modifier
                             .size(72.dp)
-                            .clip(CircleShape)
+                            .clip(CutCornerShape(topStart = 20.dp, bottomEnd = 20.dp, topEnd = 8.dp, bottomStart = 8.dp))
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.24f))
-                            .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), CircleShape),
+                            .border(
+                                1.5.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                CutCornerShape(topStart = 20.dp, bottomEnd = 20.dp, topEnd = 8.dp, bottomStart = 8.dp)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         val effectivePlaying = if (isCastingVideoToTv) tvCastState.isRemotePlaying else isPlaying
+                        val playShape = CutCornerShape(topStart = 16.dp, bottomEnd = 16.dp, topEnd = 6.dp, bottomStart = 6.dp)
                         IconButton(
                             onClick = {
                                 if (isCastingVideoToTv) {
@@ -2882,15 +3001,15 @@ private fun NativeExoPlayerBox(
                             },
                             modifier = Modifier
                                 .size(58.dp)
-                                .clip(CircleShape)
+                                .clip(playShape)
                                 .background(MaterialTheme.colorScheme.primary)
-                                .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
+                                .border(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.35f), playShape)
                                 .testTag("exo_play_pause")
                         ) {
                             Icon(
                                 imageVector = if (effectivePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = stringResource(R.string.cd_play_pause),
-                                tint = Color.White,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(34.dp)
                             )
                         }
@@ -2910,9 +3029,9 @@ private fun NativeExoPlayerBox(
                         },
                         modifier = Modifier
                             .size(50.dp)
-                            .clip(CircleShape)
+                            .clip(exoAnimeShape)
                             .background(glassPillColor)
-                            .border(1.dp, glassPillBorder, CircleShape)
+                            .border(1.dp, glassPillBorder, exoAnimeShape)
                             .testTag("exo_forward_10")
                     ) {
                         Icon(
@@ -2931,9 +3050,9 @@ private fun NativeExoPlayerBox(
                             },
                             modifier = Modifier
                                 .size(48.dp)
-                                .clip(CircleShape)
+                                .clip(exoAnimeShape)
                                 .background(glassPillColor)
-                                .border(1.dp, glassPillBorder, CircleShape)
+                                .border(1.dp, glassPillBorder, exoAnimeShape)
                                 .testTag("exo_next_episode")
                         ) {
                             Icon(
@@ -3292,9 +3411,9 @@ private fun PlaybackScrubSection(
         }
 
         Surface(
-            color = Color(0xC2090D16),
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+            shape = CutCornerShape(topStart = 14.dp, bottomEnd = 14.dp, topEnd = 6.dp, bottomStart = 6.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(

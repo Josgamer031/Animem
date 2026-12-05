@@ -91,8 +91,8 @@ class JkAnimeRepository(context: Context? = null) {
                 context = ctx,
                 okHttpClient = httpClient.okHttpClient,
                 store = store,
-                streamResolver = { slug, episodeNum, provider, epUrl ->
-                    resolveEpisodeStream(slug, episodeNum, provider, epUrl)
+                streamResolver = { slug, episodeNum, provider, epUrl, excludedServerKeys ->
+                    resolveEpisodeStream(slug, episodeNum, provider, epUrl, excludedServerKeys)
                 }
             )
         }
@@ -128,7 +128,8 @@ class JkAnimeRepository(context: Context? = null) {
         slug: String,
         episodeNumber: Int,
         provider: AnimeProvider,
-        episodeUrl: String = ""
+        episodeUrl: String = "",
+        excludedServerKeys: Set<String> = emptySet()
     ): Result<ResolvedVideo> = runCatching {
         val info = getEpisodePlaybackInfo(slug, episodeNumber, provider, episodeUrl).getOrThrow()
         val epUrl = info.resolvedEpisodeUrl.ifBlank {
@@ -136,14 +137,22 @@ class JkAnimeRepository(context: Context? = null) {
         }
         val candidates = prioritizeDownloadServers(info.servers, provider)
             .filter { it.decodedEmbedUrl.isNotBlank() || it.rawUrl.isNotBlank() }
+            .filter { server ->
+                if (excludedServerKeys.isEmpty()) return@filter true
+                val name = server.name.trim().lowercase()
+                val embed = (server.decodedEmbedUrl.ifBlank { server.rawUrl }).trim().lowercase()
+                excludedServerKeys.none { key ->
+                    key.startsWith("$name|$embed|") || (embed.isNotBlank() && key.contains("|$embed|"))
+                }
+            }
         if (candidates.isEmpty()) {
-            throw IllegalStateException("No hay servidores disponibles para este episodio.")
+            throw IllegalStateException("No hay servidores descargables disponibles para este episodio.")
         }
 
         // Phase 1: fast static HTTP extraction across prioritized servers
         for (server in candidates) {
             val resolved = runCatching {
-                withTimeoutOrNull(7_500L) {
+                withTimeoutOrNull(8_500L) {
                     streamResolver.resolve(
                         server = server,
                         episodePageUrl = epUrl,
@@ -154,7 +163,11 @@ class JkAnimeRepository(context: Context? = null) {
                 }
             }.getOrNull()
             if (resolved != null && resolved.isDirectStream && !resolved.streamUrl.isNullOrBlank()) {
-                return@runCatching resolved
+                val host = com.example.downloads.OfflineMediaEngine.extractHost(resolved.streamUrl).orEmpty()
+                val candidateKey = "${resolved.serverName.trim().lowercase()}|${resolved.embedUrl.trim().lowercase()}|$host"
+                if (candidateKey !in excludedServerKeys) {
+                    return@runCatching resolved
+                }
             }
         }
 
@@ -172,7 +185,11 @@ class JkAnimeRepository(context: Context? = null) {
                 }
             }.getOrNull()
             if (resolved != null && resolved.isDirectStream && !resolved.streamUrl.isNullOrBlank()) {
-                return@runCatching resolved
+                val host = com.example.downloads.OfflineMediaEngine.extractHost(resolved.streamUrl).orEmpty()
+                val candidateKey = "${resolved.serverName.trim().lowercase()}|${resolved.embedUrl.trim().lowercase()}|$host"
+                if (candidateKey !in excludedServerKeys) {
+                    return@runCatching resolved
+                }
             }
         }
 
@@ -184,9 +201,10 @@ class JkAnimeRepository(context: Context? = null) {
         provider: AnimeProvider
     ): List<VideoServer> {
         val priority = if (provider == AnimeProvider.JKANIME) {
-            listOf("desu", "streamwish", "ok.ru", "okru", "filemoon", "voe", "vidhide", "mp4upload", "mixdrop", "dood", "streamtape")
+            listOf("desu", "ok.ru", "okru", "mp4upload", "voe", "streamwish", "filemoon", "vidhide", "streamtape", "mixdrop", "dood")
         } else {
-            listOf("streamwish", "ok.ru", "okru", "filemoon", "voe", "vidhide", "mp4upload", "mixdrop", "dood", "streamtape")
+            // LatAnime: prefer hosts that serve clean progressive MP4 / standard HLS before multi-CDN obfuscated hosts
+            listOf("ok.ru", "okru", "mp4upload", "voe", "streamtape", "filemoon", "streamwish", "vidhide", "mixdrop", "dood")
         }
         return servers.sortedBy { server ->
             val lower = "${server.name} ${server.decodedEmbedUrl}".lowercase()
@@ -367,11 +385,11 @@ class JkAnimeRepository(context: Context? = null) {
 
     fun requestExploreGenre(provider: AnimeProvider, rawGenre: String) {
         val slug = normalizeGenreKey(rawGenre)
-        _selectedProvider.value = provider
         if (slug.isNotBlank()) {
             _pendingExploreGenre.value = provider to slug
             _pendingExploreFilter.value = DirectoryFilter(provider = provider, genre = slug, page = 1)
         }
+        _selectedProvider.value = provider
     }
 
     fun requestExploreCategory(
@@ -381,7 +399,6 @@ class JkAnimeRepository(context: Context? = null) {
         genre: String = ""
     ) {
         val normalizedGenre = if (genre.isNotBlank()) normalizeGenreKey(genre) else ""
-        _selectedProvider.value = provider
         _pendingExploreFilter.value = DirectoryFilter(
             provider = provider,
             status = status,
@@ -389,6 +406,7 @@ class JkAnimeRepository(context: Context? = null) {
             genre = normalizedGenre,
             page = 1
         )
+        _selectedProvider.value = provider
     }
 
     fun requestExploreSearch(query: String) {
@@ -3220,12 +3238,18 @@ class JkAnimeRepository(context: Context? = null) {
             .replace("í", "i")
             .replace("ó", "o")
             .replace("ú", "u")
+            .replace("ü", "u")
             .replace("ñ", "n")
+            .replace(Regex("""[^a-z0-9\s-]"""), "")
             .replace(Regex("""\s+"""), "-")
+            .trim('-')
         return when (clean) {
-            "ciencia-ficcion", "ciencias-ficcion" -> "sci-fi"
+            "ciencia-ficcion", "ciencias-ficcion", "scifi" -> "sci-fi"
             "shonen" -> "shounen"
-            "recuentos-de-la-vida", "slice-of-life" -> "recuentos-de-la-vida"
+            "shojo" -> "shoujo"
+            "recuentos-de-la-vida", "slice-of-life", "cosas-de-la-vida" -> "recuentos-de-la-vida"
+            "colegial" -> "escolar"
+            "suspenso" -> "suspense"
             else -> clean
         }
     }

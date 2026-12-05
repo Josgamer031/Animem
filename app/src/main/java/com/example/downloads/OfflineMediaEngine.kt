@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.StatFs
 import androidx.annotation.OptIn
+import androidx.media3.common.StreamKey
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -34,6 +35,9 @@ object OfflineMediaEngine {
     const val DOWNLOAD_NOTIFICATION_CHANNEL_ID = "kitsune_offline_downloads"
     const val DOWNLOAD_NOTIFICATION_ID = 4208
 
+    /** Minimum cached payload size (512 KB) to treat an episode download as a real video instead of an empty/HTML error response. */
+    const val MIN_VALID_VIDEO_BYTES = 512L * 1024L
+
     @Volatile
     private var databaseProvider: DatabaseProvider? = null
 
@@ -48,6 +52,7 @@ object OfflineMediaEngine {
 
     private val urlHeadersRegistry = ConcurrentHashMap<String, Map<String, String>>()
     private val hostHeadersRegistry = ConcurrentHashMap<String, Map<String, String>>()
+    private val rootDomainHeadersRegistry = ConcurrentHashMap<String, Map<String, String>>()
 
     fun registerHeaders(streamUrl: String, headers: Map<String, String>) {
         if (streamUrl.isBlank() || headers.isEmpty()) return
@@ -56,6 +61,21 @@ object OfflineMediaEngine {
         urlHeadersRegistry[streamUrl] = safeHeaders
         extractHost(streamUrl)?.let { host ->
             hostHeadersRegistry[host] = safeHeaders
+            extractRootDomain(host)?.let { root ->
+                rootDomainHeadersRegistry[root] = safeHeaders
+            }
+        }
+    }
+
+    fun registerHostHeaders(url: String, headers: Map<String, String>) {
+        if (url.isBlank() || headers.isEmpty()) return
+        val safeHeaders = sanitizeMediaHeaders(headers)
+        if (safeHeaders.isEmpty()) return
+        extractHost(url)?.let { host ->
+            hostHeadersRegistry.putIfAbsent(host, safeHeaders)
+            extractRootDomain(host)?.let { root ->
+                rootDomainHeadersRegistry.putIfAbsent(root, safeHeaders)
+            }
         }
     }
 
@@ -69,16 +89,25 @@ object OfflineMediaEngine {
 
     fun resolveHeadersForUrl(url: String, extra: Map<String, String> = emptyMap()): Map<String, String> {
         val exact = urlHeadersRegistry[url]
-        val byHost = extractHost(url)?.let { hostHeadersRegistry[it] }
+        val host = extractHost(url)
+        val byHost = host?.let { hostHeadersRegistry[it] }
+        val byRoot = host?.let(::extractRootDomain)?.let { rootDomainHeadersRegistry[it] }
         return buildMap {
+            byRoot?.let(::putAll)
             byHost?.let(::putAll)
             exact?.let(::putAll)
             putAll(sanitizeMediaHeaders(extra))
         }
     }
 
-    private fun extractHost(url: String): String? =
+    fun extractHost(url: String): String? =
         runCatching { android.net.Uri.parse(url).host?.lowercase() }.getOrNull()
+
+    private fun extractRootDomain(host: String): String? {
+        val parts = host.split('.').filter { it.isNotBlank() }
+        if (parts.size < 2) return null
+        return "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
+    }
 
     @Synchronized
     fun getDatabaseProvider(context: Context): DatabaseProvider {
@@ -180,16 +209,38 @@ object OfflineMediaEngine {
         return OfflineStorageStats(cachedBytes = cachedBytes, freeDeviceBytes = freeBytes)
     }
 
+    fun getVerifiedDownloadedBytes(context: Context, download: Download): Long {
+        val reported = download.bytesDownloaded.coerceAtLeast(0L)
+        if (reported >= MIN_VALID_VIDEO_BYTES) return reported
+        val customKey = download.request.customCacheKey
+        if (!customKey.isNullOrBlank()) {
+            val cached = runCatching {
+                getDownloadCache(context).getCachedBytes(customKey, 0L, Long.MAX_VALUE)
+            }.getOrDefault(0L)
+            return maxOf(reported, cached)
+        }
+        return reported
+    }
+
     fun isDownloadCompletedInCache(context: Context, downloadId: String): Boolean = runCatching {
         val manager = getDownloadManager(context)
-        val dl = manager.downloadIndex.getDownload(downloadId)
-        dl?.state == Download.STATE_COMPLETED
+        val dl = manager.downloadIndex.getDownload(downloadId) ?: return@runCatching false
+        if (dl.state != Download.STATE_COMPLETED) return@runCatching false
+        getVerifiedDownloadedBytes(context, dl) >= MIN_VALID_VIDEO_BYTES
     }.getOrDefault(false)
+
+    fun getDownloadStreamKeys(context: Context, downloadId: String): List<StreamKey> = runCatching {
+        val manager = getDownloadManager(context)
+        manager.downloadIndex.getDownload(downloadId)?.request?.streamKeys.orEmpty()
+    }.getOrDefault(emptyList())
 
     private class DynamicHeaderHttpDataSource(
         private val delegate: OkHttpDataSource,
         private val fallbackHeaders: Map<String, String>
     ) : DataSource {
+
+        @Volatile
+        private var lastMatchedHeaders: Map<String, String> = fallbackHeaders
 
         override fun addTransferListener(transferListener: TransferListener) {
             delegate.addTransferListener(transferListener)
@@ -197,14 +248,27 @@ object OfflineMediaEngine {
 
         override fun open(dataSpec: DataSpec): Long {
             val url = dataSpec.uri.toString()
-            val resolved = resolveHeadersForUrl(url, fallbackHeaders)
+            val direct = resolveHeadersForUrl(url, fallbackHeaders)
+            val resolved = if (direct.isNotEmpty()) {
+                lastMatchedHeaders = direct
+                direct
+            } else {
+                lastMatchedHeaders
+            }
             delegate.clearAllRequestProperties()
             resolved.forEach { (k, v) ->
                 if (v.isNotBlank()) {
                     delegate.setRequestProperty(k, v)
                 }
             }
-            return delegate.open(dataSpec)
+            val result = delegate.open(dataSpec)
+            // If redirected to a different CDN host, cache the headers for sibling segment requests
+            delegate.uri?.toString()?.let { finalUrl ->
+                if (finalUrl != url && resolved.isNotEmpty()) {
+                    registerHostHeaders(finalUrl, resolved)
+                }
+            }
+            return result
         }
 
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int =

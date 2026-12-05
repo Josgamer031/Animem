@@ -275,7 +275,48 @@ fun KitsuneApp(
         )
     }
 
+    val wallpaperLuminance by androidx.compose.runtime.produceState(
+        initialValue = 0.12f,
+        key1 = prefs.appWallpaperUri
+    ) {
+        value = if (prefs.appWallpaperUri.isBlank()) {
+            0.12f
+        } else {
+            com.example.data.AppWallpaperStorage.estimateLuminance(appContext, prefs.appWallpaperUri)
+        }
+    }
+    val isLightWallpaper = wallpaperConfig.isEnabled && wallpaperLuminance >= 0.56f
+    val baseScheme = MaterialTheme.colorScheme
+    val adaptedColorScheme = remember(baseScheme, wallpaperConfig.isEnabled, isLightWallpaper) {
+        if (!wallpaperConfig.isEnabled) {
+            baseScheme
+        } else if (isLightWallpaper) {
+            baseScheme.copy(
+                onBackground = Color(0xFF0E1320),
+                onSurface = Color(0xFF101626),
+                onSurfaceVariant = Color(0xFF333D52),
+                surface = Color(0xDDF4F6FC),
+                surfaceVariant = Color(0xCCE3E8F5),
+                outline = Color(0xFF7D89A6),
+                outlineVariant = Color(0xFFBAC3D8)
+            )
+        } else {
+            baseScheme.copy(
+                onBackground = Color(0xFFF4F7FD),
+                onSurface = Color(0xFFF2F5FC),
+                onSurfaceVariant = Color(0xFFC2CADB),
+                surface = baseScheme.surface.copy(alpha = 0.88f),
+                surfaceVariant = baseScheme.surfaceVariant.copy(alpha = 0.82f)
+            )
+        }
+    }
+
     CompositionLocalProvider(LocalAppWallpaperConfig provides wallpaperConfig) {
+        MaterialTheme(
+            colorScheme = adaptedColorScheme,
+            typography = MaterialTheme.typography,
+            shapes = MaterialTheme.shapes
+        ) {
         AnimatedContent(
             targetState = showLaunchGate,
             transitionSpec = {
@@ -330,9 +371,11 @@ fun KitsuneApp(
                 KitsuneMainShell(
                     repository = repository,
                     deepLinkState = deepLinkState,
+                    isLightWallpaper = isLightWallpaper,
                     onConsumeDeepLink = onConsumeDeepLink
                 )
             }
+        }
         }
     }
 }
@@ -341,6 +384,7 @@ fun KitsuneApp(
 private fun KitsuneMainShell(
     repository: JkAnimeRepository,
     deepLinkState: StateFlow<LaunchDeepLink?>,
+    isLightWallpaper: Boolean = false,
     onConsumeDeepLink: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -482,6 +526,7 @@ private fun KitsuneMainShell(
         if (wallpaperConfig.isEnabled) {
             AppWallpaperLayer(
                 config = wallpaperConfig,
+                isLightWallpaper = isLightWallpaper,
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(0.5f)
@@ -867,7 +912,15 @@ private fun KitsuneMainShell(
                                             onOpenAnime = { nextSlug, nextProviderId ->
                                                 navigateToAnimeDetail(nextSlug, nextProviderId)
                                             },
-                                            onNavigateToGenreExplore = { navigateTopLevel(ExploreRoute) },
+                                            onNavigateToGenreExplore = {
+                                                navController.navigate(ExploreRoute) {
+                                                    popUpTo(navController.graph.findStartDestination().id) {
+                                                        saveState = false
+                                                    }
+                                                    launchSingleTop = true
+                                                    restoreState = false
+                                                }
+                                            },
                                             onUnlockCloudflare = openCloudflareUnlock
                                         )
                                     }

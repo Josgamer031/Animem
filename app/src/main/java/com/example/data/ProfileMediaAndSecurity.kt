@@ -230,13 +230,93 @@ object AppWallpaperStorage {
 
     fun isCustomFile(source: String): Boolean = source.isNotBlank() && !isPreset(source)
 
+    fun isAnimatedWallpaperFile(path: String): Boolean {
+        if (path.isBlank() || isPreset(path)) return false
+        val lower = path.lowercase()
+        if (lower.endsWith(".gif")) return true
+        val file = File(path)
+        if (!file.exists() || !file.isFile) return false
+        return runCatching {
+            file.inputStream().use { inp ->
+                val header = ByteArray(16)
+                val read = inp.read(header)
+                if (read >= 6) {
+                    val sig = String(header, 0, 6, Charsets.US_ASCII)
+                    if (sig == "GIF87a" || sig == "GIF89a") return@use true
+                }
+                if (lower.endsWith(".webp") && read >= 12) {
+                    val riff = String(header, 0, 4, Charsets.US_ASCII)
+                    val webp = String(header, 8, 4, Charsets.US_ASCII)
+                    if (riff == "RIFF" && webp == "WEBP") return@use true
+                }
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Estimates perceptual brightness (0.0 = pure black, 1.0 = pure white)
+     * from a tiny downsampled frame so app typography adapts automatically.
+     */
+    suspend fun estimateLuminance(context: Context, source: String): Float = withContext(Dispatchers.IO) {
+        if (source.isBlank()) return@withContext 0.08f
+        if (source == PRESET_SAKURA_SKY) return@withContext 0.14f
+        if (source == PRESET_CINEMA_SHRINE) return@withContext 0.18f
+        val file = File(source)
+        if (!file.exists() || !file.isFile) return@withContext 0.12f
+        runCatching {
+            val opts = BitmapFactory.Options().apply { inSampleSize = 16 }
+            val raw = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@runCatching 0.12f
+            val tiny = Bitmap.createScaledBitmap(raw, 24, 24, true)
+            if (tiny !== raw) raw.recycle()
+            var lumSum = 0.0
+            val total = tiny.width * tiny.height
+            val pixels = IntArray(total)
+            tiny.getPixels(pixels, 0, tiny.width, 0, 0, tiny.width, tiny.height)
+            tiny.recycle()
+            for (px in pixels) {
+                val r = ((px shr 16) and 0xFF) / 255.0
+                val g = ((px shr 8) and 0xFF) / 255.0
+                val b = (px and 0xFF) / 255.0
+                lumSum += (0.299 * r + 0.587 * g + 0.114 * b)
+            }
+            (lumSum / total.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
+        }.getOrDefault(0.12f)
+    }
+
     suspend fun importFromUri(
         context: Context,
         uri: Uri
     ): String? = withContext(Dispatchers.IO) {
         try {
-            val bitmap = decodeScaledWallpaperBitmap(context, uri) ?: return@withContext null
             val dir = File(context.filesDir, WALLPAPER_DIR).apply { mkdirs() }
+            val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+            val headerBytes = context.contentResolver.openInputStream(uri)?.use { inp ->
+                val buf = ByteArray(64)
+                val n = inp.read(buf)
+                if (n > 0) buf.copyOf(n) else ByteArray(0)
+            } ?: ByteArray(0)
+
+            val isGif = mime == "image/gif" ||
+                (headerBytes.size >= 6 && String(headerBytes, 0, 6, Charsets.US_ASCII).let { it == "GIF87a" || it == "GIF89a" })
+            val isWebp = mime == "image/webp" ||
+                (headerBytes.size >= 12 &&
+                    String(headerBytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+                    String(headerBytes, 8, 4, Charsets.US_ASCII) == "WEBP")
+            val hasWebpAnim = isWebp && String(headerBytes, Charsets.ISO_8859_1).contains("ANIM")
+
+            if (isGif || hasWebpAnim) {
+                val ext = if (isGif) "gif" else "webp"
+                val outFile = File(dir, "wallpaper_${UUID.randomUUID().toString().take(8)}.$ext")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(outFile).use { output ->
+                        input.copyTo(output, bufferSize = 16 * 1024)
+                    }
+                } ?: return@withContext null
+                return@withContext outFile.absolutePath
+            }
+
+            val bitmap = decodeScaledWallpaperBitmap(context, uri) ?: return@withContext null
             val outFile = File(dir, "wallpaper_${UUID.randomUUID().toString().take(8)}.jpg")
             FileOutputStream(outFile).use { stream ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream)

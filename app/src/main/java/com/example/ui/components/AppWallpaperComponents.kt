@@ -24,6 +24,17 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import android.content.Context
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.ImageDecoder
+import android.graphics.Movie
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.os.SystemClock
+import android.view.View
+import android.widget.ImageView
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.AppWallpaperStorage
@@ -173,17 +184,102 @@ fun AnimeSakuraTwilightBackdrop(
 }
 
 /**
- * Full-screen wallpaper renderer placed behind Navigation Scaffold with a dark scrim
- * so cards, typography, and buttons maintain high legibility over any image.
+ * Renders an animated GIF or animated WebP wallpaper file natively without external codecs.
+ * Uses hardware-accelerated [AnimatedImageDrawable] on API 28+ and [Movie] fallback on API 24–27.
+ */
+@Composable
+fun AnimatedWallpaperImage(
+    file: File,
+    modifier: Modifier = Modifier
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        AndroidView(
+            factory = { ctx ->
+                ImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+            },
+            update = { imageView ->
+                val tagPath = imageView.tag as? String
+                if (tagPath != file.absolutePath) {
+                    imageView.tag = file.absolutePath
+                    val drawable: Drawable? = runCatching {
+                        val src = ImageDecoder.createSource(file)
+                        ImageDecoder.decodeDrawable(src)
+                    }.getOrNull()
+                    imageView.setImageDrawable(drawable)
+                    if (drawable is AnimatedImageDrawable) {
+                        drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                        drawable.start()
+                    }
+                } else {
+                    val d = imageView.drawable
+                    if (d is AnimatedImageDrawable && !d.isRunning) {
+                        d.start()
+                    }
+                }
+            },
+            modifier = modifier
+        )
+    } else {
+        AndroidView(
+            factory = { ctx -> LegacyGifView(ctx) },
+            update = { gifView -> gifView.setGifFile(file) },
+            modifier = modifier
+        )
+    }
+}
+
+@Suppress("DEPRECATION")
+private class LegacyGifView(context: Context) : View(context) {
+    private var movie: Movie? = null
+    private var loadedPath: String? = null
+    private var startTimeMs: Long = 0L
+
+    fun setGifFile(file: File) {
+        if (loadedPath == file.absolutePath) return
+        loadedPath = file.absolutePath
+        movie = runCatching { Movie.decodeFile(file.absolutePath) }.getOrNull()
+        startTimeMs = 0L
+        invalidate()
+    }
+
+    override fun onDraw(canvas: AndroidCanvas) {
+        super.onDraw(canvas)
+        val m = movie ?: return
+        val mw = m.width().coerceAtLeast(1)
+        val mh = m.height().coerceAtLeast(1)
+        val dur = m.duration().takeIf { it > 0 } ?: 1000
+        val now = SystemClock.uptimeMillis()
+        if (startTimeMs == 0L) startTimeMs = now
+        val relTime = ((now - startTimeMs) % dur).toInt()
+        m.setTime(relTime)
+
+        val scale = maxOf(width.toFloat() / mw.toFloat(), height.toFloat() / mh.toFloat())
+        val dx = (width - mw * scale) / 2f
+        val dy = (height - mh * scale) / 2f
+        canvas.save()
+        canvas.translate(dx, dy)
+        canvas.scale(scale, scale)
+        m.draw(canvas, 0f, 0f)
+        canvas.restore()
+        postInvalidateOnAnimation()
+    }
+}
+
+/**
+ * Full-screen wallpaper renderer placed behind Navigation Scaffold with an adaptive scrim
+ * so cards, typography, and buttons maintain crisp legibility over dark or bright images/GIFs.
  */
 @Composable
 fun AppWallpaperLayer(
     config: AppWallpaperConfig,
+    isLightWallpaper: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (!config.isEnabled) return
-    val bgColor = MaterialTheme.colorScheme.background
-    val dim = config.dimAlpha.coerceIn(0.20f, 0.90f)
+    val scrimBase = if (isLightWallpaper) Color(0xFFF4F6FB) else Color(0xFF060811)
+    val dim = config.dimAlpha.coerceIn(0.15f, 0.90f)
 
     Box(modifier = modifier.fillMaxSize()) {
         when (config.wallpaperSource) {
@@ -202,13 +298,23 @@ fun AppWallpaperLayer(
                 val file = remember(config.wallpaperSource) {
                     File(config.wallpaperSource).takeIf { it.exists() && it.isFile }
                 }
+                val isAnimated = remember(config.wallpaperSource) {
+                    AppWallpaperStorage.isAnimatedWallpaperFile(config.wallpaperSource)
+                }
                 if (file != null) {
-                    AsyncImage(
-                        model = file,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (isAnimated) {
+                        AnimatedWallpaperImage(
+                            file = file,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        AsyncImage(
+                            model = file,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 } else {
                     AnimeSakuraTwilightBackdrop(modifier = Modifier.fillMaxSize())
                 }
@@ -221,12 +327,13 @@ fun AppWallpaperLayer(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            bgColor.copy(alpha = (dim * 0.88f).coerceIn(0.18f, 0.92f)),
-                            bgColor.copy(alpha = dim),
-                            bgColor.copy(alpha = (dim + 0.08f).coerceIn(0.26f, 0.96f))
+                            scrimBase.copy(alpha = (dim * 0.72f).coerceIn(0.12f, 0.88f)),
+                            scrimBase.copy(alpha = (dim * 0.86f).coerceIn(0.16f, 0.92f)),
+                            scrimBase.copy(alpha = (dim * 0.96f).coerceIn(0.22f, 0.96f))
                         )
                     )
                 )
         )
     }
 }
+

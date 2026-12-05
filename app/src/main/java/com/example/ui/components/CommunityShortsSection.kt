@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +35,7 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -42,14 +45,19 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -113,16 +121,21 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.downloads.OfflineMediaEngine
 import com.example.model.AnimeShort
 import com.example.model.AnimeShortComment
 import com.example.model.ResolvedVideo
 import com.example.model.ShortsFilter
 import com.example.model.formatClipTimestampMs
+import com.example.tvcast.LocalTvCastController
+import com.example.tvcast.TvCastUiState
 import com.example.ui.viewmodel.ClipStreamState
 import com.example.ui.viewmodel.ShortsFeedState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
 
 @Composable
@@ -149,7 +162,14 @@ fun CommunityShortsSection(
     modifier: Modifier = Modifier
 ) {
     var activeCommentsShort by remember { mutableStateOf<AnimeShort?>(null) }
+    var showTvCastSheet by remember { mutableStateOf(false) }
     var isMuted by rememberSaveable { mutableStateOf(false) }
+    val tvCastController = LocalTvCastController.current
+    val tvCastState by (tvCastController?.uiState ?: remember { MutableStateFlow(TvCastUiState()) })
+        .collectAsStateWithLifecycle()
+    val isCastingShortsToTv = tvCastState.isPresentationShowing &&
+        tvCastState.isSharingEnabled &&
+        tvCastState.isVideoRoutedToTv
 
     Column(
         modifier = modifier
@@ -264,6 +284,36 @@ fun CommunityShortsSection(
                             }
                         }
 
+                        // When connected to Chromecast / DLNA / TV Web Receiver, send ONLY the active clip
+                        val activeShort = shorts.getOrNull(pagerState.currentPage)
+                        val activeResolved = (activeShort?.let { resolvedClipStreams[it.streamCacheKey] } as? ClipStreamState.Ready)?.video
+                        LaunchedEffect(
+                            isCastingShortsToTv,
+                            activeShort?.id,
+                            activeResolved?.streamUrl,
+                            activeResolved?.isHls
+                        ) {
+                            val s = activeShort
+                            val url = activeResolved?.streamUrl
+                            if (isCastingShortsToTv && tvCastController != null && s != null && !url.isNullOrBlank()) {
+                                val isHls = activeResolved.isHls ||
+                                    url.contains(".m3u8", ignoreCase = true) ||
+                                    url.contains("master.txt", ignoreCase = true)
+                                val safeHeaders = OfflineMediaEngine.sanitizeMediaHeaders(activeResolved.headers)
+                                tvCastController.castShortClip(
+                                    shortId = s.id,
+                                    streamUrl = url,
+                                    isHls = isHls,
+                                    headers = safeHeaders,
+                                    animeTitle = s.animeTitle,
+                                    episodeNumber = s.episodeNumber,
+                                    coverUrl = s.coverUrl,
+                                    clipStartMs = s.startPositionMs,
+                                    clipEndMs = s.endPositionMs
+                                )
+                            }
+                        }
+
                         VerticalPager(
                             state = pagerState,
                             key = { index -> shorts.getOrNull(index)?.id ?: index },
@@ -276,13 +326,29 @@ fun CommunityShortsSection(
                             val streamState = resolvedClipStreams[short.streamCacheKey]
                             ShortFeedCard(
                                 short = short,
+                                pageIndex = page + 1,
+                                totalPages = shorts.size,
                                 isActivePage = isActive,
                                 isMuted = isMuted,
+                                isCastingToTv = isCastingShortsToTv,
+                                tvCastState = tvCastState,
                                 currentUserId = currentUserId,
                                 streamState = streamState,
                                 okHttpClient = okHttpClient,
                                 onToggleMute = { isMuted = !isMuted },
                                 onRetryStream = { onResolveStream(short, true) },
+                                onOpenCastSheet = {
+                                    if (tvCastController != null && !tvCastState.isVideoRoutedToTv && tvCastState.isPresentationShowing) {
+                                        tvCastController.setVideoRoutedToTv(true)
+                                    } else {
+                                        showTvCastSheet = true
+                                    }
+                                },
+                                onRemoteTogglePlayPause = { tvCastController?.toggleRemotePlayPause() },
+                                onRemoteRestartClip = { tvCastController?.restartRemoteClip() },
+                                onRemoteToggleMute = { tvCastController?.toggleRemoteMute() },
+                                onWatchOnPhone = { tvCastController?.setVideoRoutedToTv(false) },
+                                onDisconnectTv = { tvCastController?.disconnectAll() },
                                 onToggleLike = { onToggleLike(short.id) },
                                 onToggleSave = { onToggleSave(short.id) },
                                 onOpenComments = {
@@ -309,6 +375,10 @@ fun CommunityShortsSection(
                 }
             }
         }
+    }
+
+    if (showTvCastSheet) {
+        TvCastBottomSheet(onDismiss = { showTvCastSheet = false })
     }
 
     activeCommentsShort?.let { target ->
@@ -340,13 +410,23 @@ fun CommunityShortsSection(
 @Composable
 private fun ShortFeedCard(
     short: AnimeShort,
+    pageIndex: Int,
+    totalPages: Int,
     isActivePage: Boolean,
     isMuted: Boolean,
+    isCastingToTv: Boolean,
+    tvCastState: TvCastUiState,
     currentUserId: String?,
     streamState: ClipStreamState?,
     okHttpClient: OkHttpClient?,
     onToggleMute: () -> Unit,
     onRetryStream: () -> Unit,
+    onOpenCastSheet: () -> Unit,
+    onRemoteTogglePlayPause: () -> Unit,
+    onRemoteRestartClip: () -> Unit,
+    onRemoteToggleMute: () -> Unit,
+    onWatchOnPhone: () -> Unit,
+    onDisconnectTv: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleSave: () -> Unit,
     onOpenComments: () -> Unit,
@@ -355,42 +435,139 @@ private fun ShortFeedCard(
     onPlayEpisode: () -> Unit
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
     val haptics = LocalHapticFeedback.current
     var synopsisExpanded by remember(short.id) { mutableStateOf(false) }
     var spoilerRevealed by remember(short.id) { mutableStateOf(false) }
     val liked = short.isLikedBy(currentUserId)
     val saved = short.isSavedBy(currentUserId)
     val isOwner = !currentUserId.isNullOrBlank() && short.userId == currentUserId
+    val clipDurationSec = ((short.endPositionMs - short.startPositionMs).coerceAtLeast(1_000L) / 1_000L)
+    val ctaShape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp, topEnd = 4.dp, bottomStart = 4.dp)
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xF005070C))
+            .background(Color(0xFF05070C))
             .testTag("short_card_${short.id}")
     ) {
-        // Top 16:9 Clip Player matching concept screenshot
-        ShortClipVideoBox(
-            short = short,
-            isActivePage = isActivePage,
-            isMuted = isMuted,
-            streamState = streamState,
-            okHttpClient = okHttpClient,
-            onToggleMute = onToggleMute,
-            onRetryStream = onRetryStream,
-            onPlayEpisode = onPlayEpisode,
+        val isWide = maxWidth >= 720.dp
+
+        // Subtle ambient anime cover backdrop
+        if (short.coverUrl.isNotBlank()) {
+            AsyncImage(
+                model = short.coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(0.18f)
+                    .let { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) it.blur(26.dp) else it }
+            )
+        }
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xD805070C),
+                            Color(0xE8070B14),
+                            Color(0xF805070C)
+                        )
+                    )
+                )
         )
 
-        // Bottom metadata column + Right vertical action rail
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.Top
-        ) {
+        val mediaOrCompanionSlot: @Composable (Modifier) -> Unit = { slotModifier ->
+            if (isCastingToTv) {
+                ShortTvCastingCompanionBox(
+                    short = short,
+                    tvCastState = tvCastState,
+                    onTogglePlayPause = onRemoteTogglePlayPause,
+                    onRestartClip = onRemoteRestartClip,
+                    onToggleMute = onRemoteToggleMute,
+                    onWatchOnPhone = onWatchOnPhone,
+                    onDisconnect = onDisconnectTv,
+                    onOpenCastSheet = onOpenCastSheet,
+                    modifier = slotModifier
+                )
+            } else {
+                Box(modifier = slotModifier) {
+                    ShortClipVideoBox(
+                        short = short,
+                        isActivePage = isActivePage,
+                        isMuted = isMuted,
+                        streamState = streamState,
+                        okHttpClient = okHttpClient,
+                        onToggleMute = onToggleMute,
+                        onRetryStream = onRetryStream,
+                        onPlayEpisode = onPlayEpisode,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Sleek clip range & page badge
+                    Surface(
+                        color = Color(0xB8060A14),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "${formatClipTimestampMs(short.startPositionMs)} – ${formatClipTimestampMs(short.endPositionMs)} · ${clipDurationSec}s",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (totalPages > 1) {
+                        Surface(
+                            color = Color(0xA6060A14),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(horizontal = 10.dp, vertical = 12.dp)
+                        ) {
+                            Text(
+                                text = "$pageIndex / $totalPages",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (!isWide) {
+                mediaOrCompanionSlot(
+                    Modifier
+                        .fillMaxWidth()
+                        .let { if (isCastingToTv) it else it.aspectRatio(16f / 9f) }
+                )
+            }
+
+            // Bottom metadata column + Right vertical action rail (or side-by-side on tablets)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                if (isWide) {
+                    mediaOrCompanionSlot(
+                        Modifier
+                            .weight(1.1f)
+                            .fillMaxHeight()
+                            .padding(end = 16.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                    )
+                }
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -571,18 +748,18 @@ private fun ShortFeedCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = primaryColor.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.52f)),
+                        shape = ctaShape,
+                        color = primaryColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.60f)),
                         modifier = Modifier
-                            .heightIn(min = 42.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .heightIn(min = 48.dp)
+                            .clip(ctaShape)
                             .clickable(onClick = onOpenAnimeDetail)
                             .testTag("short_open_detail_${short.id}")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Text(
                                 text = stringResource(R.string.shorts_view_detail_cta),
@@ -601,17 +778,17 @@ private fun ShortFeedCard(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = ctaShape,
                         color = primaryColor,
                         modifier = Modifier
-                            .heightIn(min = 42.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .heightIn(min = 48.dp)
+                            .clip(ctaShape)
                             .clickable(onClick = onPlayEpisode)
                             .testTag("short_watch_ep_${short.id}")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
@@ -697,6 +874,18 @@ private fun ShortFeedCard(
                     testTag = "short_save_button_${short.id}"
                 )
 
+                ShortRailActionButton(
+                    icon = if (isCastingToTv) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                    label = "TV",
+                    contentDescription = stringResource(R.string.cast_tv_short_cast_cd),
+                    tint = if (isCastingToTv) secondaryColor else Color.White,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenCastSheet()
+                    },
+                    testTag = "short_cast_tv_button_${short.id}"
+                )
+
                 if (isOwner) {
                     ShortRailActionButton(
                         icon = Icons.Rounded.DeleteOutline,
@@ -706,6 +895,188 @@ private fun ShortFeedCard(
                         onClick = onDelete,
                         testTag = "short_delete_button_${short.id}"
                     )
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun ShortTvCastingCompanionBox(
+    short: AnimeShort,
+    tvCastState: TvCastUiState,
+    onTogglePlayPause: () -> Unit,
+    onRestartClip: () -> Unit,
+    onToggleMute: () -> Unit,
+    onWatchOnPhone: () -> Unit,
+    onDisconnect: () -> Unit,
+    onOpenCastSheet: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clipLen = (short.endPositionMs - short.startPositionMs).coerceAtLeast(1_000L)
+    val relPos = (tvCastState.remotePositionMs - short.startPositionMs).coerceIn(0L, clipLen)
+    val progress = (relPos.toFloat() / clipLen.toFloat()).coerceIn(0f, 1f)
+    val btnShape = CutCornerShape(topStart = 10.dp, bottomEnd = 10.dp, topEnd = 4.dp, bottomStart = 4.dp)
+
+    Surface(
+        color = Color(0xE60B101D),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+        modifier = modifier.testTag("short_tv_companion_box_${short.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.CastConnected,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenCastSheet)
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.cast_tv_short_playing_badge,
+                            tvCastState.connectedTargetName.ifBlank { "Smart TV" }
+                        ),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = stringResource(R.string.cast_tv_short_tv_only_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                if (tvCastState.isSendingMedia) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { progress },
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = Color.White.copy(alpha = 0.16f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(CircleShape)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onRestartClip,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(btnShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .testTag("short_tv_restart_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Replay,
+                            contentDescription = stringResource(R.string.cast_tv_short_restart_clip),
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(btnShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .testTag("short_tv_play_pause_button")
+                    ) {
+                        Icon(
+                            imageVector = if (tvCastState.isRemotePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.cd_play_pause),
+                            tint = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleMute,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(btnShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .testTag("short_tv_mute_button")
+                    ) {
+                        Icon(
+                            imageVector = if (tvCastState.isRemoteMuted) {
+                                Icons.AutoMirrored.Rounded.VolumeOff
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeUp
+                            },
+                            contentDescription = stringResource(R.string.cast_tv_remote_mute),
+                            tint = if (tvCastState.isRemoteMuted) MaterialTheme.colorScheme.error else Color.White
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    IconButton(
+                        onClick = onWatchOnPhone,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(btnShape)
+                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f))
+                            .testTag("short_tv_watch_on_phone")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = stringResource(R.string.cast_tv_watch_on_phone),
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    IconButton(
+                        onClick = onDisconnect,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(btnShape)
+                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.20f))
+                            .testTag("short_tv_disconnect")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.cast_tv_disconnect),
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         }

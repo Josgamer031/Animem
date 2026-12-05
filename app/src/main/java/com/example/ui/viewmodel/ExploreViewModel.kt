@@ -71,7 +71,7 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
     private val accumulatedGlobalLat = mutableListOf<AnimeSummary>()
 
     private var fetchJob: Job? = null
-    private var suppressNextProviderEmission = false
+    private var lastObservedProvider: AnimeProvider? = null
 
     fun getScrollPosition(key: String): Pair<Int, Int> =
         scrollPositionsByKey[key] ?: (0 to 0)
@@ -91,16 +91,20 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
     init {
         val initialPending = repository.pendingExploreFilter.value
         if (initialPending != null) {
-            suppressNextProviderEmission = true
+            lastObservedProvider = initialPending.provider
         }
         viewModelScope.launch {
             repository.selectedProvider
                 .collect { provider ->
                     val pending = repository.pendingExploreFilter.value
-                    if (suppressNextProviderEmission || (pending != null && pending.provider == provider)) {
-                        suppressNextProviderEmission = false
+                    if (pending != null && pending.provider == provider) {
+                        lastObservedProvider = provider
                         return@collect
                     }
+                    if (lastObservedProvider == provider) {
+                        return@collect
+                    }
+                    lastObservedProvider = provider
                     val activeQuery = _uiState.value.filter.query.trim()
                     if (activeQuery.isNotBlank() || _uiState.value.isGlobalSearch) {
                         _uiState.update {
@@ -128,6 +132,7 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
             repository.pendingExploreFilter.collect { pending ->
                 if (pending != null) {
                     val hasPendingQuery = pending.query.trim().isNotBlank()
+                    lastObservedProvider = pending.provider
                     accumulatedGlobalJk.clear()
                     accumulatedGlobalLat.clear()
                     _uiState.update {

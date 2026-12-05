@@ -30,7 +30,10 @@ data class CastMediaSource(
     val headers: Map<String, String>,
     val animeTitle: String,
     val episodeNumber: Int,
-    val coverUrl: String
+    val coverUrl: String,
+    val clipStartMs: Long = 0L,
+    val clipEndMs: Long = 0L,
+    val isClipOnly: Boolean = false
 )
 
 data class WebReceiverRemoteState(
@@ -447,6 +450,9 @@ class LocalCastServer(
             obj.put("coverUrl", media.coverUrl)
             obj.put("isHls", media.isHls)
             obj.put("streamUrl", "$serverOrigin/stream.$ext?id=${encodeBase64Url(media.mediaId)}")
+            obj.put("isClipOnly", media.isClipOnly)
+            obj.put("clipStartSec", media.clipStartMs.coerceAtLeast(0L) / 1000.0)
+            obj.put("clipEndSec", media.clipEndMs.coerceAtLeast(0L) / 1000.0)
         }
         return obj.toString()
     }
@@ -621,25 +627,44 @@ class LocalCastServer(
               }
             });
 
+            let activeClipStart = 0;
+            let activeClipEnd = 0;
+            let activeClipOnly = false;
+
+            video.addEventListener('timeupdate', () => {
+              if (activeClipOnly && activeClipEnd > activeClipStart && video.currentTime >= activeClipEnd) {
+                video.currentTime = activeClipStart;
+                if (!video.paused) safePlay();
+              }
+            });
+
             function loadMedia(state) {
               currentMediaId = state.mediaId;
+              activeClipOnly = !!state.isClipOnly;
+              activeClipStart = typeof state.clipStartSec === 'number' ? Math.max(0, state.clipStartSec) : 0;
+              activeClipEnd = typeof state.clipEndSec === 'number' ? Math.max(0, state.clipEndSec) : 0;
               standby.style.display = 'none';
               playerWrap.style.display = 'block';
               tapStart.style.display = 'none';
-              showHud(state.title, state.episode);
+              if (activeClipOnly) {
+                if (typeof hud !== 'undefined' && hud) hud.classList.remove('show');
+              } else {
+                showHud(state.title, state.episode);
+              }
+              const initialTime = activeClipOnly ? activeClipStart : (state.seekTargetSec > 0 ? state.seekTargetSec : 0);
               if (hls) { hls.destroy(); hls = null; }
               if (state.isHls && window.Hls && Hls.isSupported()) {
                 hls = new Hls({ enableWorker: true });
                 hls.loadSource(state.streamUrl);
                 hls.attachMedia(video);
                 hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                  if (state.seekTargetSec > 0) video.currentTime = state.seekTargetSec;
+                  if (initialTime > 0) video.currentTime = initialTime;
                   if (state.isPlaying) safePlay();
                 });
               } else {
                 video.src = state.streamUrl;
                 video.onloadedmetadata = () => {
-                  if (state.seekTargetSec > 0) video.currentTime = state.seekTargetSec;
+                  if (initialTime > 0) video.currentTime = initialTime;
                   if (state.isPlaying) safePlay();
                 };
               }

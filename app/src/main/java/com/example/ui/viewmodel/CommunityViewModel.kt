@@ -267,14 +267,13 @@ class CommunityViewModel(
     }.flatMapLatest { (user, topic, onlyActivity, watchingKey, profile, watchingAnimes, _) ->
         val repo = communityRepository
         when {
-            !isFirebaseAvailable || repo == null -> flowOf(CommunityFeedState.Unavailable)
-            user == null -> flowOf(CommunityFeedState.SignedOut)
-            else -> flow {
+            !isFirebaseAvailable || repo == null -> flowOf<CommunityFeedState>(CommunityFeedState.Unavailable)
+            else -> flow<CommunityFeedState> {
                 emit(CommunityFeedState.Loading)
                 repo.observePosts()
                     .map { allPosts ->
                         _latestAllPosts.value = allPosts
-                        val aliases = buildMentionAliases(user, profile)
+                        val aliases = if (user != null) buildMentionAliases(user, profile) else emptyList()
                         val selectedWatchingTitle = watchingKey?.let { key ->
                             watchingAnimes.firstOrNull {
                                 "${it.providerId.lowercase()}:${it.slug.lowercase()}" == key
@@ -282,9 +281,12 @@ class CommunityViewModel(
                         }
                         val filtered = allPosts.filter { post ->
                             val matchesTopic = topic == null || post.topicEnum() == topic
-                            val matchesActivity = !onlyActivity ||
-                                post.userId == user.uid ||
-                                containsUserMention(post.content, aliases)
+                            val matchesActivity = !onlyActivity || (
+                                user != null && (
+                                    post.userId == user.uid ||
+                                        containsUserMention(post.content, aliases)
+                                    )
+                                )
                             val postAnimeKey = if (post.animeSlug.isNotBlank()) {
                                 "${post.providerId.ifBlank { AnimeProvider.JKANIME.id }.lowercase()}:${post.animeSlug.lowercase()}"
                             } else {
@@ -477,7 +479,6 @@ class CommunityViewModel(
 
     private fun startObservingReplies(postId: String) {
         val repo = communityRepository ?: return
-        if (currentUser.value == null) return
         if (replyListenerJobs[postId]?.isActive == true) return
         _loadingRepliesPostIds.update { it + postId }
         val job = viewModelScope.launch {

@@ -356,8 +356,8 @@ service cloud.firestore {
     }
 
     match /community/{roomId}/posts/{postId} {
-      allow get: if isSignedIn() && roomId == 'global' && isValidId(postId);
-      allow list: if isSignedIn() && roomId == 'global';
+      allow get: if roomId == 'global' && isValidId(postId);
+      allow list: if roomId == 'global';
 
       allow create: if isSignedIn() &&
         roomId == 'global' &&
@@ -426,8 +426,8 @@ service cloud.firestore {
         existing().userId == request.auth.uid;
 
       match /replies/{replyId} {
-        allow get: if isSignedIn() && roomId == 'global' && isValidId(postId) && isValidId(replyId);
-        allow list: if isSignedIn() && roomId == 'global' && isValidId(postId);
+        allow get: if roomId == 'global' && isValidId(postId) && isValidId(replyId);
+        allow list: if roomId == 'global' && isValidId(postId);
 
         allow create: if isSignedIn() &&
           roomId == 'global' &&

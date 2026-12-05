@@ -108,6 +108,17 @@
     <string name="cast_tv_remote_mute">Silenciar TV</string>
     <string name="cast_tv_connect_action">Conectar</string>
     <string name="cast_tv_connected_action">Conectado</string>
+    <string name="cast_tv_devices_section_title">Chromecast y Smart TVs (Wi-Fi)</string>
+    <string name="cast_tv_no_devices_found">No se encontraron Chromecast ni Smart TVs DLNA automáticamente. Asegúrate de estar en el mismo Wi-Fi o usa el Receptor Web TV de abajo.</string>
+    <string name="cast_tv_badge_chromecast">Chromecast</string>
+    <string name="cast_tv_badge_dlna">DLNA</string>
+    <string name="cast_tv_episodes_header">Episodios · Toca para enviar al TV</string>
+    <string name="cast_tv_playing_now_chip">En TV</string>
+    <string name="cast_tv_short_playing_badge">Clip transmitiéndose en %1$s</string>
+    <string name="cast_tv_short_tv_only_hint">En el TV solo se muestra el video del clip</string>
+    <string name="cast_tv_short_restart_clip">Repetir clip</string>
+    <string name="cast_tv_short_watch_episode">Ver episodio %1$d</string>
+    <string name="cast_tv_short_cast_cd">Transmitir solo el clip al TV</string>
     <string name="player_pip">Ventana flotante (PiP)</string>
     <string name="notification_channel_playback_name">Reproducción de episodios</string>
     <string name="notification_channel_playback_desc">Controles multimedia mientras ves anime</string>
