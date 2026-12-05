@@ -242,6 +242,16 @@ data class FavoriteAnime(
     val watchStatus: WatchStatus = WatchStatus.WATCHING
 )
 
+data class TopWatchedAnime(
+    val animeSlug: String,
+    val animeTitle: String,
+    val coverUrl: String,
+    val providerId: String,
+    val episodesWatched: Int,
+    val watchTimeMs: Long,
+    val highestEpisode: Int
+)
+
 data class ProfileWatchStats(
     val totalEpisodesWatched: Int = 0,
     val uniqueAnimesWatched: Int = 0,
@@ -251,10 +261,35 @@ data class ProfileWatchStats(
     val completedCount: Int = 0,
     val droppedCount: Int = 0,
     val jkanimeEpisodesCount: Int = 0,
-    val latanimeEpisodesCount: Int = 0
+    val latanimeEpisodesCount: Int = 0,
+    val topAnimes: List<TopWatchedAnime> = emptyList(),
+    val activeDaysCount: Int = 0,
+    val longestStreakDays: Int = 0,
+    val favoriteHourRangeLabel: String = "Sin horario fijo",
+    val favoriteWeekdayLabel: String = "Cualquier día",
+    val otakuRankTitle: String = "Kitsune en Entrenamiento",
+    val otakuRankSubtitle: String = "Tu aventura anime apenas comienza",
+    val otakuAuraLabel: String = "Chispa Inicial"
 ) {
     val totalInList: Int
         get() = watchingCount + planToWatchCount + completedCount + droppedCount
+
+    val subPercent: Int
+        get() {
+            val total = jkanimeEpisodesCount + latanimeEpisodesCount
+            if (total <= 0) return 0
+            return ((jkanimeEpisodesCount * 100f) / total.toFloat()).toInt().coerceIn(0, 100)
+        }
+
+    val dubPercent: Int
+        get() {
+            val total = jkanimeEpisodesCount + latanimeEpisodesCount
+            if (total <= 0) return 0
+            return (100 - subPercent).coerceIn(0, 100)
+        }
+
+    val topAnime: TopWatchedAnime?
+        get() = topAnimes.firstOrNull()
 }
 
 fun computeProfileWatchStats(
@@ -263,23 +298,175 @@ fun computeProfileWatchStats(
 ): ProfileWatchStats {
     val distinctEpisodes = history.distinctBy { "${it.providerId}:${it.animeSlug}:${it.episodeNumber}" }
     val uniqueAnimes = distinctEpisodes.distinctBy { "${it.providerId}:${it.animeSlug}" }.size
-    val totalMs = distinctEpisodes.sumOf { entry ->
-        when {
-            entry.positionMs > 0L -> entry.positionMs
-            entry.durationMs > 0L -> entry.durationMs
-            else -> 0L
-        }
+
+    fun entryWatchedMs(entry: WatchHistoryEntry): Long = when {
+        entry.positionMs > 0L -> entry.positionMs
+        entry.durationMs > 0L -> entry.durationMs
+        else -> 0L
     }
+
+    val totalMs = distinctEpisodes.sumOf(::entryWatchedMs)
+    val jkCount = distinctEpisodes.count { it.providerId == AnimeProvider.JKANIME.id }
+    val latCount = distinctEpisodes.count { it.providerId == AnimeProvider.LATANIME.id }
+    val completedCount = favorites.count { it.watchStatus == WatchStatus.COMPLETED }
+
+    // Top 5 most-watched animes grouped by provider + slug
+    val topAnimes = distinctEpisodes
+        .groupBy { "${it.providerId}:${it.animeSlug}" }
+        .values
+        .map { group ->
+            val latest = group.maxByOrNull { it.updatedAtMillis } ?: group.first()
+            val bestCover = group.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl
+                ?: favorites.firstOrNull {
+                    it.animeSlug == latest.animeSlug && it.providerId == latest.providerId && it.coverUrl.isNotBlank()
+                }?.coverUrl.orEmpty()
+            TopWatchedAnime(
+                animeSlug = latest.animeSlug,
+                animeTitle = latest.animeTitle.ifBlank { latest.animeSlug },
+                coverUrl = bestCover,
+                providerId = latest.providerId,
+                episodesWatched = group.size,
+                watchTimeMs = group.sumOf(::entryWatchedMs),
+                highestEpisode = group.maxOfOrNull { it.episodeNumber } ?: 1
+            )
+        }
+        .sortedWith(
+            compareByDescending<TopWatchedAnime> { it.episodesWatched }
+                .thenByDescending { it.watchTimeMs }
+                .thenByDescending { it.highestEpisode }
+        )
+        .take(5)
+
+    // Calendar days, streak, peak hour range, and favorite weekday from real history timestamps
+    val validTimestamps = history.map { it.updatedAtMillis }.filter { it > 0L }
+    val cal = java.util.Calendar.getInstance()
+    val dayKeys = sortedSetOf<Long>()
+    val hourBuckets = IntArray(4) // 0: madrugada, 1: mañana, 2: tarde, 3: noche
+    val weekdayCounts = IntArray(8) // Calendar.SUNDAY (1)..Calendar.SATURDAY (7)
+
+    validTimestamps.forEach { ts ->
+        cal.timeInMillis = ts
+        val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        val bucket = when (hour) {
+            in 0..5 -> 0
+            in 6..11 -> 1
+            in 12..18 -> 2
+            else -> 3
+        }
+        hourBuckets[bucket]++
+        val dow = cal.get(java.util.Calendar.DAY_OF_WEEK)
+        if (dow in 1..7) weekdayCounts[dow]++
+
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        dayKeys.add(cal.timeInMillis / 86_400_000L)
+    }
+
+    var longestStreak = 0
+    var currentStreak = 0
+    var prevDay: Long? = null
+    for (day in dayKeys) {
+        if (prevDay != null && day == prevDay + 1L) {
+            currentStreak++
+        } else {
+            currentStreak = 1
+        }
+        if (currentStreak > longestStreak) longestStreak = currentStreak
+        prevDay = day
+    }
+
+    val peakBucket = if (validTimestamps.isEmpty()) -1 else hourBuckets.indices.maxByOrNull { hourBuckets[it] } ?: -1
+    val favoriteHourLabel = when (peakBucket) {
+        0 -> "Madrugada (00:00 – 05:59)"
+        1 -> "Mañana (06:00 – 11:59)"
+        2 -> "Tarde (12:00 – 18:59)"
+        3 -> "Noche (19:00 – 23:59)"
+        else -> "Sin horario definido"
+    }
+
+    val peakDow = if (validTimestamps.isEmpty()) -1 else (1..7).maxByOrNull { weekdayCounts[it] } ?: -1
+    val favoriteWeekdayLabel = when (peakDow) {
+        java.util.Calendar.MONDAY -> "Lunes"
+        java.util.Calendar.TUESDAY -> "Martes"
+        java.util.Calendar.WEDNESDAY -> "Miércoles"
+        java.util.Calendar.THURSDAY -> "Jueves"
+        java.util.Calendar.FRIDAY -> "Viernes"
+        java.util.Calendar.SATURDAY -> "Sábado"
+        java.util.Calendar.SUNDAY -> "Domingo"
+        else -> "Todos los días"
+    }
+
+    val totalHours = totalMs / 3_600_000L
+    val totalAudioEps = (jkCount + latCount).coerceAtLeast(1)
+    val subRatio = jkCount.toFloat() / totalAudioEps.toFloat()
+    val (rankTitle, rankSubtitle, auraLabel) = when {
+        distinctEpisodes.isEmpty() -> Triple(
+            "Kitsune en Entrenamiento",
+            "Mira tus primeros episodios para revelar tu esencia anime.",
+            "Chispa Inicial"
+        )
+        totalHours >= 40L || distinctEpisodes.size >= 120 -> Triple(
+            "Shogun del Maratón",
+            "Dominas temporadas completas sin pestañear.",
+            "Llama Carmesí"
+        )
+        peakBucket == 0 && distinctEpisodes.size >= 10 -> Triple(
+            "Búho de Shibuya",
+            "Tus mejores episodios ocurren cuando todos duermen.",
+            "Neón Nocturno"
+        )
+        longestStreak >= 7 -> Triple(
+            "Guardián de la Racha",
+            "Constancia legendaria: $longestStreak días seguidos de anime.",
+            "Rayo Dorado"
+        )
+        completedCount >= 8 -> Triple(
+            "Coleccionista de Finales",
+            "No dejas ninguna historia a medias.",
+            "Aura Índigo"
+        )
+        latCount >= 6 && subRatio <= 0.25f -> Triple(
+            "Alma Latina",
+            "El doblaje latino es tu idioma oficial del anime.",
+            "Sol Tropical"
+        )
+        jkCount >= 6 && subRatio >= 0.80f -> Triple(
+            "Purista del Sub",
+            "Voces originales en japonés y subtítulos siempre.",
+            "Sakura Eléctrica"
+        )
+        uniqueAnimes >= 10 -> Triple(
+            "Viajero de Isekais",
+            "Saltas entre mundos e historias nuevas cada semana.",
+            "Brisa Estelar"
+        )
+        else -> Triple(
+            "Explorador Otaku",
+            "Tu lista y tu historial siguen creciendo con grandes historias.",
+            "Pulso Kitsune"
+        )
+    }
+
     return ProfileWatchStats(
         totalEpisodesWatched = distinctEpisodes.size,
         uniqueAnimesWatched = uniqueAnimes,
         totalWatchTimeMs = totalMs,
         watchingCount = favorites.count { it.watchStatus == WatchStatus.WATCHING },
         planToWatchCount = favorites.count { it.watchStatus == WatchStatus.PLAN_TO_WATCH },
-        completedCount = favorites.count { it.watchStatus == WatchStatus.COMPLETED },
+        completedCount = completedCount,
         droppedCount = favorites.count { it.watchStatus == WatchStatus.DROPPED },
-        jkanimeEpisodesCount = distinctEpisodes.count { it.providerId == AnimeProvider.JKANIME.id },
-        latanimeEpisodesCount = distinctEpisodes.count { it.providerId == AnimeProvider.LATANIME.id }
+        jkanimeEpisodesCount = jkCount,
+        latanimeEpisodesCount = latCount,
+        topAnimes = topAnimes,
+        activeDaysCount = dayKeys.size,
+        longestStreakDays = longestStreak,
+        favoriteHourRangeLabel = favoriteHourLabel,
+        favoriteWeekdayLabel = favoriteWeekdayLabel,
+        otakuRankTitle = rankTitle,
+        otakuRankSubtitle = rankSubtitle,
+        otakuAuraLabel = auraLabel
     )
 }
 

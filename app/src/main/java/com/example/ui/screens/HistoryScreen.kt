@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -69,6 +70,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -107,8 +109,17 @@ import com.example.model.CustomAnimeCollection
 import com.example.model.DownloadStatus
 import com.example.model.FavoriteAnime
 import com.example.model.OfflineEpisodeDownload
+import android.widget.Toast
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Share
 import com.example.model.OfflineStorageStats
 import com.example.model.ProfileWatchStats
+import com.example.model.UserProfile
+import com.example.ui.components.KitsuneWrappedDialog
+import com.example.ui.components.WrappedPosterExporter
+import com.example.ui.components.WrappedThemePalette
 import com.example.model.WatchHistoryEntry
 import com.example.model.WatchStatus
 import com.example.model.formatWatchDuration
@@ -736,7 +747,7 @@ fun HistoryScreen(
 
                 else -> {
                     ProfileStatsTab(
-                        profileName = activeProfile.name,
+                        profile = activeProfile,
                         stats = profileStats,
                         initialScroll = remember { viewModel.getTabScrollPosition(3) },
                         onSaveScroll = { idx, off -> viewModel.saveTabScrollPosition(3, idx, off) }
@@ -903,11 +914,26 @@ private fun CloudSyncCompactBanner(
 
 @Composable
 private fun ProfileStatsTab(
-    profileName: String,
+    profile: UserProfile,
     stats: ProfileWatchStats,
     initialScroll: Pair<Int, Int> = 0 to 0,
     onSaveScroll: (Int, Int) -> Unit = { _, _ -> }
 ) {
+    val profileName = profile.name
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    var showWrappedDialog by remember { mutableStateOf(false) }
+    var isSharingWrapped by remember { mutableStateOf(false) }
+
+    if (showWrappedDialog) {
+        KitsuneWrappedDialog(
+            profile = profile,
+            stats = stats,
+            onDismiss = { showWrappedDialog = false }
+        )
+    }
+
     val statsListState = remember {
         LazyListState(initialScroll.first, initialScroll.second)
     }
@@ -926,6 +952,199 @@ private fun ProfileStatsTab(
             .fillMaxSize()
             .testTag("stats_tab_content")
     ) {
+        // Kitsune Wrapped — On-demand shareable anime recap banner
+        item(key = "stats_wrapped_hero") {
+            val cardShape = CutCornerShape(topStart = 20.dp, topEnd = 8.dp, bottomEnd = 20.dp, bottomStart = 8.dp)
+            Surface(
+                shape = cardShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    width = 1.4.dp,
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f),
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
+                        )
+                    )
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("stats_wrapped_card")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                                )
+                            )
+                        )
+                        .padding(16.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp, topEnd = 3.dp, bottomStart = 3.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "KITSUNE WRAPPED",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Black,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                            }
+                            if (stats.longestStreakDays > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocalFireDepartment,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Racha ${stats.longestStreakDays}d",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = stats.otakuRankTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stats.topAnime?.let { top ->
+                                    "Anime #1: ${top.animeTitle} (${top.episodesWatched} eps) · ${stats.otakuRankSubtitle}"
+                                } ?: stats.otakuRankSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showWrappedDialog = true
+                                },
+                                shape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("stats_open_wrapped_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Ver mi Wrapped",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    if (!isSharingWrapped) {
+                                        scope.launch {
+                                            isSharingWrapped = true
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val res = WrappedPosterExporter.shareWrappedPoster(
+                                                context = context,
+                                                profile = profile,
+                                                stats = stats,
+                                                palette = WrappedThemePalette.KITSUNE
+                                            )
+                                            isSharingWrapped = false
+                                            res.onFailure {
+                                                Toast.makeText(
+                                                    context,
+                                                    "No se pudo generar la imagen para compartir.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isSharingWrapped,
+                                shape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp),
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("stats_share_wrapped_button")
+                            ) {
+                                if (isSharingWrapped) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Compartir estadísticas",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Compartir",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
