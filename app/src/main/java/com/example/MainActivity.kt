@@ -70,7 +70,10 @@ class MainActivity : ComponentActivity() {
         val repository = app.repository
 
         pipController = PipController(this)
-        tvCastController = TvScreenCastController(applicationContext)
+        tvCastController = TvScreenCastController(
+            context = applicationContext,
+            okHttpClient = repository.httpClient.okHttpClient
+        )
         interstitialAdManager = InterstitialAdManager(applicationContext)
         payPalCheckoutManager = PayPalCheckoutManager(
             appContext = applicationContext,
