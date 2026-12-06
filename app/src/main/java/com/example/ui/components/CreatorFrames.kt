@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.model.AnimeShort
 import com.example.model.CommunityPost
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -384,6 +385,8 @@ object CreatorFramePrefs {
         }.apply()
     }
 
+    private const val AVATAR_PATH_PREFIX = "creator_avatar_path_"
+
     fun getCreatorBio(context: Context, userId: String?): String {
         val cleanId = userId?.trim().orEmpty()
         if (cleanId.isEmpty()) return ""
@@ -397,6 +400,27 @@ object CreatorFramePrefs {
         val cleanBio = bio.trim().take(140)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString("$BIO_PREFIX$cleanId", cleanBio).apply()
+    }
+
+    fun getCachedAvatarPath(context: Context, userId: String?): String {
+        val cleanId = userId?.trim().orEmpty()
+        if (cleanId.isEmpty()) return ""
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val path = prefs.getString("$AVATAR_PATH_PREFIX$cleanId", "").orEmpty().trim()
+        if (path.isEmpty()) return ""
+        val file = File(path)
+        return if (file.exists() && file.isFile) path else ""
+    }
+
+    fun setCachedAvatarPath(context: Context, userId: String?, path: String) {
+        val cleanId = userId?.trim().orEmpty()
+        if (cleanId.isEmpty()) return
+        val cleanPath = path.trim()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            if (cleanPath.isEmpty()) remove("$AVATAR_PATH_PREFIX$cleanId")
+            else putString("$AVATAR_PATH_PREFIX$cleanId", cleanPath)
+        }.apply()
     }
 }
 
@@ -464,7 +488,13 @@ fun CreatorFramedAvatar(
     val bezelColor = MaterialTheme.colorScheme.surfaceContainerLow
     // Reusable scratch Path avoids GC allocations on every animation frame (60-120fps)
     val scratchPath = remember { Path() }
-    val hasCustomLocal = customAvatarPath.isNotBlank() || customAvatarData.isNotBlank()
+    val hasValidCustomFile = remember(customAvatarPath) {
+        customAvatarPath.trim()
+            .takeIf { it.isNotBlank() }
+            ?.let(::File)
+            ?.let { it.exists() && it.isFile } == true
+    }
+    val hasCustomLocal = hasValidCustomFile || customAvatarData.isNotBlank()
 
     Box(
         modifier = modifier.size(totalSize),

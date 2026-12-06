@@ -161,6 +161,7 @@ fun CommunityShortsSection(
     onPlayEpisode: (slug: String, episodeNumber: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String) -> Unit,
     onOpenCreator: (CreatorProfileTarget) -> Unit = {},
     creatorFrames: Map<String, CreatorFrameTier> = emptyMap(),
+    activeProfile: com.example.model.UserProfile? = null,
     modifier: Modifier = Modifier
 ) {
     var activeCommentsShort by remember { mutableStateOf<AnimeShort?>(null) }
@@ -382,7 +383,8 @@ fun CommunityShortsSection(
                                     )
                                 },
                                 creatorFrame = creatorFrames[resolveCreatorKey(short.userId, short.authorName)]
-                                    ?: CreatorFrameTier.STARTER
+                                    ?: CreatorFrameTier.STARTER,
+                                activeProfile = activeProfile
                             )
                         }
                     }
@@ -448,7 +450,8 @@ private fun ShortFeedCard(
     onOpenAnimeDetail: () -> Unit,
     onPlayEpisode: () -> Unit,
     onOpenCreator: () -> Unit = {},
-    creatorFrame: CreatorFrameTier = CreatorFrameTier.STARTER
+    creatorFrame: CreatorFrameTier = CreatorFrameTier.STARTER,
+    activeProfile: com.example.model.UserProfile? = null
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
@@ -643,7 +646,13 @@ private fun ShortFeedCard(
                                     fontWeight = FontWeight.Bold
                                 )
                             ) {
-                                append(short.authorName)
+                                append(
+                                    if (isOwner && !activeProfile?.name.isNullOrBlank()) {
+                                        activeProfile!!.name
+                                    } else {
+                                        short.authorName
+                                    }
+                                )
                             }
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -846,12 +855,34 @@ private fun ShortFeedCard(
                         .testTag("short_creator_avatar_${short.id}"),
                     contentAlignment = Alignment.Center
                 ) {
+                    val cardContext = LocalContext.current
+                    val useOwnProfile = isOwner && activeProfile != null
+                    val resolvedCustomPath = if (useOwnProfile) {
+                        activeProfile!!.customAvatarPath
+                    } else {
+                        remember(short.userId) {
+                            CreatorFramePrefs.getCachedAvatarPath(cardContext, short.userId)
+                        }
+                    }
+                    val resolvedCustomData = if (useOwnProfile) activeProfile!!.customAvatarData else ""
+                    val displayAvatarKey = if (useOwnProfile) {
+                        activeProfile!!.avatarKey.ifBlank { short.authorAvatarKey }
+                    } else {
+                        short.authorAvatarKey
+                    }
+                    val displayAuthorName = if (useOwnProfile && activeProfile!!.name.isNotBlank()) {
+                        activeProfile.name
+                    } else {
+                        short.authorName
+                    }
                     CreatorFramedAvatar(
-                        avatarUrl = short.authorAvatarUrl,
-                        avatarKey = short.authorAvatarKey,
-                        authorName = "Perfil de ${short.authorName}",
+                        avatarUrl = if (useOwnProfile || resolvedCustomPath.isNotBlank()) "" else short.authorAvatarUrl,
+                        avatarKey = displayAvatarKey,
+                        authorName = "Perfil de $displayAuthorName",
                         frame = creatorFrame,
                         avatarSize = 40.dp,
+                        customAvatarPath = resolvedCustomPath,
+                        customAvatarData = resolvedCustomData,
                         animate = isActivePage
                     )
                 }

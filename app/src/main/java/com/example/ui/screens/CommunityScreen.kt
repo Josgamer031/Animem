@@ -185,6 +185,16 @@ fun CommunityScreen(
             com.example.ui.components.CreatorFramePrefs.getSelectedFrame(context, currentUser?.uid)
         )
     }
+    LaunchedEffect(currentUser?.uid, activeProfile.customAvatarPath) {
+        val uid = currentUser?.uid
+        if (!uid.isNullOrBlank()) {
+            com.example.ui.components.CreatorFramePrefs.setCachedAvatarPath(
+                context = context,
+                userId = uid,
+                path = activeProfile.customAvatarPath
+            )
+        }
+    }
     val allShortsList = (shortsState as? com.example.ui.viewmodel.ShortsFeedState.Ready)?.shorts.orEmpty()
     val allPostsList = (feedState as? CommunityFeedState.Ready)?.posts.orEmpty()
     val creatorFrameMap = remember(allShortsList, allPostsList, currentUser?.uid, ownSelectedFrame) {
@@ -637,6 +647,7 @@ fun CommunityScreen(
                     onPlayEpisode = onPlayEpisode,
                     onOpenCreator = { activeCreator = it },
                     creatorFrames = creatorFrameMap,
+                    activeProfile = activeProfile,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -975,6 +986,7 @@ fun CommunityScreen(
                                         creatorFrame = creatorFrameMap[
                                             com.example.ui.components.resolveCreatorKey(post.userId, post.authorName)
                                         ] ?: com.example.ui.components.CreatorFrameTier.STARTER,
+                                        activeProfile = activeProfile,
                                         modifier = Modifier.animateItem()
                                     )
                                 }
@@ -990,11 +1002,22 @@ fun CommunityScreen(
 
     activeCreator?.let { target ->
         val isOwnCreatorProfile = !currentUser?.uid.isNullOrBlank() && target.userId == currentUser?.uid
+        val sheetCustomPath = if (isOwnCreatorProfile) {
+            activeProfile.customAvatarPath
+        } else {
+            remember(target.userId) {
+                com.example.ui.components.CreatorFramePrefs.getCachedAvatarPath(context, target.userId)
+            }
+        }
+        val sheetCustomData = if (isOwnCreatorProfile) activeProfile.customAvatarData else ""
         val displayTarget = if (isOwnCreatorProfile) {
             target.copy(
                 authorName = activeProfile.name.ifBlank { target.authorName },
-                authorAvatarKey = activeProfile.avatarKey.ifBlank { target.authorAvatarKey }
+                authorAvatarKey = activeProfile.avatarKey.ifBlank { target.authorAvatarKey },
+                authorAvatarUrl = ""
             )
+        } else if (sheetCustomPath.isNotBlank()) {
+            target.copy(authorAvatarUrl = "")
         } else target
         val ownBio = if (isOwnCreatorProfile) {
             com.example.ui.components.CreatorFramePrefs.getCreatorBio(
@@ -1027,8 +1050,8 @@ fun CommunityScreen(
                     )
                 }
             } else null,
-            customAvatarPath = if (isOwnCreatorProfile) activeProfile.customAvatarPath else "",
-            customAvatarData = if (isOwnCreatorProfile) activeProfile.customAvatarData else "",
+            customAvatarPath = sheetCustomPath,
+            customAvatarData = sheetCustomData,
             creatorBio = ownBio,
             onOpenStudio = if (isOwnCreatorProfile) {
                 {
@@ -1185,7 +1208,7 @@ private fun CommunityPostComposerCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AuthorAvatar(
-                    avatarUrl = currentUser?.photoUrl?.toString().orEmpty(),
+                    avatarUrl = "",
                     avatarKey = activeProfile.avatarKey,
                     customAvatarPath = activeProfile.customAvatarPath,
                     customAvatarData = activeProfile.customAvatarData,
@@ -1393,6 +1416,7 @@ private fun CommunityPostCard(
     onOpenAnime: (slug: String, providerId: String) -> Unit,
     onOpenCreator: () -> Unit = {},
     creatorFrame: com.example.ui.components.CreatorFrameTier = com.example.ui.components.CreatorFrameTier.STARTER,
+    activeProfile: UserProfile? = null,
     modifier: Modifier = Modifier
 ) {
     val isLiked = currentUserId.isNotBlank() && currentUserId in post.likedUserIds
@@ -1441,12 +1465,34 @@ private fun CommunityPostCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val postContext = LocalContext.current
+                    val useOwnProfile = isAuthor && activeProfile != null
+                    val resolvedCustomPath = if (useOwnProfile) {
+                        activeProfile!!.customAvatarPath
+                    } else {
+                        remember(post.userId) {
+                            com.example.ui.components.CreatorFramePrefs.getCachedAvatarPath(postContext, post.userId)
+                        }
+                    }
+                    val resolvedCustomData = if (useOwnProfile) activeProfile!!.customAvatarData else ""
+                    val displayAvatarKey = if (useOwnProfile) {
+                        activeProfile!!.avatarKey.ifBlank { post.authorAvatarKey }
+                    } else {
+                        post.authorAvatarKey
+                    }
+                    val displayAuthorName = if (useOwnProfile && activeProfile!!.name.isNotBlank()) {
+                        activeProfile.name
+                    } else {
+                        post.authorName.ifBlank { "Otaku" }
+                    }
                     com.example.ui.components.CreatorFramedAvatar(
-                        avatarUrl = post.authorAvatarUrl,
-                        avatarKey = post.authorAvatarKey,
-                        authorName = post.authorName,
+                        avatarUrl = if (useOwnProfile || resolvedCustomPath.isNotBlank()) "" else post.authorAvatarUrl,
+                        avatarKey = displayAvatarKey,
+                        authorName = displayAuthorName,
                         frame = creatorFrame,
-                        avatarSize = 38.dp
+                        avatarSize = 38.dp,
+                        customAvatarPath = resolvedCustomPath,
+                        customAvatarData = resolvedCustomData
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
@@ -1454,7 +1500,7 @@ private fun CommunityPostCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = post.authorName.ifBlank { "Otaku" },
+                                text = displayAuthorName,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -2076,7 +2122,18 @@ private fun AuthorAvatar(
     customAvatarPath: String = "",
     customAvatarData: String = ""
 ) {
-    if (avatarUrl.isNotBlank()) {
+    val hasCustomLocal = customAvatarPath.isNotBlank() || customAvatarData.isNotBlank()
+    if (hasCustomLocal) {
+        com.example.ui.components.ProfileAvatarImage(
+            avatarKey = avatarKey.ifBlank { "kitsune" },
+            customAvatarPath = customAvatarPath,
+            customAvatarData = customAvatarData,
+            contentDescription = authorName,
+            modifier = Modifier
+                .size(sizeDp.dp)
+                .clip(CircleShape)
+        )
+    } else if (avatarUrl.isNotBlank()) {
         AsyncImage(
             model = avatarUrl,
             contentDescription = authorName,
@@ -2088,8 +2145,8 @@ private fun AuthorAvatar(
     } else {
         com.example.ui.components.ProfileAvatarImage(
             avatarKey = avatarKey.ifBlank { "kitsune" },
-            customAvatarPath = customAvatarPath,
-            customAvatarData = customAvatarData,
+            customAvatarPath = "",
+            customAvatarData = "",
             contentDescription = authorName,
             modifier = Modifier
                 .size(sizeDp.dp)

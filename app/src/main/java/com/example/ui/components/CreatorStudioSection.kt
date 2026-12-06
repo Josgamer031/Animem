@@ -362,9 +362,7 @@ fun CreatorStudioSection(
     var editingShort by remember { mutableStateOf<AnimeShort?>(null) }
     var deletingShort by remember { mutableStateOf<AnimeShort?>(null) }
 
-    val previewAvatarUrl = if (draftCustomAvatarPath.isBlank() && activeProfile.customAvatarData.isBlank()) {
-        currentUser?.photoUrl?.toString().orEmpty()
-    } else ""
+    val previewAvatarUrl = ""
 
     val heroPrimaryAnim by animateColorAsState(
         targetValue = activeFrame.primaryColor,

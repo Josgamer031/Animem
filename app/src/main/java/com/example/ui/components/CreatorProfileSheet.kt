@@ -517,6 +517,8 @@ fun CreatorProfileSheet(
                                     unlocked = unlocked,
                                     equipped = equipped,
                                     canEquip = isOwnProfile && onSelectFrame != null && unlocked,
+                                    customAvatarPath = customAvatarPath,
+                                    customAvatarData = customAvatarData,
                                     onClick = {
                                         if (isOwnProfile && onSelectFrame != null && unlocked) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -545,6 +547,8 @@ private fun CreatorFrameGalleryCard(
     unlocked: Boolean,
     equipped: Boolean,
     canEquip: Boolean,
+    customAvatarPath: String = "",
+    customAvatarData: String = "",
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -606,6 +610,8 @@ private fun CreatorFrameGalleryCard(
                     authorName = creator.authorName,
                     frame = tier,
                     avatarSize = 46.dp,
+                    customAvatarPath = customAvatarPath,
+                    customAvatarData = customAvatarData,
                     animate = unlocked || equipped,
                     showTierBadge = false
                 )
