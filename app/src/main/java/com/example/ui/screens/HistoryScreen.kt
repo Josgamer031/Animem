@@ -112,11 +112,13 @@ import com.example.model.OfflineEpisodeDownload
 import android.widget.Toast
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Share
 import com.example.model.OfflineStorageStats
 import com.example.model.ProfileWatchStats
 import com.example.model.UserProfile
+import com.example.model.WrappedPeriod
 import com.example.ui.components.KitsuneWrappedDialog
 import com.example.ui.components.WrappedPosterExporter
 import com.example.ui.components.WrappedShareOutcome
@@ -151,6 +153,7 @@ fun HistoryScreen(
     val selectedStatusFilter by viewModel.selectedStatusFilter.collectAsStateWithLifecycle()
     val selectedCollectionId by viewModel.selectedCollectionId.collectAsStateWithLifecycle()
     val profileStats by viewModel.profileStats.collectAsStateWithLifecycle()
+    val selectedStatsPeriod by viewModel.selectedStatsPeriod.collectAsStateWithLifecycle()
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
     val downloads by viewModel.offlineDownloads.collectAsStateWithLifecycle()
@@ -747,9 +750,14 @@ fun HistoryScreen(
                 }
 
                 else -> {
+                    LaunchedEffect(profileStats.uniqueAnimesWatched, selectedStatsPeriod) {
+                        viewModel.ensureGenresResolvedForStats()
+                    }
                     ProfileStatsTab(
                         profile = activeProfile,
                         stats = profileStats,
+                        selectedPeriod = selectedStatsPeriod,
+                        onSelectPeriod = viewModel::setStatsPeriod,
                         initialScroll = remember { viewModel.getTabScrollPosition(3) },
                         onSaveScroll = { idx, off -> viewModel.saveTabScrollPosition(3, idx, off) }
                     )
@@ -917,6 +925,8 @@ private fun CloudSyncCompactBanner(
 private fun ProfileStatsTab(
     profile: UserProfile,
     stats: ProfileWatchStats,
+    selectedPeriod: WrappedPeriod = WrappedPeriod.ALL_TIME,
+    onSelectPeriod: (WrappedPeriod) -> Unit = {},
     initialScroll: Pair<Int, Int> = 0 to 0,
     onSaveScroll: (Int, Int) -> Unit = { _, _ -> }
 ) {
@@ -926,11 +936,14 @@ private fun ProfileStatsTab(
     val scope = rememberCoroutineScope()
     var showWrappedDialog by remember { mutableStateOf(false) }
     var isSharingWrapped by remember { mutableStateOf(false) }
+    var isSavingWrapped by remember { mutableStateOf(false) }
 
     if (showWrappedDialog) {
         KitsuneWrappedDialog(
             profile = profile,
             stats = stats,
+            selectedPeriod = selectedPeriod,
+            onSelectPeriod = onSelectPeriod,
             onDismiss = { showWrappedDialog = false }
         )
     }
@@ -953,6 +966,35 @@ private fun ProfileStatsTab(
             .fillMaxSize()
             .testTag("stats_tab_content")
     ) {
+        // Period filter row: Últimos 7 días | Este mes | Todo
+        item(key = "stats_period_filter") {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(WrappedPeriod.entries, key = { it.id }) { period ->
+                    FilterChip(
+                        selected = period == selectedPeriod,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectPeriod(period)
+                        },
+                        label = {
+                            Text(
+                                text = period.label,
+                                fontWeight = if (period == selectedPeriod) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.testTag("stats_period_${period.id}")
+                    )
+                }
+            }
+        }
+
         // Kitsune Wrapped — On-demand shareable anime recap banner
         item(key = "stats_wrapped_hero") {
             val cardShape = CutCornerShape(topStart = 20.dp, topEnd = 8.dp, bottomEnd = 20.dp, bottomStart = 8.dp)
@@ -1188,11 +1230,63 @@ private fun ProfileStatsTab(
                                     }
 
                                     OutlinedButton(
+                                        onClick = {
+                                            if (!isSavingWrapped && !isSharingWrapped) {
+                                                scope.launch {
+                                                    isSavingWrapped = true
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    val res = WrappedPosterExporter.saveWrappedPosterToGallery(
+                                                        context = context,
+                                                        profile = profile,
+                                                        stats = stats,
+                                                        palette = WrappedThemePalette.KITSUNE
+                                                    )
+                                                    isSavingWrapped = false
+                                                    res.onSuccess {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Póster guardado en Galería (Pictures/KitsuneStream).",
+                                                            Toast.LENGTH_LONG
+                                                        ).show()
+                                                    }
+                                                    res.onFailure {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "No se pudo guardar el póster.",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        enabled = !isSavingWrapped && !isSharingWrapped,
+                                        shape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp),
+                                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stats_save_wrapped_button")
+                                    ) {
+                                        if (isSavingWrapped) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = "Guardar Wrapped en galería",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    OutlinedButton(
                                         onClick = shareWrappedAction,
-                                        enabled = !isSharingWrapped,
+                                        enabled = !isSharingWrapped && !isSavingWrapped,
                                         shape = CutCornerShape(topStart = 12.dp, topEnd = 5.dp, bottomEnd = 12.dp, bottomStart = 5.dp),
                                         border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("stats_share_wrapped_button")
@@ -1209,14 +1303,67 @@ private fun ProfileStatsTab(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Compartir",
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
-                                        )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (stats.topGenres.isNotEmpty()) {
+            item(key = "stats_top_genres_card") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Géneros favoritos (${selectedPeriod.shortLabel})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val maxGenreEps = (stats.topGenres.maxOfOrNull { it.episodesCount } ?: 1).coerceAtLeast(1)
+                        stats.topGenres.take(4).forEachIndexed { idx, genre ->
+                            val barColor = when (idx) {
+                                0 -> MaterialTheme.colorScheme.primary
+                                1 -> MaterialTheme.colorScheme.secondary
+                                2 -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.outline
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}. ${genre.name}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${genre.percent}% · ${genre.episodesCount} eps",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (genre.episodesCount.toFloat() / maxGenreEps.toFloat()).coerceIn(0.08f, 1f) },
+                                    color = barColor,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                )
                             }
                         }
                     }

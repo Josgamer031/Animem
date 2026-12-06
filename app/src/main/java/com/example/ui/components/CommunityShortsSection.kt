@@ -159,6 +159,8 @@ fun CommunityShortsSection(
     onDeleteComment: (shortId: String, commentId: String) -> Unit,
     onOpenAnimeDetail: (slug: String, providerId: String) -> Unit,
     onPlayEpisode: (slug: String, episodeNumber: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String) -> Unit,
+    onOpenCreator: (CreatorProfileTarget) -> Unit = {},
+    creatorFrames: Map<String, CreatorFrameTier> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     var activeCommentsShort by remember { mutableStateOf<AnimeShort?>(null) }
@@ -368,7 +370,19 @@ fun CommunityShortsSection(
                                         short.providerId,
                                         short.episodeUrl
                                     )
-                                }
+                                },
+                                onOpenCreator = {
+                                    onOpenCreator(
+                                        CreatorProfileTarget(
+                                            userId = short.userId,
+                                            authorName = short.authorName,
+                                            authorAvatarKey = short.authorAvatarKey,
+                                            authorAvatarUrl = short.authorAvatarUrl
+                                        )
+                                    )
+                                },
+                                creatorFrame = creatorFrames[resolveCreatorKey(short.userId, short.authorName)]
+                                    ?: CreatorFrameTier.STARTER
                             )
                         }
                     }
@@ -432,7 +446,9 @@ private fun ShortFeedCard(
     onOpenComments: () -> Unit,
     onDelete: () -> Unit,
     onOpenAnimeDetail: () -> Unit,
-    onPlayEpisode: () -> Unit
+    onPlayEpisode: () -> Unit,
+    onOpenCreator: () -> Unit = {},
+    creatorFrame: CreatorFrameTier = CreatorFrameTier.STARTER
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
@@ -600,10 +616,15 @@ private fun ShortFeedCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                // Sparkle credit "✦ Clip de Author"
+                // Sparkle credit "✦ Clip de Author" (tappable to open creator profile)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenCreator)
+                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                        .testTag("short_creator_credit_${short.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
@@ -816,26 +837,22 @@ private fun ShortFeedCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                // Author avatar circle
-                if (short.authorAvatarUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = short.authorAvatarUrl,
-                        contentDescription = short.authorName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .border(1.5.dp, primaryColor.copy(alpha = 0.85f), CircleShape)
-                    )
-                } else {
-                    ProfileAvatarImage(
+                // Author avatar with creator frame (tappable to open creator profile)
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenCreator)
+                        .testTag("short_creator_avatar_${short.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CreatorFramedAvatar(
+                        avatarUrl = short.authorAvatarUrl,
                         avatarKey = short.authorAvatarKey,
-                        customAvatarPath = "",
-                        contentDescription = short.authorName,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .border(1.5.dp, primaryColor.copy(alpha = 0.85f), CircleShape)
+                        authorName = "Perfil de ${short.authorName}",
+                        frame = creatorFrame,
+                        avatarSize = 40.dp,
+                        animate = isActivePage
                     )
                 }
 

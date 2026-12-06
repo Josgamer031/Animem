@@ -117,6 +117,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -367,6 +369,56 @@ fun PlayerScreen(
     if (showTvCastSheet && !isInPipMode) {
         TvCastBottomSheet(
             onDismiss = { showTvCastSheet = false }
+        )
+    }
+
+    if (state.showCompleteAnimePrompt && !isInPipMode) {
+        val toastContext = LocalContext.current
+        AlertDialog(
+            onDismissRequest = viewModel::dismissCompleteAnimePrompt,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(32.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "¡Terminaste el último episodio!",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Text(
+                    text = "¿Quieres marcar \"${state.animeTitle}\" como Completado en tu lista y estadísticas?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.confirmMarkAnimeCompleted()
+                        android.widget.Toast.makeText(
+                            toastContext,
+                            "\"${state.animeTitle}\" marcado como Completado.",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    modifier = Modifier.testTag("player_mark_completed_confirm")
+                ) {
+                    Text("Marcar completado", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = viewModel::dismissCompleteAnimePrompt,
+                    modifier = Modifier.testTag("player_mark_completed_dismiss")
+                ) {
+                    Text("Ahora no")
+                }
+            }
         )
     }
 

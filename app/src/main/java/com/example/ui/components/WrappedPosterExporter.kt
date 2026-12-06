@@ -53,6 +53,15 @@ enum class WrappedShareOutcome {
     SAVED_TO_GALLERY
 }
 
+enum class WrappedExportSlide(val id: String, val label: String) {
+    FULL_POSTER("full", "Póster completo"),
+    TIME_TOTAL("time", "Tiempo total"),
+    TOP_ONE("top1", "Anime #1"),
+    TOP_FIVE("top5", "Top 5 animes"),
+    TOP_GENRES("genres", "Géneros favoritos"),
+    OTAKU_DNA("dna", "ADN Otaku")
+}
+
 enum class WrappedThemePalette(
     val id: String,
     val label: String,
@@ -117,43 +126,51 @@ object WrappedPosterExporter {
         return fmt.format(Date()).replaceFirstChar { it.uppercaseChar() }
     }
 
+    suspend fun saveWrappedPosterToGallery(
+        context: Context,
+        profile: UserProfile,
+        stats: ProfileWatchStats,
+        palette: WrappedThemePalette,
+        slide: WrappedExportSlide = WrappedExportSlide.FULL_POSTER
+    ): Result<String> = runCatching {
+        val appContext = context.applicationContext ?: context
+        val fileName = "kitsune_wrapped_${slide.id}_${System.currentTimeMillis()}.png"
+        val pngBytes = withContext(Dispatchers.IO) {
+            generatePosterPngBytes(appContext, profile, stats, palette, slide)
+        }
+        val savedUri = withContext(Dispatchers.IO) {
+            insertIntoMediaStore(appContext, fileName, pngBytes)
+        }
+        if (savedUri != null) {
+            "Pictures/KitsuneStream/$fileName"
+        } else {
+            // Android 7–9 fallback without storage permissions: export via cache + share sheet
+            val shareUri = withContext(Dispatchers.IO) {
+                resolveShareableUri(appContext, fileName, pngBytes)
+            }
+            val caption = buildShareCaption(profile.name, stats)
+            val launched = withContext(Dispatchers.Main) {
+                launchShareSheet(context, shareUri, caption)
+            }
+            check(launched) { "No se pudo guardar ni compartir la imagen." }
+            "Compartido"
+        }
+    }.onFailure { err ->
+        Log.e(TAG, "Failed to save Kitsune Wrapped poster to gallery", err)
+    }
+
     suspend fun shareWrappedPoster(
         context: Context,
         profile: UserProfile,
         stats: ProfileWatchStats,
-        palette: WrappedThemePalette
+        palette: WrappedThemePalette,
+        slide: WrappedExportSlide = WrappedExportSlide.FULL_POSTER
     ): Result<WrappedShareOutcome> = runCatching {
         val appContext = context.applicationContext ?: context
-        val fileName = "kitsune_wrapped_${System.currentTimeMillis()}.png"
+        val fileName = "kitsune_wrapped_${slide.id}_${System.currentTimeMillis()}.png"
 
         val (pngBytes, shareUri) = withContext(Dispatchers.IO) {
-            val avatarBitmap = loadProfileAvatarBitmap(appContext, profile)
-            val coverBitmaps = stats.topAnimes.take(3).map { anime ->
-                loadRemoteBitmap(appContext, anime.coverUrl)
-            }
-            val bitmap = try {
-                renderPosterBitmapWithFallback(
-                    profile = profile,
-                    stats = stats,
-                    palette = palette,
-                    avatarBitmap = avatarBitmap,
-                    topCovers = coverBitmaps
-                )
-            } finally {
-                avatarBitmap?.let { if (!it.isRecycled) it.recycle() }
-                coverBitmaps.forEach { bmp -> bmp?.let { if (!it.isRecycled) it.recycle() } }
-            }
-
-            val bytes = try {
-                ByteArrayOutputStream().use { baos ->
-                    val ok = bitmap.compress(Bitmap.CompressFormat.PNG, 95, baos)
-                    check(ok && baos.size() > 0) { "PNG compression returned empty output" }
-                    baos.toByteArray()
-                }
-            } finally {
-                if (!bitmap.isRecycled) bitmap.recycle()
-            }
-
+            val bytes = generatePosterPngBytes(appContext, profile, stats, palette, slide)
             val uri = resolveShareableUri(appContext, fileName, bytes)
             bytes to uri
         }
@@ -177,6 +194,49 @@ object WrappedPosterExporter {
         }
     }.onFailure { err ->
         Log.e(TAG, "Failed to generate or share Kitsune Wrapped poster", err)
+    }
+
+    private suspend fun generatePosterPngBytes(
+        appContext: Context,
+        profile: UserProfile,
+        stats: ProfileWatchStats,
+        palette: WrappedThemePalette,
+        slide: WrappedExportSlide
+    ): ByteArray {
+        val avatarBitmap = loadProfileAvatarBitmap(appContext, profile)
+        val coverCount = when (slide) {
+            WrappedExportSlide.TOP_FIVE -> 5
+            WrappedExportSlide.TOP_ONE -> 1
+            WrappedExportSlide.FULL_POSTER -> 3
+            else -> 0
+        }
+        val coverBitmaps = stats.topAnimes.take(coverCount).map { anime ->
+            val maxSize = if (slide == WrappedExportSlide.TOP_ONE) 620 else 280
+            loadRemoteBitmap(appContext, anime.coverUrl, maxWidth = maxSize, maxHeight = (maxSize * 1.4f).toInt())
+        }
+        val bitmap = try {
+            renderPosterBitmapWithFallback(
+                profile = profile,
+                stats = stats,
+                palette = palette,
+                avatarBitmap = avatarBitmap,
+                topCovers = coverBitmaps,
+                slide = slide
+            )
+        } finally {
+            avatarBitmap?.let { if (!it.isRecycled) it.recycle() }
+            coverBitmaps.forEach { bmp -> bmp?.let { if (!it.isRecycled) it.recycle() } }
+        }
+
+        return try {
+            ByteArrayOutputStream().use { baos ->
+                val ok = bitmap.compress(Bitmap.CompressFormat.PNG, 95, baos)
+                check(ok && baos.size() > 0) { "PNG compression returned empty output" }
+                baos.toByteArray()
+            }
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
     }
 
     private fun resolveShareableUri(appContext: Context, fileName: String, pngBytes: ByteArray): Uri {
@@ -296,22 +356,28 @@ object WrappedPosterExporter {
 
     private fun buildShareCaption(profileName: String, stats: ProfileWatchStats): String {
         val topLine = stats.topAnime?.let { " · Anime #1: ${it.animeTitle}" }.orEmpty()
-        return "Mi Kitsune Wrapped ($profileName): ${formatWatchDuration(stats.totalWatchTimeMs)}, " +
-            "${stats.totalEpisodesWatched} episodios vistos$topLine · Rango: ${stats.otakuRankTitle}."
+        val genreLine = stats.topGenre?.let { " · Género #1: ${it.name}" }.orEmpty()
+        return "Mi Kitsune Wrapped · ${stats.period.label} ($profileName): ${formatWatchDuration(stats.totalWatchTimeMs)}, " +
+            "${stats.totalEpisodesWatched} episodios vistos$topLine$genreLine · Rango: ${stats.otakuRankTitle}."
     }
 
-    private suspend fun loadRemoteBitmap(context: Context, url: String): Bitmap? {
+    private suspend fun loadRemoteBitmap(
+        context: Context,
+        url: String,
+        maxWidth: Int = 280,
+        maxHeight: Int = 390
+    ): Bitmap? {
         if (url.isBlank()) return null
         return withTimeoutOrNull(COVER_FETCH_TIMEOUT_MS) {
             runCatching {
                 val req = ImageRequest.Builder(context)
                     .data(url)
                     .allowHardware(false)
-                    .size(280, 390)
+                    .size(maxWidth, maxHeight)
                     .build()
                 val result = context.imageLoader.execute(req)
                 val drawable = (result as? SuccessResult)?.drawable ?: return@runCatching null
-                drawableToSafeSoftwareBitmap(drawable, maxWidth = 280, maxHeight = 390)
+                drawableToSafeSoftwareBitmap(drawable, maxWidth = maxWidth, maxHeight = maxHeight)
             }.getOrNull()
         }
     }
@@ -427,7 +493,8 @@ object WrappedPosterExporter {
         stats: ProfileWatchStats,
         palette: WrappedThemePalette,
         avatarBitmap: Bitmap?,
-        topCovers: List<Bitmap?>
+        topCovers: List<Bitmap?>,
+        slide: WrappedExportSlide = WrappedExportSlide.FULL_POSTER
     ): Bitmap {
         return try {
             renderPosterBitmap(
@@ -437,7 +504,8 @@ object WrappedPosterExporter {
                 stats = stats,
                 palette = palette,
                 avatarBitmap = avatarBitmap,
-                topCovers = topCovers
+                topCovers = topCovers,
+                slide = slide
             )
         } catch (oom: OutOfMemoryError) {
             Log.w(TAG, "OOM at 1080x1920, falling back to 720x1280", oom)
@@ -448,7 +516,8 @@ object WrappedPosterExporter {
                 stats = stats,
                 palette = palette,
                 avatarBitmap = avatarBitmap,
-                topCovers = topCovers
+                topCovers = topCovers,
+                slide = slide
             )
         }
     }
@@ -460,7 +529,8 @@ object WrappedPosterExporter {
         stats: ProfileWatchStats,
         palette: WrappedThemePalette,
         avatarBitmap: Bitmap?,
-        topCovers: List<Bitmap?>
+        topCovers: List<Bitmap?>,
+        slide: WrappedExportSlide = WrappedExportSlide.FULL_POSTER
     ): Bitmap {
         val bmp = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -553,7 +623,7 @@ object WrappedPosterExporter {
             textSize = 26f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
         }
-        val stamp = currentPeriodStamp()
+        val stamp = "${stats.period.label} · ${currentPeriodStamp()}"
         canvas.drawText(stamp, pad, 194f, mutedText)
 
         // Profile avatar + name on right
@@ -604,6 +674,27 @@ object WrappedPosterExporter {
             TextUtils.TruncateAt.END
         ).toString()
         canvas.drawText(nameTrunc, pad, 272f, profilePaint)
+
+        // Dispatch individual slide exports cleanly using the same framed anime backdrop
+        if (slide != WrappedExportSlide.FULL_POSTER) {
+            when (slide) {
+                WrappedExportSlide.TIME_TOTAL -> drawTimeTotalSingleSlide(canvas, stats, avatarBitmap, primary, secondary, glow, pad)
+                WrappedExportSlide.TOP_ONE -> drawTopOneSingleSlide(canvas, stats, topCovers.firstOrNull(), primary, secondary, pad)
+                WrappedExportSlide.TOP_FIVE -> drawTopFiveSingleSlide(canvas, stats, topCovers, primary, secondary, glow, pad)
+                WrappedExportSlide.TOP_GENRES -> drawTopGenresSingleSlide(canvas, stats, primary, secondary, glow, pad)
+                WrappedExportSlide.OTAKU_DNA -> drawOtakuDnaSingleSlide(canvas, stats, primary, secondary, glow, pad)
+                WrappedExportSlide.FULL_POSTER -> Unit
+            }
+            val singleFooter = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = withAlpha(0xFFFFFFFF.toInt(), 190)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 26f
+                letterSpacing = 0.14f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("KITSUNESTREAM  ·  ${stats.period.posterLabel}", WIDTH / 2f, 1856f, singleFooter)
+            return bmp
+        }
 
         // 5. Big Hero KPI Card (Watch time + Episodes + Animes + Streak)
         val heroRect = RectF(pad, 318f, WIDTH - pad, 650f)
@@ -831,8 +922,9 @@ object WrappedPosterExporter {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textSize = 22f
         }
+        val topGenreSuffix = stats.topGenre?.let { "  ·  Top: ${it.name}" }.orEmpty()
         val scheduleTrunc = TextUtils.ellipsize(
-            "Día favorito: ${stats.favoriteWeekdayLabel}  ·  ${stats.favoriteHourRangeLabel}",
+            "Día favorito: ${stats.favoriteWeekdayLabel}$topGenreSuffix  ·  ${stats.favoriteHourRangeLabel}",
             schedulePaint,
             archTextW,
             TextUtils.TruncateAt.END
@@ -852,9 +944,522 @@ object WrappedPosterExporter {
             letterSpacing = 0.14f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("KITSUNESTREAM  ·  MI RESUMEN ANIME", WIDTH / 2f, 1856f, footerPaint)
+        canvas.drawText("KITSUNESTREAM  ·  ${stats.period.posterLabel}", WIDTH / 2f, 1856f, footerPaint)
 
         return bmp
+    }
+
+    private fun drawTimeTotalSingleSlide(
+        canvas: Canvas,
+        stats: ProfileWatchStats,
+        avatarBitmap: Bitmap?,
+        primary: Int,
+        secondary: Int,
+        glow: Int,
+        pad: Float
+    ) {
+        val centerX = WIDTH / 2f
+        val bigAvatarR = 128f
+        val avatarCy = 590f
+        if (avatarBitmap != null && !avatarBitmap.isRecycled) {
+            val clip = Path().apply { addCircle(centerX, avatarCy, bigAvatarR - 6f, Path.Direction.CW) }
+            canvas.save()
+            canvas.clipPath(clip)
+            drawCenterCrop(canvas, avatarBitmap, RectF(centerX - bigAvatarR, avatarCy - bigAvatarR, centerX + bigAvatarR, avatarCy + bigAvatarR))
+            canvas.restore()
+        }
+        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 8f
+            shader = LinearGradient(centerX - bigAvatarR, avatarCy - bigAvatarR, centerX + bigAvatarR, avatarCy + bigAvatarR, primary, secondary, Shader.TileMode.CLAMP)
+        }
+        canvas.drawCircle(centerX, avatarCy, bigAvatarR, ring)
+
+        val kicker = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = secondary
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 30f
+            letterSpacing = 0.16f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("TU RESUMEN ANIME", centerX, 800f, kicker)
+
+        val sub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(0xFFFFFFFF.toInt(), 215)
+            textSize = 40f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("En este periodo has disfrutado", centerX, 875f, sub)
+
+        val durationText = formatWatchDuration(stats.totalWatchTimeMs)
+        val hero = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 152f
+            textAlign = Paint.Align.CENTER
+        }
+        val maxW = WIDTH - pad * 2
+        val measured = hero.measureText(durationText)
+        if (measured > maxW) hero.textSize = (152f * (maxW / measured)).coerceAtLeast(72f)
+        canvas.drawText(durationText, centerX, 1055f, hero)
+
+        val approxMovies = ((stats.totalWatchTimeMs / 60_000L) / 110L).coerceAtLeast(0L)
+        val note = when {
+            stats.totalEpisodesWatched == 0 -> "Empieza a ver episodios para desbloquear tu historial."
+            approxMovies >= 2 -> "Equivalente a unas $approxMovies películas de anime sin parar."
+            else -> "Cada minuto cuenta en tu viaje otaku."
+        }
+        val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(0xFFFFFFFF.toInt(), 190)
+            textSize = 32f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(TextUtils.ellipsize(note, notePaint, maxW, TextUtils.TruncateAt.END).toString(), centerX, 1135f, notePaint)
+
+        val tiles = listOf(
+            Triple(stats.totalEpisodesWatched.toString(), "EPISODIOS", primary),
+            Triple(stats.uniqueAnimesWatched.toString(), "ANIMES", secondary),
+            Triple(stats.completedCount.toString(), "COMPLETADOS", glow)
+        )
+        val gap = 26f
+        val tileW = (maxW - gap * 2) / 3f
+        val tileTop = 1280f
+        val tileBottom = 1540f
+        tiles.forEachIndexed { idx, (value, label, accent) ->
+            val left = pad + idx * (tileW + gap)
+            val rect = RectF(left, tileTop, left + tileW, tileBottom)
+            drawGlassCard(canvas, rect, accent, 32f)
+            val vPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accent
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 78f
+                textAlign = Paint.Align.CENTER
+            }
+            val lPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = withAlpha(0xFFFFFFFF.toInt(), 200)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 22f
+                letterSpacing = 0.08f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(value, rect.centerX(), rect.centerY() + 8f, vPaint)
+            canvas.drawText(label, rect.centerX(), rect.centerY() + 62f, lPaint)
+        }
+    }
+
+    private fun drawTopOneSingleSlide(
+        canvas: Canvas,
+        stats: ProfileWatchStats,
+        coverBmp: Bitmap?,
+        primary: Int,
+        secondary: Int,
+        pad: Float
+    ) {
+        val centerX = WIDTH / 2f
+        val top = stats.topAnime
+        val kicker = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = primary
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 32f
+            letterSpacing = 0.16f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("TU OBSESIÓN #1", centerX, 420f, kicker)
+
+        val heading = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 54f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(if (top != null) "No pudiste dejar de verlo" else "Aún sin trono ocupado", centerX, 495f, heading)
+
+        if (top == null) {
+            val emptyRect = RectF(pad, 760f, WIDTH - pad, 1080f)
+            drawGlassCard(canvas, emptyRect, primary, 36f)
+            val emptyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = withAlpha(0xFFFFFFFF.toInt(), 210)
+                textSize = 36f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("Mira episodios para coronar tu #1", centerX, emptyRect.centerY() + 12f, emptyPaint)
+            return
+        }
+
+        val posterW = 580f
+        val posterH = 828f
+        val posterRect = RectF(centerX - posterW / 2f, 565f, centerX + posterW / 2f, 565f + posterH)
+        val clip = Path().apply { addRoundRect(posterRect, 42f, 42f, Path.Direction.CW) }
+        canvas.save()
+        canvas.clipPath(clip)
+        if (coverBmp != null && !coverBmp.isRecycled) {
+            drawCenterCrop(canvas, coverBmp, posterRect)
+        } else {
+            val fallback = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(posterRect.left, posterRect.top, posterRect.right, posterRect.bottom, primary, secondary, Shader.TileMode.CLAMP)
+            }
+            canvas.drawRect(posterRect, fallback)
+        }
+        canvas.restore()
+
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+            shader = LinearGradient(posterRect.left, posterRect.top, posterRect.right, posterRect.bottom, primary, secondary, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRoundRect(posterRect, 42f, 42f, border)
+
+        val badgeRect = RectF(posterRect.left, posterRect.top, posterRect.left + 128f, posterRect.top + 84f)
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary }
+        canvas.drawRoundRect(badgeRect, 22f, 22f, badgePaint)
+        val badgeText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 46f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("#1", badgeRect.centerX(), badgeRect.centerY() + 16f, badgeText)
+
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 62f
+            textAlign = Paint.Align.CENTER
+        }
+        val titleTrunc = TextUtils.ellipsize(top.animeTitle, titlePaint, WIDTH - pad * 2, TextUtils.TruncateAt.END).toString()
+        canvas.drawText(titleTrunc, centerX, 1510f, titlePaint)
+
+        val audioLabel = if (top.providerId == AnimeProvider.LATANIME.id) "Doblado Latino" else "Subtitulado"
+        val pillText = "${top.episodesWatched} episodios · ${formatWatchDuration(top.watchTimeMs)} · $audioLabel"
+        val pillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 32f
+            textAlign = Paint.Align.CENTER
+        }
+        val pillW = (pillPaint.measureText(pillText) + 92f).coerceAtMost(WIDTH - pad * 2)
+        val pillRect = RectF(centerX - pillW / 2f, 1565f, centerX + pillW / 2f, 1655f)
+        drawGlassCard(canvas, pillRect, secondary, 45f)
+        canvas.drawText(TextUtils.ellipsize(pillText, pillPaint, pillW - 40f, TextUtils.TruncateAt.END).toString(), centerX, pillRect.centerY() + 11f, pillPaint)
+    }
+
+    private fun drawTopFiveSingleSlide(
+        canvas: Canvas,
+        stats: ProfileWatchStats,
+        topCovers: List<Bitmap?>,
+        primary: Int,
+        secondary: Int,
+        glow: Int,
+        pad: Float
+    ) {
+        val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = secondary
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 28f
+            letterSpacing = 0.14f
+        }
+        canvas.drawText("TU TOP 5 ANIMES", pad, 390f, labelPaint)
+        val heading = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 54f
+        }
+        canvas.drawText("Los mundos que más visitaste", pad, 462f, heading)
+
+        val list = stats.topAnimes.take(5)
+        if (list.isEmpty()) {
+            val box = RectF(pad, 620f, WIDTH - pad, 920f)
+            drawGlassCard(canvas, box, secondary, 34f)
+            val empty = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = withAlpha(0xFFFFFFFF.toInt(), 200)
+                textSize = 34f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("Sin episodios en este periodo", box.centerX(), box.centerY() + 12f, empty)
+            return
+        }
+
+        val maxEps = (list.maxOfOrNull { it.episodesWatched } ?: 1).coerceAtLeast(1)
+        val rowH = 212f
+        val gap = 26f
+        val startY = 535f
+        list.forEachIndexed { idx, anime ->
+            val accent = when (idx) {
+                0 -> primary
+                1 -> secondary
+                2 -> glow
+                else -> withAlpha(0xFFFFFFFF.toInt(), 210)
+            }
+            val topY = startY + idx * (rowH + gap)
+            val rowRect = RectF(pad, topY, WIDTH - pad, topY + rowH)
+            drawGlassCard(canvas, rowRect, if (idx == 0) primary else accent, 28f)
+
+            val rankPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accent
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 62f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("#${idx + 1}", rowRect.left + 64f, rowRect.centerY() + 22f, rankPaint)
+
+            val coverRect = RectF(rowRect.left + 126f, rowRect.top + 22f, rowRect.left + 244f, rowRect.bottom - 22f)
+            val clip = Path().apply { addRoundRect(coverRect, 18f, 18f, Path.Direction.CW) }
+            canvas.save()
+            canvas.clipPath(clip)
+            val bmp = topCovers.getOrNull(idx)
+            if (bmp != null && !bmp.isRecycled) {
+                drawCenterCrop(canvas, bmp, coverRect)
+            } else {
+                canvas.drawRect(coverRect, Paint().apply { color = withAlpha(accent, 90) })
+            }
+            canvas.restore()
+
+            val textLeft = coverRect.right + 30f
+            val textRight = rowRect.right - 34f
+            val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFFFFFFF.toInt()
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 38f
+            }
+            canvas.drawText(
+                TextUtils.ellipsize(anime.animeTitle, titlePaint, (textRight - textLeft).coerceAtLeast(1f), TextUtils.TruncateAt.END).toString(),
+                textLeft,
+                rowRect.top + 74f,
+                titlePaint
+            )
+
+            val ratio = (anime.episodesWatched.toFloat() / maxEps.toFloat()).coerceIn(0.12f, 1f)
+            val barRect = RectF(textLeft, rowRect.top + 102f, textRight, rowRect.top + 122f)
+            canvas.drawRoundRect(barRect, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(0xFFFFFFFF.toInt(), 36) })
+            canvas.drawRoundRect(RectF(textLeft, barRect.top, textLeft + barRect.width() * ratio, barRect.bottom), 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent })
+
+            val audioTag = if (anime.providerId == AnimeProvider.LATANIME.id) "Latino" else "Sub"
+            val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = withAlpha(0xFFFFFFFF.toInt(), 195)
+                textSize = 27f
+            }
+            canvas.drawText("${anime.episodesWatched} eps · ${formatWatchDuration(anime.watchTimeMs)} · $audioTag", textLeft, rowRect.top + 168f, metaPaint)
+        }
+    }
+
+    private fun drawTopGenresSingleSlide(
+        canvas: Canvas,
+        stats: ProfileWatchStats,
+        primary: Int,
+        secondary: Int,
+        glow: Int,
+        pad: Float
+    ) {
+        val kicker = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = glow
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 28f
+            letterSpacing = 0.14f
+        }
+        canvas.drawText("TUS GÉNEROS FAVORITOS", pad, 395f, kicker)
+
+        val topGenre = stats.topGenre
+        val heading = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 54f
+        }
+        canvas.drawText(if (topGenre != null) "Tu estilo #1: ${topGenre.name}" else "Aún descubriendo tu estilo", pad, 468f, heading)
+
+        if (stats.topGenres.isEmpty()) {
+            val box = RectF(pad, 640f, WIDTH - pad, 960f)
+            drawGlassCard(canvas, box, glow, 36f)
+            val empty = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = withAlpha(0xFFFFFFFF.toInt(), 205)
+                textSize = 34f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("Mira más animes para calcular tus géneros", box.centerX(), box.centerY() + 12f, empty)
+            return
+        }
+
+        // Hero #1 Genre card
+        val heroRect = RectF(pad, 540f, WIDTH - pad, 820f)
+        drawGlassCard(canvas, heroRect, primary, 38f)
+        val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = secondary
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 26f
+            letterSpacing = 0.12f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("GÉNERO DOMINANTE", heroRect.centerX(), heroRect.top + 74f, badgePaint)
+        val bigGenre = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 86f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            TextUtils.ellipsize(topGenre!!.name, bigGenre, heroRect.width() - 60f, TextUtils.TruncateAt.END).toString(),
+            heroRect.centerX(),
+            heroRect.top + 178f,
+            bigGenre
+        )
+        val heroSub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(0xFFFFFFFF.toInt(), 210)
+            textSize = 32f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("${topGenre.percent}% de tus géneros vistos · ${topGenre.episodesCount} episodios", heroRect.centerX(), heroRect.top + 238f, heroSub)
+
+        val maxCount = (stats.topGenres.maxOfOrNull { it.episodesCount } ?: 1).coerceAtLeast(1)
+        val startY = 885f
+        val rowH = 152f
+        val gap = 22f
+        stats.topGenres.take(5).forEachIndexed { idx, genre ->
+            val accent = when (idx) {
+                0 -> primary
+                1 -> secondary
+                2 -> glow
+                else -> withAlpha(0xFFFFFFFF.toInt(), 210)
+            }
+            val topY = startY + idx * (rowH + gap)
+            val rect = RectF(pad, topY, WIDTH - pad, topY + rowH)
+            drawGlassCard(canvas, rect, accent, 26f)
+
+            val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFFFFFFF.toInt()
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 38f
+            }
+            canvas.drawText("#${idx + 1}  ${genre.name}", rect.left + 36f, rect.top + 66f, namePaint)
+
+            val pctPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accent
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 38f
+                textAlign = Paint.Align.RIGHT
+            }
+            canvas.drawText("${genre.percent}%", rect.right - 36f, rect.top + 66f, pctPaint)
+
+            val barLeft = rect.left + 36f
+            val barRight = rect.right - 36f
+            val ratio = (genre.episodesCount.toFloat() / maxCount.toFloat()).coerceIn(0.12f, 1f)
+            canvas.drawRoundRect(RectF(barLeft, rect.top + 96f, barRight, rect.top + 118f), 11f, 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(0xFFFFFFFF.toInt(), 36) })
+            canvas.drawRoundRect(RectF(barLeft, rect.top + 96f, barLeft + (barRight - barLeft) * ratio, rect.top + 118f), 11f, 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent })
+        }
+    }
+
+    private fun drawOtakuDnaSingleSlide(
+        canvas: Canvas,
+        stats: ProfileWatchStats,
+        primary: Int,
+        secondary: Int,
+        glow: Int,
+        pad: Float
+    ) {
+        val centerX = WIDTH / 2f
+        val kicker = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = glow
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 32f
+            letterSpacing = 0.16f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("TU ADN OTAKU", centerX, 430f, kicker)
+
+        val rankRect = RectF(pad, 480f, WIDTH - pad, 890f)
+        drawGlassCard(canvas, rankRect, primary, 40f)
+        val auraPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = secondary
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 28f
+            letterSpacing = 0.14f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(stats.otakuAuraLabel.uppercase(), centerX, rankRect.top + 100f, auraPaint)
+        val rankPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 72f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            TextUtils.ellipsize(stats.otakuRankTitle, rankPaint, rankRect.width() - 80f, TextUtils.TruncateAt.END).toString(),
+            centerX,
+            rankRect.top + 210f,
+            rankPaint
+        )
+        val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(0xFFFFFFFF.toInt(), 210)
+            textSize = 33f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            TextUtils.ellipsize(stats.otakuRankSubtitle, subPaint, rankRect.width() - 90f, TextUtils.TruncateAt.END).toString(),
+            centerX,
+            rankRect.top + 300f,
+            subPaint
+        )
+
+        val audioRect = RectF(pad, 960f, WIDTH - pad, 1210f)
+        drawGlassCard(canvas, audioRect, secondary, 34f)
+        val aLabel = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = primary
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 34f
+        }
+        canvas.drawText("Subtitulado ${stats.subPercent}%", audioRect.left + 44f, audioRect.top + 102f, aLabel)
+        val aRight = TextPaint(aLabel).apply {
+            color = secondary
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText("Latino ${stats.dubPercent}%", audioRect.right - 44f, audioRect.top + 102f, aRight)
+        val barL = audioRect.left + 44f
+        val barR = audioRect.right - 44f
+        canvas.drawRoundRect(RectF(barL, audioRect.top + 146f, barR, audioRect.top + 182f), 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(0xFFFFFFFF.toInt(), 36) })
+        if (stats.jkanimeEpisodesCount + stats.latanimeEpisodesCount > 0) {
+            val splitX = barL + (barR - barL) * (stats.subPercent / 100f)
+            if (stats.subPercent > 0) canvas.drawRoundRect(RectF(barL, audioRect.top + 146f, splitX.coerceAtLeast(barL + 22f), audioRect.top + 182f), 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = primary })
+            if (stats.dubPercent > 0) canvas.drawRoundRect(RectF(splitX.coerceAtMost(barR - 22f), audioRect.top + 146f, barR, audioRect.top + 182f), 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = secondary })
+        }
+
+        val gap = 28f
+        val cardW = (WIDTH - pad * 2 - gap) / 2f
+        val leftCard = RectF(pad, 1280f, pad + cardW, 1590f)
+        val rightCard = RectF(pad + cardW + gap, 1280f, WIDTH - pad, 1590f)
+        drawGlassCard(canvas, leftCard, glow, 34f)
+        drawGlassCard(canvas, rightCard, secondary, 34f)
+
+        val tileVal = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 60f
+        }
+        val tileSub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(0xFFFFFFFF.toInt(), 195)
+            textSize = 27f
+        }
+        val tileTag = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = glow
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 24f
+            letterSpacing = 0.1f
+        }
+        canvas.drawText("MEJOR RACHA", leftCard.left + 38f, leftCard.top + 82f, tileTag)
+        canvas.drawText("${stats.longestStreakDays} días", leftCard.left + 38f, leftCard.top + 178f, tileVal)
+        canvas.drawText("${stats.activeDaysCount} días activos", leftCard.left + 38f, leftCard.top + 236f, tileSub)
+
+        tileTag.color = secondary
+        canvas.drawText("DÍA FAVORITO", rightCard.left + 38f, rightCard.top + 82f, tileTag)
+        canvas.drawText(
+            TextUtils.ellipsize(stats.favoriteWeekdayLabel, tileVal, rightCard.width() - 72f, TextUtils.TruncateAt.END).toString(),
+            rightCard.left + 38f,
+            rightCard.top + 178f,
+            tileVal
+        )
+        canvas.drawText(
+            TextUtils.ellipsize(stats.favoriteHourRangeLabel, tileSub, rightCard.width() - 72f, TextUtils.TruncateAt.END).toString(),
+            rightCard.left + 38f,
+            rightCard.top + 236f,
+            tileSub
+        )
     }
 
     private fun drawGlassCard(canvas: Canvas, rect: RectF, accentColor: Int, radius: Float) {

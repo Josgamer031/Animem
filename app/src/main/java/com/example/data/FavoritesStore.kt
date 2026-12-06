@@ -68,6 +68,38 @@ class FavoritesStore(private val context: Context) {
         }
     }
 
+    suspend fun upsertFavorite(entry: FavoriteAnime) {
+        context.favoritesDataStore.edit { prefs ->
+            val current = decode(prefs[favoritesKey])
+            val exists = current.any {
+                it.profileId == entry.profileId &&
+                    it.providerId == entry.providerId &&
+                    it.animeSlug == entry.animeSlug
+            }
+            val updated = if (exists) {
+                current.map { item ->
+                    if (item.profileId == entry.profileId &&
+                        item.providerId == entry.providerId &&
+                        item.animeSlug == entry.animeSlug
+                    ) {
+                        item.copy(
+                            animeTitle = entry.animeTitle.ifBlank { item.animeTitle },
+                            coverUrl = entry.coverUrl.ifBlank { item.coverUrl },
+                            totalEpisodesText = entry.totalEpisodesText.ifBlank { item.totalEpisodesText },
+                            watchStatus = entry.watchStatus,
+                            genres = entry.genres.ifEmpty { item.genres }
+                        )
+                    } else {
+                        item
+                    }
+                }
+            } else {
+                listOf(entry.copy(addedAtMillis = System.currentTimeMillis())) + current
+            }
+            prefs[favoritesKey] = KitsuneJson.encodeToString(updated)
+        }
+    }
+
     suspend fun removeFavorite(profileId: String, providerId: String, animeSlug: String) {
         context.favoritesDataStore.edit { prefs ->
             val current = decode(prefs[favoritesKey])

@@ -685,7 +685,8 @@ class JkAnimeRepository(context: Context? = null) {
             status = detail.status,
             totalEpisodesText = detail.totalEpisodesText,
             providerId = detail.provider.id,
-            profileId = currentProfileId
+            profileId = currentProfileId,
+            genres = detail.genres.take(6)
         )
         val isNowFavorite = favoritesStore?.toggleFavorite(entry) ?: false
         val uid = currentSignedInUserId()
@@ -738,6 +739,80 @@ class JkAnimeRepository(context: Context? = null) {
                 }
             }
         }
+    }
+
+    suspend fun markAnimeCompleted(
+        slug: String,
+        provider: AnimeProvider,
+        title: String,
+        coverUrl: String,
+        totalEpisodes: Int = 0,
+        genres: List<String> = emptyList()
+    ) {
+        val currentProfileId = profileStore?.activeProfileFlow?.firstOrNull()?.id
+            ?: ProfileStore.DEFAULT_PROFILE_ID
+        val cachedGenres = genres.ifEmpty {
+            animeDetailCache["${provider.id}:$slug"]?.value?.genres.orEmpty().take(6)
+        }
+        val entry = FavoriteAnime(
+            animeSlug = slug,
+            animeTitle = title.ifBlank { slug },
+            coverUrl = coverUrl,
+            totalEpisodesText = if (totalEpisodes > 0) totalEpisodes.toString() else "",
+            providerId = provider.id,
+            profileId = currentProfileId,
+            watchStatus = WatchStatus.COMPLETED,
+            genres = cachedGenres
+        )
+        favoritesStore?.upsertFavorite(entry)
+        val uid = currentSignedInUserId()
+        val syncRepo = cloudSyncRepo
+        if (uid != null && syncRepo != null) {
+            repositoryScope.launch {
+                val saved = favoritesStore?.favoritesFlow?.firstOrNull()?.firstOrNull {
+                    it.profileId == currentProfileId &&
+                        it.providerId == provider.id &&
+                        it.animeSlug == slug
+                } ?: entry
+                syncRepo.upsertFavorite(uid, saved)
+            }
+        }
+    }
+
+    fun getCachedGenresForAnime(slug: String, provider: AnimeProvider): List<String> =
+        animeDetailCache["${provider.id}:$slug"]?.value?.genres.orEmpty().take(6)
+
+    fun getCachedGenresSnapshot(): Map<String, List<String>> =
+        animeDetailCache.entries
+            .mapNotNull { (key, entry) ->
+                val list = entry.value.genres.take(6)
+                if (list.isEmpty()) null else key to list
+            }
+            .toMap()
+
+    suspend fun resolveGenresForAnimes(
+        items: List<Pair<String, String>>,
+        maxNetworkFetches: Int = 6
+    ): Map<String, List<String>> {
+        val result = getCachedGenresSnapshot().toMutableMap()
+        var fetches = 0
+        for ((providerId, slug) in items) {
+            val key = "$providerId:$slug"
+            if (!result[key].isNullOrEmpty()) continue
+            if (fetches >= maxNetworkFetches) break
+            fetches++
+            val provider = AnimeProvider.fromId(providerId)
+            val detail = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                    getAnimeDetail(slug = slug, provider = provider).getOrNull()
+                }
+            }.getOrNull()
+            val genres = detail?.genres.orEmpty().take(6)
+            if (genres.isNotEmpty()) {
+                result[key] = genres
+            }
+        }
+        return result
     }
 
     suspend fun createProfile(

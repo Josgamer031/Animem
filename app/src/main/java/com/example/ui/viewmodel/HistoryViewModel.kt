@@ -13,6 +13,7 @@ import com.example.model.UserPreferences
 import com.example.model.UserProfile
 import com.example.model.WatchHistoryEntry
 import com.example.model.WatchStatus
+import com.example.model.WrappedPeriod
 import com.example.model.computeProfileWatchStats
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,10 +77,60 @@ class HistoryViewModel(private val repository: JkAnimeRepository) : ViewModel() 
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private val _selectedStatsPeriod = MutableStateFlow(WrappedPeriod.ALL_TIME)
+    val selectedStatsPeriod: StateFlow<WrappedPeriod> = _selectedStatsPeriod.asStateFlow()
+
+    private val _resolvedGenresByKey = MutableStateFlow<Map<String, List<String>>>(
+        repository.getCachedGenresSnapshot()
+    )
+    private var genreResolutionRequested = false
+
     val profileStats: StateFlow<ProfileWatchStats> =
-        combine(historyEntries, favorites) { history, favs ->
-            computeProfileWatchStats(history, favs)
+        combine(
+            historyEntries,
+            favorites,
+            _selectedStatsPeriod,
+            _resolvedGenresByKey
+        ) { history, favs, period, genresMap ->
+            computeProfileWatchStats(
+                history = history,
+                favorites = favs,
+                period = period,
+                extraGenresByKey = genresMap
+            )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProfileWatchStats())
+
+    fun setStatsPeriod(period: WrappedPeriod) {
+        _selectedStatsPeriod.value = period
+    }
+
+    fun ensureGenresResolvedForStats() {
+        val snapshot = repository.getCachedGenresSnapshot()
+        if (snapshot.isNotEmpty()) {
+            _resolvedGenresByKey.value = _resolvedGenresByKey.value + snapshot
+        }
+        if (genreResolutionRequested) return
+        val topMissing = historyEntries.value
+            .groupBy { "${it.providerId}:${it.animeSlug}" }
+            .values
+            .sortedByDescending { it.size }
+            .mapNotNull { group ->
+                val first = group.first()
+                val key = "${first.providerId}:${first.animeSlug}"
+                val hasGenres = group.any { it.genres.isNotEmpty() } ||
+                    !_resolvedGenresByKey.value[key].isNullOrEmpty()
+                if (hasGenres) null else (first.providerId to first.animeSlug)
+            }
+            .take(6)
+        if (topMissing.isEmpty()) return
+        genreResolutionRequested = true
+        viewModelScope.launch {
+            val resolved = repository.resolveGenresForAnimes(topMissing, maxNetworkFetches = 6)
+            if (resolved.isNotEmpty()) {
+                _resolvedGenresByKey.value = _resolvedGenresByKey.value + resolved
+            }
+        }
+    }
 
     val downloadsWifiOnly: StateFlow<Boolean> =
         (repository.userPreferences ?: flowOf(UserPreferences()))

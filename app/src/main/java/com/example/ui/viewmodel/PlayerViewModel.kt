@@ -11,6 +11,7 @@ import com.example.model.ResolvedVideo
 import com.example.model.UserPreferences
 import com.example.model.VideoServer
 import com.example.model.WatchHistoryEntry
+import com.example.model.WatchStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -50,7 +51,9 @@ data class PlayerUiState(
     val isLoadingEpisodesList: Boolean = false,
     val errorMessage: String? = null,
     val blockedUrl: String? = null,
-    val adTriggerSeq: Int = 0
+    val adTriggerSeq: Int = 0,
+    val showCompleteAnimePrompt: Boolean = false,
+    val isAnimeMarkedCompleted: Boolean = false
 )
 
 class PlayerViewModel(
@@ -76,6 +79,8 @@ class PlayerViewModel(
         )
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    private var dismissedCompletePromptForSlug: String? = null
 
     val userPreferences: StateFlow<UserPreferences> =
         (repository.userPreferences ?: MutableStateFlow(UserPreferences()))
@@ -232,6 +237,7 @@ class PlayerViewModel(
             // Record the selected episode in watch history immediately so episode switches inside ExoPlayer always persist
             val initialTitle = _uiState.value.animeTitle.ifBlank { savedEntry?.animeTitle.orEmpty() }
             val initialCover = _uiState.value.coverUrl.ifBlank { savedEntry?.coverUrl.orEmpty() }
+            val cachedGenres = repository.getCachedGenresForAnime(slug, provider)
             repository.saveWatchProgress(
                 WatchHistoryEntry(
                     animeSlug = slug,
@@ -242,7 +248,8 @@ class PlayerViewModel(
                     durationMs = savedEntry?.durationMs ?: 0L,
                     updatedAtMillis = enteredAt,
                     providerId = provider.id,
-                    episodeUrl = resolvedEpUrl.ifBlank { savedEntry?.episodeUrl.orEmpty() }
+                    episodeUrl = resolvedEpUrl.ifBlank { savedEntry?.episodeUrl.orEmpty() },
+                    genres = cachedGenres.ifEmpty { savedEntry?.genres.orEmpty() }
                 )
             )
 
@@ -580,6 +587,7 @@ class PlayerViewModel(
         val finalEpisodeUrl = episodeUrl.ifBlank {
             if (isCurrentEpisode) state.episodeUrl else ""
         }
+        val cachedGenres = repository.getCachedGenresForAnime(state.slug, state.provider)
         viewModelScope.launch {
             repository.saveWatchProgress(
                 WatchHistoryEntry(
@@ -591,10 +599,57 @@ class PlayerViewModel(
                     durationMs = durationMs.coerceAtLeast(0L),
                     updatedAtMillis = safeUpdatedAt,
                     providerId = state.provider.id,
-                    episodeUrl = finalEpisodeUrl
+                    episodeUrl = finalEpisodeUrl,
+                    genres = cachedGenres
                 )
             )
+            // Detect finishing (>= 88%) the final available episode to offer marking anime as Completed
+            if (isCurrentEpisode &&
+                durationMs >= 60_000L &&
+                positionMs.toFloat() / durationMs.toFloat() >= 0.88f &&
+                !state.hasNextEpisode &&
+                state.episodes.isNotEmpty() &&
+                !state.showCompleteAnimePrompt &&
+                !state.isAnimeMarkedCompleted &&
+                dismissedCompletePromptForSlug != "${state.provider.id}:${state.slug}"
+            ) {
+                val highestEp = state.episodes.maxOfOrNull { it.number } ?: episodeNumber
+                if (episodeNumber >= highestEp) {
+                    val alreadyCompleted = repository.favorites?.firstOrNull()?.any { fav ->
+                        fav.providerId == state.provider.id &&
+                            fav.animeSlug == state.slug &&
+                            fav.watchStatus == WatchStatus.COMPLETED
+                    } == true
+                    if (alreadyCompleted) {
+                        _uiState.update { it.copy(isAnimeMarkedCompleted = true) }
+                    } else {
+                        _uiState.update { it.copy(showCompleteAnimePrompt = true) }
+                    }
+                }
+            }
         }
+    }
+
+    fun confirmMarkAnimeCompleted() {
+        val state = _uiState.value
+        dismissedCompletePromptForSlug = "${state.provider.id}:${state.slug}"
+        _uiState.update { it.copy(showCompleteAnimePrompt = false, isAnimeMarkedCompleted = true) }
+        viewModelScope.launch {
+            repository.markAnimeCompleted(
+                slug = state.slug,
+                provider = state.provider,
+                title = state.animeTitle,
+                coverUrl = state.coverUrl,
+                totalEpisodes = state.episodes.size,
+                genres = repository.getCachedGenresForAnime(state.slug, state.provider)
+            )
+        }
+    }
+
+    fun dismissCompleteAnimePrompt() {
+        val state = _uiState.value
+        dismissedCompletePromptForSlug = "${state.provider.id}:${state.slug}"
+        _uiState.update { it.copy(showCompleteAnimePrompt = false) }
     }
 
     private fun mapFriendlyError(err: Throwable): String {

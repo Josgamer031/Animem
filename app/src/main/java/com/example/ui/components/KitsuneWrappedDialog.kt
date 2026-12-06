@@ -1,7 +1,10 @@
 package com.example.ui.components
 
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -22,17 +25,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -46,11 +49,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,18 +99,31 @@ import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.example.model.AnimeProvider
 import com.example.model.ProfileWatchStats
+import com.example.model.TopGenreStat
 import com.example.model.TopWatchedAnime
 import com.example.model.UserProfile
+import com.example.model.WrappedPeriod
 import com.example.model.formatWatchDuration
 import kotlinx.coroutines.launch
 
-private const val WRAPPED_SLIDE_COUNT = 5
+private const val WRAPPED_SLIDE_COUNT = 6
 private const val SLIDE_AUTO_DURATION_MS = 6500
+
+private fun slideForPage(page: Int): WrappedExportSlide = when (page) {
+    0 -> WrappedExportSlide.TIME_TOTAL
+    1 -> WrappedExportSlide.TOP_ONE
+    2 -> WrappedExportSlide.TOP_FIVE
+    3 -> WrappedExportSlide.TOP_GENRES
+    4 -> WrappedExportSlide.OTAKU_DNA
+    else -> WrappedExportSlide.FULL_POSTER
+}
 
 @Composable
 fun KitsuneWrappedDialog(
     profile: UserProfile,
     stats: ProfileWatchStats,
+    selectedPeriod: WrappedPeriod = stats.period,
+    onSelectPeriod: ((WrappedPeriod) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -116,12 +134,20 @@ fun KitsuneWrappedDialog(
     var isAutoPlaying by remember { mutableStateOf(true) }
     var isExporting by remember { mutableStateOf(false) }
 
+    val hostSafePadding = WindowInsets.safeDrawing.asPaddingValues()
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val hostTopInset = hostSafePadding.calculateTopPadding()
+    val hostBottomInset = hostSafePadding.calculateBottomPadding()
+    val hostStartInset = hostSafePadding.calculateLeftPadding(layoutDirection)
+    val hostEndInset = hostSafePadding.calculateRightPadding(layoutDirection)
+
     val progressAnim = remember { Animatable(0f) }
 
-    LaunchedEffect(pagerState.currentPage, isAutoPlaying) {
+    LaunchedEffect(pagerState.settledPage, isAutoPlaying) {
         progressAnim.snapTo(0f)
-        if (!isAutoPlaying || pagerState.currentPage == WRAPPED_SLIDE_COUNT - 1) {
-            if (pagerState.currentPage == WRAPPED_SLIDE_COUNT - 1) {
+        val activePage = pagerState.settledPage
+        if (!isAutoPlaying || activePage == WRAPPED_SLIDE_COUNT - 1) {
+            if (activePage == WRAPPED_SLIDE_COUNT - 1) {
                 progressAnim.snapTo(1f)
             }
             return@LaunchedEffect
@@ -130,13 +156,22 @@ fun KitsuneWrappedDialog(
             targetValue = 1f,
             animationSpec = tween(durationMillis = SLIDE_AUTO_DURATION_MS, easing = LinearEasing)
         )
-        if (isAutoPlaying && pagerState.currentPage < WRAPPED_SLIDE_COUNT - 1) {
-            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+        if (isAutoPlaying && !pagerState.isScrollInProgress && pagerState.settledPage == activePage && activePage < WRAPPED_SLIDE_COUNT - 1) {
+            // Run in outer coroutine scope so crossing the 50% scroll threshold never cancels the animation mid-slide
+            scope.launch {
+                pagerState.animateScrollToPage(
+                    page = activePage + 1,
+                    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                )
+            }
         }
     }
 
+    var isSavingGallery by remember { mutableStateOf(false) }
+
     val triggerShare: () -> Unit = {
-        if (!isExporting) {
+        if (!isExporting && !isSavingGallery) {
+            val activeSlide = slideForPage(pagerState.settledPage)
             scope.launch {
                 isExporting = true
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -144,14 +179,15 @@ fun KitsuneWrappedDialog(
                     context = context,
                     profile = profile,
                     stats = stats,
-                    palette = selectedPalette
+                    palette = selectedPalette,
+                    slide = activeSlide
                 )
                 isExporting = false
                 result.onSuccess { outcome ->
                     if (outcome == WrappedShareOutcome.SAVED_TO_GALLERY) {
                         Toast.makeText(
                             context,
-                            "Póster guardado en Galería (Pictures/KitsuneStream).",
+                            "Guardado en Galería (Pictures/KitsuneStream).",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -167,6 +203,38 @@ fun KitsuneWrappedDialog(
         }
     }
 
+    val triggerSaveToGallery: () -> Unit = {
+        if (!isExporting && !isSavingGallery) {
+            val activeSlide = slideForPage(pagerState.settledPage)
+            scope.launch {
+                isSavingGallery = true
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val result = WrappedPosterExporter.saveWrappedPosterToGallery(
+                    context = context,
+                    profile = profile,
+                    stats = stats,
+                    palette = selectedPalette,
+                    slide = activeSlide
+                )
+                isSavingGallery = false
+                result.onSuccess {
+                    Toast.makeText(
+                        context,
+                        "Imagen guardada en Galería (Pictures/KitsuneStream).",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                result.onFailure {
+                    Toast.makeText(
+                        context,
+                        "No se pudo guardar la imagen en la galería.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -174,17 +242,42 @@ fun KitsuneWrappedDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        // Ensure the underlying Android Dialog Window truly expands edge-to-edge on all devices/orientations
+        // Ensure the underlying Android Dialog Window truly covers (0,0) edge-to-edge including display cutouts
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect {
             dialogWindow?.let { window ->
+                window.setGravity(Gravity.TOP or Gravity.START)
                 window.setLayout(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
                 window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
                 window.setDimAmount(0f)
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                @Suppress("DEPRECATION")
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                window.decorView.setPadding(0, 0, 0, 0)
                 WindowCompat.setDecorFitsSystemWindows(window, false)
+                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                insetsController.isAppearanceLightStatusBars = false
+                insetsController.isAppearanceLightNavigationBars = false
             }
         }
 
@@ -234,12 +327,21 @@ fun KitsuneWrappedDialog(
                 }
             }
 
+            val dialogSafePadding = WindowInsets.safeDrawing.asPaddingValues()
+            val topInset = maxOf(dialogSafePadding.calculateTopPadding(), hostTopInset)
+            val bottomInset = maxOf(dialogSafePadding.calculateBottomPadding(), hostBottomInset)
+            val startInset = maxOf(dialogSafePadding.calculateLeftPadding(layoutDirection), hostStartInset)
+            val endInset = maxOf(dialogSafePadding.calculateRightPadding(layoutDirection), hostEndInset)
+
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .displayCutoutPadding()
+                    .padding(
+                        start = startInset,
+                        top = topInset,
+                        end = endInset,
+                        bottom = bottomInset
+                    )
             ) {
                 val isWideOrLandscape = maxWidth >= 600.dp || (maxWidth > maxHeight && maxWidth >= 480.dp)
                 val isShortHeight = maxHeight < 520.dp
@@ -268,9 +370,10 @@ fun KitsuneWrappedDialog(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         repeat(WRAPPED_SLIDE_COUNT) { idx ->
+                            val activePage = pagerState.settledPage
                             val fraction = when {
-                                idx < pagerState.currentPage -> 1f
-                                idx == pagerState.currentPage -> progressAnim.value
+                                idx < activePage -> 1f
+                                idx == activePage -> progressAnim.value
                                 else -> 0f
                             }
                             Box(
@@ -356,6 +459,45 @@ fun KitsuneWrappedDialog(
                         }
                     }
 
+                    // Compact live period selector pills (7 días · Este mes · Todo)
+                    if (onSelectPeriod != null) {
+                        Row(
+                            modifier = Modifier
+                                .widthIn(max = contentMaxWidth)
+                                .fillMaxWidth()
+                                .padding(horizontal = chromeHorizontalPadding, vertical = if (isShortHeight) 2.dp else 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            WrappedPeriod.entries.forEach { period ->
+                                val selected = period == selectedPeriod
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) primary.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.12f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) Color.White.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.2f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectPeriod(period)
+                                        }
+                                        .testTag("wrapped_period_${period.id}")
+                                ) {
+                                    Text(
+                                        text = period.shortLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Interactive story pager (tap left/right edges to step slides, swipe horizontally)
                     Box(
                         modifier = Modifier
@@ -365,12 +507,19 @@ fun KitsuneWrappedDialog(
                             .pointerInput(pagerState) {
                                 detectTapGestures { offset ->
                                     val width = size.width.toFloat().coerceAtLeast(1f)
-                                    if (pagerState.currentPage == WRAPPED_SLIDE_COUNT - 1) return@detectTapGestures
+                                    val current = pagerState.targetPage
+                                    if (current == WRAPPED_SLIDE_COUNT - 1) return@detectTapGestures
                                     scope.launch {
-                                        if (offset.x < width * 0.25f && pagerState.currentPage > 0) {
-                                            pagerState.animateScrollToPage(pagerState.currentPage - 1)
-                                        } else if (offset.x > width * 0.75f && pagerState.currentPage < WRAPPED_SLIDE_COUNT - 1) {
-                                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                                        if (offset.x < width * 0.25f && current > 0) {
+                                            pagerState.animateScrollToPage(
+                                                page = current - 1,
+                                                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                                            )
+                                        } else if (offset.x > width * 0.75f && current < WRAPPED_SLIDE_COUNT - 1) {
+                                            pagerState.animateScrollToPage(
+                                                page = current + 1,
+                                                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                                            )
                                         }
                                     }
                                 }
@@ -384,7 +533,8 @@ fun KitsuneWrappedDialog(
                                 0 -> WrappedTimeSlide(profile, stats, primary, secondary, glow)
                                 1 -> WrappedTopOneSlide(stats, primary, secondary)
                                 2 -> WrappedTopFiveSlide(stats, primary, secondary, glow)
-                                3 -> WrappedAudioAndHabitSlide(stats, primary, secondary, glow)
+                                3 -> WrappedTopGenresSlide(stats, primary, secondary, glow)
+                                4 -> WrappedAudioAndHabitSlide(stats, primary, secondary, glow)
                                 else -> WrappedSharePosterSlide(
                                     profile = profile,
                                     stats = stats,
@@ -407,7 +557,7 @@ fun KitsuneWrappedDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val hasNext = pagerState.currentPage < WRAPPED_SLIDE_COUNT - 1
+                        val hasNext = pagerState.settledPage < WRAPPED_SLIDE_COUNT - 1
                         if (hasNext) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -417,15 +567,19 @@ fun KitsuneWrappedDialog(
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable {
+                                        val next = (pagerState.targetPage + 1).coerceAtMost(WRAPPED_SLIDE_COUNT - 1)
                                         scope.launch {
-                                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                                            pagerState.animateScrollToPage(
+                                                page = next,
+                                                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                                            )
                                         }
                                     }
                                     .testTag("wrapped_next_slide")
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = if (isNarrowWidth) 14.dp else 18.dp)
+                                    modifier = Modifier.padding(horizontal = if (isNarrowWidth) 12.dp else 16.dp)
                                 ) {
                                     Text(
                                         text = "Siguiente",
@@ -438,15 +592,44 @@ fun KitsuneWrappedDialog(
                             }
                         }
 
+                        // Direct "Save to Gallery" button for the active slide / full poster
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = !isExporting && !isSavingGallery, onClick = triggerSaveToGallery)
+                                .testTag("wrapped_save_gallery_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isSavingGallery) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = "Guardar en galería",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         Button(
                             onClick = triggerShare,
-                            enabled = !isExporting,
+                            enabled = !isExporting && !isSavingGallery,
                             shape = CutCornerShape(topStart = 14.dp, topEnd = 6.dp, bottomEnd = 14.dp, bottomStart = 6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = primary,
                                 contentColor = Color.White
                             ),
-                            contentPadding = PaddingValues(horizontal = if (isNarrowWidth) 12.dp else 18.dp, vertical = 10.dp),
+                            contentPadding = PaddingValues(horizontal = if (isNarrowWidth) 10.dp else 16.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -458,9 +641,9 @@ fun KitsuneWrappedDialog(
                                     color = Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isNarrowWidth && hasNext) "Generando…" else "Generando póster…",
+                                    text = "Generando…",
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -471,9 +654,13 @@ fun KitsuneWrappedDialog(
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isNarrowWidth && hasNext) "Compartir" else "Compartir mi Wrapped",
+                                    text = when {
+                                        !hasNext -> "Compartir Wrapped"
+                                        isNarrowWidth -> "Compartir"
+                                        else -> "Compartir tarjeta"
+                                    },
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1108,6 +1295,239 @@ private fun TopFiveAnimeRow(
 }
 
 @Composable
+private fun WrappedTopGenresSlide(
+    stats: ProfileWatchStats,
+    primary: Color,
+    secondary: Color,
+    glow: Color
+) {
+    val topGenre = stats.topGenre
+    val maxCount = (stats.topGenres.maxOfOrNull { it.episodesCount } ?: 1).coerceAtLeast(1)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isTwoColumn = maxWidth >= 560.dp && maxWidth > maxHeight
+        val isCompactWidth = maxWidth < 360.dp
+        val isCompactHeight = maxHeight < 500.dp
+        val horizontalPad = if (isCompactWidth) 16.dp else 24.dp
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = horizontalPad, vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (stats.topGenres.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "TUS GÉNEROS FAVORITOS",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 2.sp,
+                        color = glow
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.White.copy(alpha = 0.09f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Todavía estamos reuniendo los géneros de tu historial en este periodo. Reproduce un episodio o abre el detalle de tus animes para calcularlos.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(22.dp)
+                        )
+                    }
+                }
+            } else if (isTwoColumn) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(0.95f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "TUS GÉNEROS FAVORITOS",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 2.sp,
+                            color = glow
+                        )
+                        if (topGenre != null) {
+                            TopGenreHeroCard(topGenre, primary, secondary, glow, compact = true)
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1.05f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        stats.topGenres.forEachIndexed { idx, genre ->
+                            TopGenreBarRow(idx + 1, genre, maxCount, primary, secondary, glow, compact = true)
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "TUS GÉNEROS FAVORITOS",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 2.sp,
+                        color = glow
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (topGenre != null) {
+                        TopGenreHeroCard(topGenre, primary, secondary, glow, compact = isCompactHeight)
+                        Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 16.dp))
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 7.dp else 10.dp)) {
+                        stats.topGenres.forEachIndexed { idx, genre ->
+                            TopGenreBarRow(
+                                rank = idx + 1,
+                                genre = genre,
+                                maxCount = maxCount,
+                                primary = primary,
+                                secondary = secondary,
+                                glow = glow,
+                                compact = isCompactHeight || isCompactWidth
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopGenreHeroCard(
+    topGenre: TopGenreStat,
+    primary: Color,
+    secondary: Color,
+    glow: Color,
+    compact: Boolean
+) {
+    Surface(
+        shape = CutCornerShape(topStart = 18.dp, bottomEnd = 18.dp, topEnd = 6.dp, bottomStart = 6.dp),
+        color = Color.White.copy(alpha = 0.13f),
+        border = BorderStroke(1.5.dp, Brush.horizontalGradient(listOf(primary, secondary))),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(if (compact) 14.dp else 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Style,
+                contentDescription = null,
+                tint = glow,
+                modifier = Modifier.size(if (compact) 22.dp else 28.dp)
+            )
+            Text(
+                text = "GÉNERO #1",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp,
+                color = secondary
+            )
+            Text(
+                text = topGenre.name,
+                style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Black,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${topGenre.percent}% de tu historial · ${topGenre.episodesCount} eps",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.82f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopGenreBarRow(
+    rank: Int,
+    genre: TopGenreStat,
+    maxCount: Int,
+    primary: Color,
+    secondary: Color,
+    glow: Color,
+    compact: Boolean
+) {
+    val accent = when (rank) {
+        1 -> primary
+        2 -> secondary
+        3 -> glow
+        else -> Color.White.copy(alpha = 0.72f)
+    }
+    val ratio = (genre.episodesCount.toFloat() / maxCount.toFloat()).coerceIn(0.12f, 1f)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = if (rank == 1) 0.14f else 0.08f),
+        border = BorderStroke(1.dp, if (rank == 1) primary.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (compact) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "#$rank  ${genre.name}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${genre.percent}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Black,
+                    color = accent
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.15f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(ratio)
+                        .background(accent)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun WrappedAudioAndHabitSlide(
     stats: ProfileWatchStats,
     primary: Color,
@@ -1637,11 +2057,14 @@ private fun WrappedPosterPreviewCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(if (compact) 8.dp else 10.dp)) {
+                    val genreChip = stats.topGenre?.let { " · Top: ${it.name}" }.orEmpty()
                     Text(
-                        text = "Sub ${stats.subPercent}% · Latino ${stats.dubPercent}%",
+                        text = "Sub ${stats.subPercent}% · Latino ${stats.dubPercent}%$genreChip",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White.copy(alpha = 0.85f)
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = stats.otakuRankTitle,
@@ -1655,7 +2078,7 @@ private fun WrappedPosterPreviewCard(
             }
 
             Text(
-                text = "KITSUNESTREAM · ${WrappedPosterExporter.currentPeriodStamp().uppercase()}",
+                text = "KITSUNESTREAM · ${stats.period.posterLabel}",
                 fontSize = 9.sp,
                 letterSpacing = 1.2.sp,
                 fontWeight = FontWeight.Bold,

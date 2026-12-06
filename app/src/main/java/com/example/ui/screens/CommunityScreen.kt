@@ -144,6 +144,7 @@ fun CommunityScreen(
 ) {
     val feedState by viewModel.feedState.collectAsStateWithLifecycle()
     val shortsState by viewModel.shortsState.collectAsStateWithLifecycle()
+    var activeCreator by remember { mutableStateOf<com.example.ui.components.CreatorProfileTarget?>(null) }
     val shortsFilter by viewModel.shortsFilter.collectAsStateWithLifecycle()
     val commentsByShort by viewModel.commentsByShort.collectAsStateWithLifecycle()
     val loadingCommentsShortIds by viewModel.loadingCommentsShortIds.collectAsStateWithLifecycle()
@@ -170,6 +171,22 @@ fun CommunityScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    var ownSelectedFrame by remember(currentUser?.uid) {
+        mutableStateOf(
+            com.example.ui.components.CreatorFramePrefs.getSelectedFrame(context, currentUser?.uid)
+        )
+    }
+    val allShortsList = (shortsState as? com.example.ui.viewmodel.ShortsFeedState.Ready)?.shorts.orEmpty()
+    val allPostsList = (feedState as? CommunityFeedState.Ready)?.posts.orEmpty()
+    val creatorFrameMap = remember(allShortsList, allPostsList, currentUser?.uid, ownSelectedFrame) {
+        com.example.ui.components.computeCreatorFrameMap(
+            allShorts = allShortsList,
+            allPosts = allPostsList,
+            ownUserId = currentUser?.uid,
+            ownSelectedFrame = ownSelectedFrame
+        )
+    }
 
     var composerExpanded by rememberSaveable { mutableStateOf(true) }
     var composerTopic by remember { mutableStateOf(CommunityTopic.RECOMMENDATION) }
@@ -541,6 +558,8 @@ fun CommunityScreen(
                     onDeleteComment = viewModel::deleteShortComment,
                     onOpenAnimeDetail = onOpenAnimeDetail,
                     onPlayEpisode = onPlayEpisode,
+                    onOpenCreator = { activeCreator = it },
+                    creatorFrames = creatorFrameMap,
                     modifier = Modifier.fillMaxSize()
                 )
             } else when (val state = feedState) {
@@ -867,6 +886,17 @@ fun CommunityScreen(
                                         onOpenAnime = { slug, providerId ->
                                             onOpenAnimeDetail(slug, providerId)
                                         },
+                                        onOpenCreator = {
+                                            activeCreator = com.example.ui.components.CreatorProfileTarget(
+                                                userId = post.userId,
+                                                authorName = post.authorName,
+                                                authorAvatarKey = post.authorAvatarKey,
+                                                authorAvatarUrl = post.authorAvatarUrl
+                                            )
+                                        },
+                                        creatorFrame = creatorFrameMap[
+                                            com.example.ui.components.resolveCreatorKey(post.userId, post.authorName)
+                                        ] ?: com.example.ui.components.CreatorFrameTier.STARTER,
                                         modifier = Modifier.animateItem()
                                     )
                                 }
@@ -876,6 +906,36 @@ fun CommunityScreen(
                 }
             }
         }
+    }
+
+    activeCreator?.let { target ->
+        val isOwnCreatorProfile = !currentUser?.uid.isNullOrBlank() && target.userId == currentUser?.uid
+        com.example.ui.components.CreatorProfileSheet(
+            creator = target,
+            allShorts = allShortsList,
+            allPosts = allPostsList,
+            onDismiss = { activeCreator = null },
+            onOpenAnimeDetail = { slug, providerId ->
+                activeCreator = null
+                onOpenAnimeDetail(slug, providerId)
+            },
+            onPlayEpisode = { slug, ep, title, coverUrl, providerId, epUrl ->
+                activeCreator = null
+                onPlayEpisode(slug, ep, title, coverUrl, providerId, epUrl)
+            },
+            isOwnProfile = isOwnCreatorProfile,
+            selectedFrameOverride = if (isOwnCreatorProfile) ownSelectedFrame else null,
+            onSelectFrame = if (isOwnCreatorProfile) {
+                { newFrame ->
+                    ownSelectedFrame = newFrame
+                    com.example.ui.components.CreatorFramePrefs.setSelectedFrame(
+                        context = context,
+                        userId = currentUser?.uid,
+                        frame = newFrame
+                    )
+                }
+            } else null
+        )
     }
 }
 
@@ -1230,6 +1290,8 @@ private fun CommunityPostCard(
     onSendReply: (String, Boolean, () -> Unit) -> Unit,
     onDeleteReply: (String) -> Unit,
     onOpenAnime: (slug: String, providerId: String) -> Unit,
+    onOpenCreator: () -> Unit = {},
+    creatorFrame: com.example.ui.components.CreatorFrameTier = com.example.ui.components.CreatorFrameTier.STARTER,
     modifier: Modifier = Modifier
 ) {
     val isLiked = currentUserId.isNotBlank() && currentUserId in post.likedUserIds
@@ -1270,20 +1332,25 @@ private fun CommunityPostCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenCreator)
+                        .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AuthorAvatar(
+                    com.example.ui.components.CreatorFramedAvatar(
                         avatarUrl = post.authorAvatarUrl,
                         avatarKey = post.authorAvatarKey,
                         authorName = post.authorName,
-                        sizeDp = 40
+                        frame = creatorFrame,
+                        avatarSize = 38.dp
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = post.authorName.ifBlank { "Otaku" },
@@ -1294,6 +1361,12 @@ private fun CommunityPostCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
+                            if (creatorFrame != com.example.ui.components.CreatorFrameTier.STARTER) {
+                                com.example.ui.components.CreatorTierPill(
+                                    tier = creatorFrame,
+                                    compact = true
+                                )
+                            }
                             Surface(
                                 color = topicColor.copy(alpha = 0.16f),
                                 shape = RoundedCornerShape(6.dp)

@@ -171,7 +171,8 @@ data class WatchHistoryEntry(
     val updatedAtMillis: Long = System.currentTimeMillis(),
     val providerId: String = AnimeProvider.JKANIME.id,
     val episodeUrl: String = "",
-    val profileId: String = "default"
+    val profileId: String = "default",
+    val genres: List<String> = emptyList()
 )
 
 @Serializable
@@ -239,7 +240,8 @@ data class FavoriteAnime(
     val providerId: String = AnimeProvider.JKANIME.id,
     val profileId: String = "default",
     val addedAtMillis: Long = System.currentTimeMillis(),
-    val watchStatus: WatchStatus = WatchStatus.WATCHING
+    val watchStatus: WatchStatus = WatchStatus.WATCHING,
+    val genres: List<String> = emptyList()
 )
 
 data class TopWatchedAnime(
@@ -250,6 +252,23 @@ data class TopWatchedAnime(
     val episodesWatched: Int,
     val watchTimeMs: Long,
     val highestEpisode: Int
+)
+
+enum class WrappedPeriod(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val posterLabel: String
+) {
+    LAST_7_DAYS("7d", "Últimos 7 días", "7 días", "ÚLTIMOS 7 DÍAS"),
+    THIS_MONTH("month", "Este mes", "Este mes", "ESTE MES"),
+    ALL_TIME("all", "Todo el historial", "Todo", "TODO EL HISTORIAL")
+}
+
+data class TopGenreStat(
+    val name: String,
+    val episodesCount: Int,
+    val percent: Int
 )
 
 data class ProfileWatchStats(
@@ -263,6 +282,8 @@ data class ProfileWatchStats(
     val jkanimeEpisodesCount: Int = 0,
     val latanimeEpisodesCount: Int = 0,
     val topAnimes: List<TopWatchedAnime> = emptyList(),
+    val topGenres: List<TopGenreStat> = emptyList(),
+    val period: WrappedPeriod = WrappedPeriod.ALL_TIME,
     val activeDaysCount: Int = 0,
     val longestStreakDays: Int = 0,
     val favoriteHourRangeLabel: String = "Sin horario fijo",
@@ -290,13 +311,39 @@ data class ProfileWatchStats(
 
     val topAnime: TopWatchedAnime?
         get() = topAnimes.firstOrNull()
+
+    val topGenre: TopGenreStat?
+        get() = topGenres.firstOrNull()
 }
 
 fun computeProfileWatchStats(
     history: List<WatchHistoryEntry>,
-    favorites: List<FavoriteAnime>
+    favorites: List<FavoriteAnime>,
+    period: WrappedPeriod = WrappedPeriod.ALL_TIME,
+    extraGenresByKey: Map<String, List<String>> = emptyMap(),
+    nowMillis: Long = System.currentTimeMillis()
 ): ProfileWatchStats {
-    val distinctEpisodes = history.distinctBy { "${it.providerId}:${it.animeSlug}:${it.episodeNumber}" }
+    val filteredHistory = when (period) {
+        WrappedPeriod.ALL_TIME -> history
+        WrappedPeriod.LAST_7_DAYS -> {
+            val cutoff = nowMillis - 7L * 86_400_000L
+            history.filter { it.updatedAtMillis >= cutoff }
+        }
+        WrappedPeriod.THIS_MONTH -> {
+            val monthCal = java.util.Calendar.getInstance().apply {
+                timeInMillis = nowMillis
+                set(java.util.Calendar.DAY_OF_MONTH, 1)
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val cutoff = monthCal.timeInMillis
+            history.filter { it.updatedAtMillis >= cutoff }
+        }
+    }
+
+    val distinctEpisodes = filteredHistory.distinctBy { "${it.providerId}:${it.animeSlug}:${it.episodeNumber}" }
     val uniqueAnimes = distinctEpisodes.distinctBy { "${it.providerId}:${it.animeSlug}" }.size
 
     fun entryWatchedMs(entry: WatchHistoryEntry): Long = when {
@@ -309,6 +356,43 @@ fun computeProfileWatchStats(
     val jkCount = distinctEpisodes.count { it.providerId == AnimeProvider.JKANIME.id }
     val latCount = distinctEpisodes.count { it.providerId == AnimeProvider.LATANIME.id }
     val completedCount = favorites.count { it.watchStatus == WatchStatus.COMPLETED }
+
+    // Aggregate top favorite genres weighted by watched episodes in the selected period
+    val favoriteGenresByKey = favorites
+        .filter { it.genres.isNotEmpty() }
+        .associate { "${it.providerId}:${it.animeSlug}" to it.genres }
+    val genreCounts = linkedMapOf<String, Int>()
+    val genreCanonicalLabel = linkedMapOf<String, String>()
+    distinctEpisodes.forEach { entry ->
+        val key = "${entry.providerId}:${entry.animeSlug}"
+        val rawGenres = when {
+            entry.genres.isNotEmpty() -> entry.genres
+            !favoriteGenresByKey[key].isNullOrEmpty() -> favoriteGenresByKey[key].orEmpty()
+            !extraGenresByKey[key].isNullOrEmpty() -> extraGenresByKey[key].orEmpty()
+            else -> emptyList()
+        }
+        rawGenres
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .forEach { genre ->
+                val norm = genre.lowercase()
+                genreCanonicalLabel.putIfAbsent(norm, genre)
+                genreCounts[norm] = (genreCounts[norm] ?: 0) + 1
+            }
+    }
+    val totalGenreHits = genreCounts.values.sum().coerceAtLeast(1)
+    val topGenres = genreCounts.entries
+        .sortedByDescending { it.value }
+        .take(5)
+        .map { (norm, count) ->
+            val pct = ((count * 100f) / totalGenreHits.toFloat()).toInt().coerceIn(1, 100)
+            TopGenreStat(
+                name = genreCanonicalLabel[norm] ?: norm,
+                episodesCount = count,
+                percent = pct
+            )
+        }
 
     // Top 5 most-watched animes grouped by provider + slug
     val topAnimes = distinctEpisodes
@@ -338,7 +422,7 @@ fun computeProfileWatchStats(
         .take(5)
 
     // Calendar days, streak, peak hour range, and favorite weekday from real history timestamps
-    val validTimestamps = history.map { it.updatedAtMillis }.filter { it > 0L }
+    val validTimestamps = filteredHistory.map { it.updatedAtMillis }.filter { it > 0L }
     val cal = java.util.Calendar.getInstance()
     val dayKeys = sortedSetOf<Long>()
     val hourBuckets = IntArray(4) // 0: madrugada, 1: mañana, 2: tarde, 3: noche
@@ -460,6 +544,8 @@ fun computeProfileWatchStats(
         jkanimeEpisodesCount = jkCount,
         latanimeEpisodesCount = latCount,
         topAnimes = topAnimes,
+        topGenres = topGenres,
+        period = period,
         activeDaysCount = dayKeys.size,
         longestStreakDays = longestStreak,
         favoriteHourRangeLabel = favoriteHourLabel,
