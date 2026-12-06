@@ -1,15 +1,21 @@
 package com.example.ui.components
 
 import android.content.Context
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -23,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.Eco
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Verified
@@ -32,8 +40,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -44,6 +54,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -58,15 +69,37 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Tiered decorative profile frames earned by community creators based on their
- * uploaded Shorts, Posts, and total Likes. Higher tiers feature subtle animated
- * Canvas rings, glows, and anime-inspired geometric accents.
+ * Reusable spring press-scale feedback modifier for fluid tactile interactions.
+ */
+fun Modifier.springPressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.96f
+): Modifier = composed {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "spring_press_scale"
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * 8 high-craft anime-inspired profile frames unlocked automatically by creator
+ * activity (uploaded Shorts, Community Posts, and received Likes).
  */
 enum class CreatorFrameTier(
     val id: String,
     val title: String,
     val badgeLabel: String,
     val subtitle: String,
+    val rarityLabel: String,
     val minContributions: Int,
     val minLikes: Int,
     val primaryColor: Color,
@@ -80,12 +113,13 @@ enum class CreatorFrameTier(
         id = "starter",
         title = "Iniciado",
         badgeLabel = "INICIADO",
-        subtitle = "Marco base de la comunidad",
+        subtitle = "Marco base de comunidad",
+        rarityLabel = "Común",
         minContributions = 0,
         minLikes = 0,
         primaryColor = Color(0xFF7DD3FC),
         secondaryColor = Color(0xFF38BDF8),
-        tertiaryColor = Color(0xFFBAE6FD),
+        tertiaryColor = Color(0xFFE0F2FE),
         glowColor = Color(0xFF38BDF8),
         icon = Icons.Rounded.Verified,
         isAnimated = false
@@ -94,23 +128,40 @@ enum class CreatorFrameTier(
         id = "sakura_spark",
         title = "Brisa Sakura",
         badgeLabel = "SAKURA",
-        subtitle = "1 aporte (short o post)",
+        subtitle = "1 aporte o 1 me gusta",
+        rarityLabel = "Especial",
         minContributions = 1,
         minLikes = 1,
         primaryColor = Color(0xFFFF6B9E),
-        secondaryColor = Color(0xFFFFC1D9),
+        secondaryColor = Color(0xFFFFC8DD),
         tertiaryColor = Color(0xFFFF3D7F),
         glowColor = Color(0xFFFF6B9E),
         icon = Icons.Rounded.AutoAwesome,
+        isAnimated = true
+    ),
+    EMERALD_SPIRIT(
+        id = "emerald_spirit",
+        title = "Espíritu Jade",
+        badgeLabel = "JADE",
+        subtitle = "2 aportes o 3 me gusta",
+        rarityLabel = "Especial",
+        minContributions = 2,
+        minLikes = 3,
+        primaryColor = Color(0xFF10B981),
+        secondaryColor = Color(0xFF6EE7B7),
+        tertiaryColor = Color(0xFF06B6D4),
+        glowColor = Color(0xFF10B981),
+        icon = Icons.Rounded.Eco,
         isAnimated = true
     ),
     NEON_CYBER(
         id = "neon_cyber",
         title = "Pulso Neón",
         badgeLabel = "CYBER",
-        subtitle = "3 aportes o 5 me gusta",
+        subtitle = "3 aportes o 6 me gusta",
+        rarityLabel = "Raro",
         minContributions = 3,
-        minLikes = 5,
+        minLikes = 6,
         primaryColor = Color(0xFF00F0FF),
         secondaryColor = Color(0xFFFF2E93),
         tertiaryColor = Color(0xFF7C3AED),
@@ -118,13 +169,29 @@ enum class CreatorFrameTier(
         icon = Icons.Rounded.Bolt,
         isAnimated = true
     ),
+    CRIMSON_KATANA(
+        id = "crimson_katana",
+        title = "Filo Carmesí",
+        badgeLabel = "KATANA",
+        subtitle = "5 aportes o 12 me gusta",
+        rarityLabel = "Épico",
+        minContributions = 5,
+        minLikes = 12,
+        primaryColor = Color(0xFFFF3B5C),
+        secondaryColor = Color(0xFFF8FAFC),
+        tertiaryColor = Color(0xFF991B1B),
+        glowColor = Color(0xFFFF2A5F),
+        icon = Icons.Rounded.FlashOn,
+        isAnimated = true
+    ),
     SOLAR_SHONEN(
         id = "solar_shonen",
         title = "Aura Shōnen",
         badgeLabel = "SHŌNEN",
-        subtitle = "5 aportes o 15 me gusta",
-        minContributions = 5,
-        minLikes = 15,
+        subtitle = "7 aportes o 20 me gusta",
+        rarityLabel = "Épico",
+        minContributions = 7,
+        minLikes = 20,
         primaryColor = Color(0xFFFFD166),
         secondaryColor = Color(0xFFFF7B00),
         tertiaryColor = Color(0xFFFF3B30),
@@ -136,9 +203,10 @@ enum class CreatorFrameTier(
         id = "astral_void",
         title = "Eclipse Astral",
         badgeLabel = "ASTRAL",
-        subtitle = "10 aportes o 35 me gusta",
-        minContributions = 10,
-        minLikes = 35,
+        subtitle = "12 aportes o 40 me gusta",
+        rarityLabel = "Mítico",
+        minContributions = 12,
+        minLikes = 40,
         primaryColor = Color(0xFFC084FC),
         secondaryColor = Color(0xFF6366F1),
         tertiaryColor = Color(0xFFE0F2FE),
@@ -150,9 +218,10 @@ enum class CreatorFrameTier(
         id = "kitsune_legend",
         title = "Leyenda Kitsune",
         badgeLabel = "KITSUNE",
-        subtitle = "15 aportes o 75 me gusta",
-        minContributions = 15,
-        minLikes = 75,
+        subtitle = "18 aportes o 80 me gusta",
+        rarityLabel = "Legendario",
+        minContributions = 18,
+        minLikes = 80,
         primaryColor = Color(0xFFFF2A5F),
         secondaryColor = Color(0xFFFFD700),
         tertiaryColor = Color(0xFF00F5D4),
@@ -229,11 +298,11 @@ fun computeCreatorProgress(
     val remLikes = (next.minLikes - likes).coerceAtLeast(0)
     val goalText = when {
         remContrib > 0 && remLikes > 0 ->
-            "Te faltan $remContrib aporte${if (remContrib == 1) "" else "s"} o $remLikes me gusta para ${next.title}"
+            "Faltan $remContrib aporte${if (remContrib == 1) "" else "s"} o $remLikes me gusta para ${next.title}"
         remContrib > 0 ->
-            "Te faltan $remContrib aporte${if (remContrib == 1) "" else "s"} para ${next.title}"
+            "Faltan $remContrib aporte${if (remContrib == 1) "" else "s"} para ${next.title}"
         else ->
-            "Te faltan $remLikes me gusta para ${next.title}"
+            "Faltan $remLikes me gusta para ${next.title}"
     }
 
     return CreatorProgress(
@@ -290,12 +359,13 @@ fun computeCreatorFrameMap(
 }
 
 /**
- * Lightweight local preference store for the signed-in creator's equipped frame override.
- * Storing null represents "Automático" (always show the highest unlocked frame).
+ * Local preference store for the signed-in creator's equipped frame override
+ * and optional creator bio/tagline.
  */
 object CreatorFramePrefs {
     private const val PREFS_NAME = "kitsune_creator_frames"
     private const val KEY_PREFIX = "equipped_frame_"
+    private const val BIO_PREFIX = "creator_bio_"
 
     fun getSelectedFrame(context: Context, userId: String?): CreatorFrameTier? {
         val cleanId = userId?.trim().orEmpty()
@@ -313,6 +383,21 @@ object CreatorFramePrefs {
             else putString("$KEY_PREFIX$cleanId", frame.id)
         }.apply()
     }
+
+    fun getCreatorBio(context: Context, userId: String?): String {
+        val cleanId = userId?.trim().orEmpty()
+        if (cleanId.isEmpty()) return ""
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString("$BIO_PREFIX$cleanId", "").orEmpty()
+    }
+
+    fun setCreatorBio(context: Context, userId: String?, bio: String) {
+        val cleanId = userId?.trim().orEmpty()
+        if (cleanId.isEmpty()) return
+        val cleanBio = bio.trim().take(140)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString("$BIO_PREFIX$cleanId", cleanBio).apply()
+    }
 }
 
 @Composable
@@ -329,9 +414,10 @@ fun CreatorFramedAvatar(
     showTierBadge: Boolean = false
 ) {
     val ringPadding = when {
-        avatarSize >= 64.dp -> 10.dp
-        avatarSize >= 48.dp -> 7.dp
-        else -> 5.dp
+        avatarSize >= 72.dp -> 14.dp
+        avatarSize >= 56.dp -> 11.dp
+        avatarSize >= 44.dp -> 8.dp
+        else -> 6.dp
     }
     val totalSize = avatarSize + ringPadding * 2
 
@@ -345,10 +431,12 @@ fun CreatorFramedAvatar(
             animationSpec = infiniteRepeatable(
                 animation = tween(
                     durationMillis = when (frame) {
-                        CreatorFrameTier.KITSUNE_LEGEND -> 5200
-                        CreatorFrameTier.NEON_CYBER -> 6400
+                        CreatorFrameTier.KITSUNE_LEGEND -> 5400
+                        CreatorFrameTier.CRIMSON_KATANA -> 4600
                         CreatorFrameTier.SOLAR_SHONEN -> 5800
-                        CreatorFrameTier.ASTRAL_VOID -> 8600
+                        CreatorFrameTier.NEON_CYBER -> 6400
+                        CreatorFrameTier.ASTRAL_VOID -> 8400
+                        CreatorFrameTier.EMERALD_SPIRIT -> 9200
                         else -> 9800
                     },
                     easing = LinearEasing
@@ -361,7 +449,7 @@ fun CreatorFramedAvatar(
             initialValue = 0.72f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1900, easing = LinearEasing),
+                animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "frame_pulse"
@@ -369,11 +457,14 @@ fun CreatorFramedAvatar(
         angle = animatedAngle
         pulse = animatedPulse
     } else {
-        angle = 24f
-        pulse = 0.88f
+        angle = 26f
+        pulse = 0.9f
     }
 
     val bezelColor = MaterialTheme.colorScheme.surfaceContainerLow
+    // Reusable scratch Path avoids GC allocations on every animation frame (60-120fps)
+    val scratchPath = remember { Path() }
+    val hasCustomLocal = customAvatarPath.isNotBlank() || customAvatarData.isNotBlank()
 
     Box(
         modifier = modifier.size(totalSize),
@@ -382,10 +473,11 @@ fun CreatorFramedAvatar(
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCreatorFrameArt(
                 frame = frame,
-                avatarRadiusPx = (avatarSize.toPx() / 2f),
+                avatarRadiusPx = avatarSize.toPx() / 2f,
                 angleDeg = angle,
                 pulse = pulse,
-                bezelColor = bezelColor
+                bezelColor = bezelColor,
+                scratchPath = scratchPath
             )
         }
 
@@ -397,7 +489,15 @@ fun CreatorFramedAvatar(
                 .background(bezelColor),
             contentAlignment = Alignment.Center
         ) {
-            if (avatarUrl.isNotBlank()) {
+            if (hasCustomLocal) {
+                ProfileAvatarImage(
+                    avatarKey = avatarKey.ifBlank { "kitsune" },
+                    customAvatarPath = customAvatarPath,
+                    customAvatarData = customAvatarData,
+                    contentDescription = authorName,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (avatarUrl.isNotBlank()) {
                 AsyncImage(
                     model = avatarUrl,
                     contentDescription = authorName,
@@ -407,8 +507,8 @@ fun CreatorFramedAvatar(
             } else {
                 ProfileAvatarImage(
                     avatarKey = avatarKey.ifBlank { "kitsune" },
-                    customAvatarPath = customAvatarPath,
-                    customAvatarData = customAvatarData,
+                    customAvatarPath = "",
+                    customAvatarData = "",
                     contentDescription = authorName,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -416,22 +516,26 @@ fun CreatorFramedAvatar(
         }
 
         if (showTierBadge && avatarSize >= 52.dp) {
+            val badgeSize = if (avatarSize >= 72.dp) 26.dp else 22.dp
             Surface(
                 shape = CircleShape,
-                color = Color(0xFF0E1118),
-                border = BorderStroke(1.5.dp, frame.primaryColor),
-                shadowElevation = 4.dp,
+                color = Color(0xFF0A0D14),
+                border = BorderStroke(
+                    width = 1.6.dp,
+                    brush = Brush.linearGradient(listOf(frame.primaryColor, frame.secondaryColor))
+                ),
+                shadowElevation = 6.dp,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .offset(y = 2.dp)
-                    .size(22.dp)
+                    .size(badgeSize)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = frame.icon,
                         contentDescription = frame.title,
                         tint = frame.primaryColor,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(if (avatarSize >= 72.dp) 15.dp else 13.dp)
                     )
                 }
             }
@@ -444,287 +548,312 @@ private fun DrawScope.drawCreatorFrameArt(
     avatarRadiusPx: Float,
     angleDeg: Float,
     pulse: Float,
-    bezelColor: Color
+    bezelColor: Color,
+    scratchPath: Path
 ) {
     val cx = size.width / 2f
     val cy = size.height / 2f
     val center = Offset(cx, cy)
-    val ringMargin = ((size.minDimension / 2f) - avatarRadiusPx).coerceAtLeast(2f)
-    val strokeW = (ringMargin * 0.44f).coerceIn(2.2f, 9f)
-    val mainRadius = avatarRadiusPx + strokeW * 0.68f
+    val ringMargin = ((size.minDimension / 2f) - avatarRadiusPx).coerceAtLeast(2.5f)
+    val strokeW = (ringMargin * 0.40f).coerceIn(2.4f, 9.5f)
+    val mainRadius = avatarRadiusPx + strokeW * 0.72f
 
-    // 1. Subtle outer radial glow
+    // 1. Multi-stop radial ambient glow
     val glowAlpha = when (frame) {
-        CreatorFrameTier.STARTER -> 0.14f
-        CreatorFrameTier.SAKURA_SPARK -> 0.22f * pulse
-        CreatorFrameTier.NEON_CYBER -> 0.28f * pulse
-        CreatorFrameTier.SOLAR_SHONEN -> 0.34f * pulse
-        CreatorFrameTier.ASTRAL_VOID -> 0.32f * pulse
-        CreatorFrameTier.KITSUNE_LEGEND -> 0.42f * pulse
+        CreatorFrameTier.STARTER -> 0.16f
+        CreatorFrameTier.SAKURA_SPARK -> 0.28f * pulse
+        CreatorFrameTier.EMERALD_SPIRIT -> 0.28f * pulse
+        CreatorFrameTier.NEON_CYBER -> 0.34f * pulse
+        CreatorFrameTier.CRIMSON_KATANA -> 0.36f * pulse
+        CreatorFrameTier.SOLAR_SHONEN -> 0.40f * pulse
+        CreatorFrameTier.ASTRAL_VOID -> 0.38f * pulse
+        CreatorFrameTier.KITSUNE_LEGEND -> 0.48f * pulse
     }
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
                 frame.glowColor.copy(alpha = glowAlpha),
-                frame.secondaryColor.copy(alpha = glowAlpha * 0.35f),
+                frame.secondaryColor.copy(alpha = glowAlpha * 0.42f),
                 Color.Transparent
             ),
             center = center,
-            radius = (size.minDimension / 2f) * 1.04f
+            radius = (size.minDimension / 2f) * 1.05f
         ),
-        radius = (size.minDimension / 2f) * 1.04f,
+        radius = (size.minDimension / 2f) * 1.05f,
         center = center
     )
 
-    // 2. Dark inner bezel so the frame stays crisp over bright avatars
+    // 2. Dark contrast bezel separating avatar from glowing frame
     drawCircle(
         color = bezelColor,
-        radius = avatarRadiusPx + strokeW * 0.35f,
+        radius = avatarRadiusPx + strokeW * 0.36f,
         center = center
     )
 
-    // 3. Tier-specific ring and ornaments
+    // 3. Tier-specific anime art
     when (frame) {
         CreatorFrameTier.STARTER -> {
+            // Double metallic frost ring with subtle specular glints
             drawCircle(
                 brush = Brush.linearGradient(
-                    colors = listOf(frame.primaryColor, frame.secondaryColor, frame.tertiaryColor),
+                    colors = listOf(frame.tertiaryColor, frame.primaryColor, frame.secondaryColor, frame.tertiaryColor),
                     start = Offset(0f, 0f),
                     end = Offset(size.width, size.height)
                 ),
                 radius = mainRadius,
                 center = center,
-                style = Stroke(width = strokeW * 0.85f)
+                style = Stroke(width = strokeW * 0.9f)
             )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.45f),
+                radius = mainRadius + strokeW * 0.42f,
+                center = center,
+                style = Stroke(width = (strokeW * 0.2f).coerceAtLeast(0.9f))
+            )
+            for (deg in listOf(-45f, 135f)) {
+                val rad = deg * (PI / 180.0)
+                val p = Offset(
+                    cx + cos(rad).toFloat() * mainRadius,
+                    cy + sin(rad).toFloat() * mainRadius
+                )
+                drawCircle(color = Color.White.copy(alpha = 0.88f), radius = (strokeW * 0.32f).coerceAtLeast(1.2f), center = p)
+            }
         }
 
         CreatorFrameTier.SAKURA_SPARK -> {
+            // Delicate outer rose-gold halo thread
+            val outerR = mainRadius + strokeW * 0.48f
+            drawCircle(
+                color = frame.secondaryColor.copy(alpha = 0.42f * pulse),
+                radius = outerR,
+                center = center,
+                style = Stroke(width = (strokeW * 0.24f).coerceAtLeast(1.0f))
+            )
             rotate(degrees = angleDeg, pivot = center) {
                 drawCircle(
                     brush = Brush.sweepGradient(
                         colors = listOf(
                             frame.primaryColor,
                             frame.secondaryColor,
+                            Color.White.copy(alpha = 0.94f),
                             frame.tertiaryColor,
-                            Color.White.copy(alpha = 0.9f),
+                            frame.secondaryColor,
                             frame.primaryColor
                         ),
                         center = center
                     ),
                     radius = mainRadius,
                     center = center,
-                    style = Stroke(width = strokeW)
+                    style = Stroke(width = strokeW * 1.05f)
                 )
-                // Floating sakura petals (soft oval/dot clusters)
-                val petalAngles = listOf(28f, 148f, 268f)
-                val dotR = (strokeW * 0.56f).coerceIn(1.8f, 4.4f)
-                for (a in petalAngles) {
-                    val rad = a * (PI / 180.0)
-                    val px = cx + cos(rad).toFloat() * (mainRadius + strokeW * 0.25f)
-                    val py = cy + sin(rad).toFloat() * (mainRadius + strokeW * 0.25f)
-                    drawCircle(color = Color.White, radius = dotR, center = Offset(px, py))
-                    drawCircle(
-                        color = frame.primaryColor,
-                        radius = dotR * 0.65f,
-                        center = Offset(px, py)
+                // Sculpted notched sakura petals orbiting the ring
+                val petalR = (strokeW * 0.95f).coerceIn(2.6f, 7.0f)
+                val orbitR = mainRadius + strokeW * 0.36f
+                for (i in 0 until 4) {
+                    val deg = i * 90f + 22f
+                    val rad = deg * (PI / 180.0)
+                    val px = cx + cos(rad).toFloat() * orbitR
+                    val py = cy + sin(rad).toFloat() * orbitR
+                    rotate(degrees = deg + 45f, pivot = Offset(px, py)) {
+                        drawSakuraPetal(scratchPath, Offset(px, py), petalR, if (i % 2 == 0) Color(0xFFFFD6E7) else frame.primaryColor)
+                    }
+                }
+            }
+        }
+
+        CreatorFrameTier.EMERALD_SPIRIT -> {
+            val outerR = mainRadius + strokeW * 0.52f
+            // Counter-rotating spirit leaf arcs
+            rotate(degrees = -angleDeg * 0.7f, pivot = center) {
+                val tl = Offset(cx - outerR, cy - outerR)
+                val sz = Size(outerR * 2f, outerR * 2f)
+                for (start in listOf(15f, 135f, 255f)) {
+                    drawArc(
+                        color = frame.secondaryColor.copy(alpha = 0.78f),
+                        startAngle = start,
+                        sweepAngle = 55f,
+                        useCenter = false,
+                        topLeft = tl,
+                        size = sz,
+                        style = Stroke(width = (strokeW * 0.32f).coerceAtLeast(1.2f), cap = StrokeCap.Round)
                     )
+                }
+            }
+            rotate(degrees = angleDeg, pivot = center) {
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            frame.primaryColor,
+                            frame.secondaryColor,
+                            Color.White.copy(alpha = 0.9f),
+                            frame.tertiaryColor,
+                            frame.primaryColor
+                        ),
+                        center = center
+                    ),
+                    radius = mainRadius,
+                    center = center,
+                    style = Stroke(width = strokeW * 1.05f)
+                )
+                // Glowing jade dewdrop beads
+                val beadR = (strokeW * 0.52f).coerceIn(1.8f, 4.4f)
+                for (deg in listOf(0f, 120f, 240f)) {
+                    val rad = deg * (PI / 180.0)
+                    val p = Offset(
+                        cx + cos(rad).toFloat() * (mainRadius + strokeW * 0.42f),
+                        cy + sin(rad).toFloat() * (mainRadius + strokeW * 0.42f)
+                    )
+                    drawCircle(color = frame.secondaryColor, radius = beadR * (0.9f + 0.2f * pulse), center = p)
+                    drawCircle(color = Color.White, radius = beadR * 0.42f, center = p)
                 }
             }
         }
 
         CreatorFrameTier.NEON_CYBER -> {
-            // Subtle inner base track
-            drawCircle(
-                color = frame.primaryColor.copy(alpha = 0.24f),
-                radius = mainRadius,
-                center = center,
-                style = Stroke(width = strokeW * 0.5f)
-            )
+            // Precision segmented HUD base track
+            val trackR = mainRadius + strokeW * 0.52f
+            val tickCount = 24
+            for (i in 0 until tickCount) {
+                val rad = (i * (360.0 / tickCount)) * (PI / 180.0)
+                val inner = trackR - strokeW * 0.14f
+                val outer = trackR + if (i % 6 == 0) strokeW * 0.34f else strokeW * 0.12f
+                drawLine(
+                    color = (if (i % 2 == 0) frame.primaryColor else frame.secondaryColor).copy(
+                        alpha = if (i % 6 == 0) 0.78f * pulse else 0.30f
+                    ),
+                    start = Offset(cx + cos(rad).toFloat() * inner, cy + sin(rad).toFloat() * inner),
+                    end = Offset(cx + cos(rad).toFloat() * outer, cy + sin(rad).toFloat() * outer),
+                    strokeWidth = (strokeW * 0.22f).coerceAtLeast(1.0f),
+                    cap = StrokeCap.Round
+                )
+            }
             val arcTopLeft = Offset(cx - mainRadius, cy - mainRadius)
             val arcSize = Size(mainRadius * 2f, mainRadius * 2f)
             rotate(degrees = angleDeg, pivot = center) {
-                // Dual counter-colored cyber HUD arcs
                 drawArc(
                     brush = Brush.sweepGradient(
-                        colors = listOf(
-                            frame.primaryColor,
-                            frame.tertiaryColor,
-                            frame.secondaryColor,
-                            frame.primaryColor
-                        ),
+                        colors = listOf(frame.primaryColor, frame.tertiaryColor, frame.secondaryColor, frame.primaryColor),
                         center = center
                     ),
-                    startAngle = 10f,
-                    sweepAngle = 140f,
+                    startAngle = 8f,
+                    sweepAngle = 148f,
                     useCenter = false,
                     topLeft = arcTopLeft,
                     size = arcSize,
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                    style = Stroke(width = strokeW * 1.08f, cap = StrokeCap.Round)
                 )
                 drawArc(
                     brush = Brush.sweepGradient(
-                        colors = listOf(
-                            frame.secondaryColor,
-                            frame.primaryColor,
-                            frame.tertiaryColor,
-                            frame.secondaryColor
-                        ),
+                        colors = listOf(frame.secondaryColor, frame.primaryColor, frame.tertiaryColor, frame.secondaryColor),
                         center = center
                     ),
-                    startAngle = 190f,
-                    sweepAngle = 140f,
+                    startAngle = 188f,
+                    sweepAngle = 148f,
                     useCenter = false,
                     topLeft = arcTopLeft,
                     size = arcSize,
-                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                    style = Stroke(width = strokeW * 1.08f, cap = StrokeCap.Round)
                 )
-                // Tech node ticks at gaps
-                val tickR = mainRadius + strokeW * 0.28f
-                for (deg in listOf(168f, 348f)) {
+                // Glowing white-core HUD beacon nodes
+                val nodeR = (strokeW * 0.56f).coerceIn(1.8f, 4.5f)
+                for (deg in listOf(172f, 352f)) {
                     val rad = deg * (PI / 180.0)
-                    val p = Offset(cx + cos(rad).toFloat() * tickR, cy + sin(rad).toFloat() * tickR)
-                    drawCircle(color = Color.White, radius = (strokeW * 0.45f).coerceAtLeast(1.6f), center = p)
+                    val p = Offset(cx + cos(rad).toFloat() * mainRadius, cy + sin(rad).toFloat() * mainRadius)
+                    drawCircle(color = frame.primaryColor.copy(alpha = 0.65f), radius = nodeR * 1.35f, center = p)
+                    drawCircle(color = Color.White, radius = nodeR * 0.62f, center = p)
+                }
+            }
+        }
+
+        CreatorFrameTier.CRIMSON_KATANA -> {
+            // Razor-sharp silver & crimson double slash arcs
+            drawCircle(
+                color = frame.tertiaryColor.copy(alpha = 0.65f),
+                radius = mainRadius,
+                center = center,
+                style = Stroke(width = strokeW * 0.8f)
+            )
+            val tl = Offset(cx - mainRadius, cy - mainRadius)
+            val sz = Size(mainRadius * 2f, mainRadius * 2f)
+            rotate(degrees = angleDeg, pivot = center) {
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            frame.primaryColor,
+                            Color.White,
+                            frame.primaryColor,
+                            Color.Transparent
+                        ),
+                        center = center
+                    ),
+                    startAngle = 0f,
+                    sweepAngle = 165f,
+                    useCenter = false,
+                    topLeft = tl,
+                    size = sz,
+                    style = Stroke(width = strokeW * 1.15f, cap = StrokeCap.Butt)
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            frame.secondaryColor,
+                            frame.primaryColor,
+                            Color.Transparent
+                        ),
+                        center = center
+                    ),
+                    startAngle = 185f,
+                    sweepAngle = 155f,
+                    useCenter = false,
+                    topLeft = tl,
+                    size = sz,
+                    style = Stroke(width = strokeW * 0.92f, cap = StrokeCap.Round)
+                )
+                // Twin diagonal katana blade tips
+                val outerR = mainRadius + strokeW * (0.95f + 0.16f * pulse)
+                val innerR = mainRadius - strokeW * 0.05f
+                for (deg in listOf(38f, 218f)) {
+                    val rad = deg * (PI / 180.0)
+                    scratchPath.reset()
+                    scratchPath.moveTo(cx + cos(rad).toFloat() * outerR, cy + sin(rad).toFloat() * outerR)
+                    scratchPath.lineTo(cx + cos(rad - 0.14).toFloat() * innerR, cy + sin(rad - 0.14).toFloat() * innerR)
+                    scratchPath.lineTo(cx + cos(rad + 0.06).toFloat() * (innerR + strokeW * 0.45f), cy + sin(rad + 0.06).toFloat() * (innerR + strokeW * 0.45f))
+                    scratchPath.close()
+                    drawPath(path = scratchPath, color = Color.White)
                 }
             }
         }
 
         CreatorFrameTier.SOLAR_SHONEN -> {
-            rotate(degrees = angleDeg, pivot = center) {
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            frame.primaryColor,
-                            frame.secondaryColor,
-                            frame.tertiaryColor,
-                            frame.primaryColor,
-                            Color.White.copy(alpha = 0.92f),
-                            frame.secondaryColor,
-                            frame.primaryColor
-                        ),
-                        center = center
-                    ),
-                    radius = mainRadius,
-                    center = center,
-                    style = Stroke(width = strokeW * 1.1f)
-                )
-                // Dynamic energy flare spikes around circumference
-                val spikeCount = 6
-                val outerR = mainRadius + strokeW * (0.75f + 0.18f * pulse)
-                val innerR = mainRadius + strokeW * 0.12f
-                val spread = 0.13
-                for (i in 0 until spikeCount) {
-                    val baseAngle = (i * (360.0 / spikeCount)) * (PI / 180.0)
-                    val tip = Offset(
-                        cx + cos(baseAngle).toFloat() * outerR,
-                        cy + sin(baseAngle).toFloat() * outerR
-                    )
-                    val left = Offset(
-                        cx + cos(baseAngle - spread).toFloat() * innerR,
-                        cy + sin(baseAngle - spread).toFloat() * innerR
-                    )
-                    val right = Offset(
-                        cx + cos(baseAngle + spread).toFloat() * innerR,
-                        cy + sin(baseAngle + spread).toFloat() * innerR
-                    )
-                    val path = Path().apply {
-                        moveTo(tip.x, tip.y)
-                        lineTo(left.x, left.y)
-                        lineTo(right.x, right.y)
-                        close()
-                    }
+            // Outer flickering flame corona
+            rotate(degrees = -angleDeg * 0.55f, pivot = center) {
+                val sparkCount = 8
+                val outerR = mainRadius + strokeW * (0.86f + 0.24f * pulse)
+                val innerR = mainRadius + strokeW * 0.10f
+                for (i in 0 until sparkCount) {
+                    val baseAngle = (i * (360.0 / sparkCount)) * (PI / 180.0)
+                    val tipR = if (i % 2 == 0) outerR else outerR - strokeW * 0.22f
+                    scratchPath.reset()
+                    scratchPath.moveTo(cx + cos(baseAngle).toFloat() * tipR, cy + sin(baseAngle).toFloat() * tipR)
+                    scratchPath.lineTo(cx + cos(baseAngle - 0.15).toFloat() * innerR, cy + sin(baseAngle - 0.15).toFloat() * innerR)
+                    scratchPath.lineTo(cx + cos(baseAngle + 0.15).toFloat() * innerR, cy + sin(baseAngle + 0.15).toFloat() * innerR)
+                    scratchPath.close()
                     drawPath(
-                        path = path,
-                        color = if (i % 2 == 0) frame.primaryColor else frame.secondaryColor
+                        path = scratchPath,
+                        color = if (i % 2 == 0) frame.secondaryColor else frame.tertiaryColor.copy(alpha = 0.85f)
                     )
                 }
             }
-        }
-
-        CreatorFrameTier.ASTRAL_VOID -> {
-            // Outer thin constellation ring
-            val outerRingR = mainRadius + strokeW * 0.48f
-            rotate(degrees = -angleDeg * 0.65f, pivot = center) {
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            frame.tertiaryColor.copy(alpha = 0.7f),
-                            Color.Transparent,
-                            frame.primaryColor.copy(alpha = 0.8f),
-                            Color.Transparent,
-                            frame.tertiaryColor.copy(alpha = 0.7f)
-                        ),
-                        center = center
-                    ),
-                    radius = outerRingR,
-                    center = center,
-                    style = Stroke(width = (strokeW * 0.36f).coerceAtLeast(1.3f))
-                )
-            }
-            // Main nebula gradient ring
-            rotate(degrees = angleDeg, pivot = center) {
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            frame.secondaryColor,
-                            frame.primaryColor,
-                            frame.tertiaryColor,
-                            frame.secondaryColor,
-                            Color(0xFF312E81),
-                            frame.primaryColor,
-                            frame.secondaryColor
-                        ),
-                        center = center
-                    ),
-                    radius = mainRadius,
-                    center = center,
-                    style = Stroke(width = strokeW)
-                )
-                // Four-point star sparkles
-                val starSize = (strokeW * 0.92f).coerceIn(2.6f, 6.4f)
-                for (deg in listOf(45f, 165f, 285f)) {
-                    val rad = deg * (PI / 180.0)
-                    val p = Offset(
-                        cx + cos(rad).toFloat() * (mainRadius + strokeW * 0.35f),
-                        cy + sin(rad).toFloat() * (mainRadius + strokeW * 0.35f)
-                    )
-                    drawFourPointStar(
-                        center = p,
-                        radius = starSize * (0.85f + 0.15f * pulse),
-                        color = Color.White
-                    )
-                }
-            }
-        }
-
-        CreatorFrameTier.KITSUNE_LEGEND -> {
-            val outerR = mainRadius + strokeW * 0.56f
-            // Counter-rotating gilded outer arcs
-            rotate(degrees = -angleDeg * 0.85f, pivot = center) {
-                val tl = Offset(cx - outerR, cy - outerR)
-                val sz = Size(outerR * 2f, outerR * 2f)
-                for (start in listOf(0f, 120f, 240f)) {
-                    drawArc(
-                        brush = Brush.sweepGradient(
-                            colors = listOf(frame.secondaryColor, frame.tertiaryColor, frame.primaryColor, frame.secondaryColor),
-                            center = center
-                        ),
-                        startAngle = start,
-                        sweepAngle = 78f,
-                        useCenter = false,
-                        topLeft = tl,
-                        size = sz,
-                        style = Stroke(width = (strokeW * 0.42f).coerceAtLeast(1.5f), cap = StrokeCap.Round)
-                    )
-                }
-            }
-            // Main iridescent sweep ring
+            // Main molten-gold energy ring + bright inner tips
             rotate(degrees = angleDeg, pivot = center) {
                 drawCircle(
                     brush = Brush.sweepGradient(
                         colors = listOf(
                             frame.primaryColor,
+                            Color.White.copy(alpha = 0.96f),
                             frame.secondaryColor,
-                            Color.White.copy(alpha = 0.95f),
                             frame.tertiaryColor,
                             frame.primaryColor,
                             frame.secondaryColor,
@@ -736,43 +865,229 @@ private fun DrawScope.drawCreatorFrameArt(
                     center = center,
                     style = Stroke(width = strokeW * 1.15f)
                 )
+                val coreCount = 4
+                val outerR = mainRadius + strokeW * (0.68f + 0.16f * pulse)
+                val innerR = mainRadius + strokeW * 0.08f
+                for (i in 0 until coreCount) {
+                    val baseAngle = (i * 90.0 + 45.0) * (PI / 180.0)
+                    scratchPath.reset()
+                    scratchPath.moveTo(cx + cos(baseAngle).toFloat() * outerR, cy + sin(baseAngle).toFloat() * outerR)
+                    scratchPath.lineTo(cx + cos(baseAngle - 0.10).toFloat() * innerR, cy + sin(baseAngle - 0.10).toFloat() * innerR)
+                    scratchPath.lineTo(cx + cos(baseAngle + 0.10).toFloat() * innerR, cy + sin(baseAngle + 0.10).toFloat() * innerR)
+                    scratchPath.close()
+                    drawPath(path = scratchPath, color = frame.primaryColor)
+                }
             }
-            // Fixed top diamond crest + twin kitsune flame gems (left & right)
-            val crestCenter = Offset(cx, cy - mainRadius - strokeW * 0.42f)
-            val crestR = (strokeW * 0.95f).coerceIn(2.6f, 7.2f)
-            drawFourPointStar(center = crestCenter, radius = crestR * pulse, color = frame.secondaryColor)
-            drawCircle(color = Color.White, radius = crestR * 0.32f, center = crestCenter)
+        }
 
-            val flameR = (strokeW * 0.52f).coerceIn(1.8f, 4.2f)
-            for (deg in listOf(205f, 335f)) {
+        CreatorFrameTier.ASTRAL_VOID -> {
+            val outerRingR = mainRadius + strokeW * 0.56f
+            // Counter-rotating constellation thread
+            rotate(degrees = -angleDeg * 0.65f, pivot = center) {
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            frame.tertiaryColor.copy(alpha = 0.82f),
+                            Color.Transparent,
+                            frame.primaryColor.copy(alpha = 0.85f),
+                            Color.Transparent,
+                            frame.tertiaryColor.copy(alpha = 0.82f)
+                        ),
+                        center = center
+                    ),
+                    radius = outerRingR,
+                    center = center,
+                    style = Stroke(width = (strokeW * 0.34f).coerceAtLeast(1.2f))
+                )
+                // Tiny constellation dust dots
+                for (deg in listOf(20f, 110f, 200f, 290f)) {
+                    val rad = deg * (PI / 180.0)
+                    drawCircle(
+                        color = frame.tertiaryColor.copy(alpha = 0.85f),
+                        radius = (strokeW * 0.25f).coerceAtLeast(1.0f),
+                        center = Offset(cx + cos(rad).toFloat() * outerRingR, cy + sin(rad).toFloat() * outerRingR)
+                    )
+                }
+            }
+            // Main nebula gradient ring
+            rotate(degrees = angleDeg, pivot = center) {
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            frame.secondaryColor,
+                            frame.primaryColor,
+                            Color.White.copy(alpha = 0.94f),
+                            frame.tertiaryColor,
+                            frame.secondaryColor,
+                            Color(0xFF1E1B4B),
+                            frame.primaryColor,
+                            frame.secondaryColor
+                        ),
+                        center = center
+                    ),
+                    radius = mainRadius,
+                    center = center,
+                    style = Stroke(width = strokeW * 1.1f)
+                )
+                // Sparkling 4-point star diamonds with violet halo
+                val starSize = (strokeW * 1.05f).coerceIn(2.8f, 7.2f)
+                for (deg in listOf(45f, 165f, 285f)) {
+                    val rad = deg * (PI / 180.0)
+                    val p = Offset(
+                        cx + cos(rad).toFloat() * (mainRadius + strokeW * 0.42f),
+                        cy + sin(rad).toFloat() * (mainRadius + strokeW * 0.42f)
+                    )
+                    drawCircle(color = frame.primaryColor.copy(alpha = 0.42f), radius = starSize * 0.9f, center = p)
+                    drawFourPointStar(
+                        path = scratchPath,
+                        center = p,
+                        radius = starSize * (0.85f + 0.18f * pulse),
+                        color = Color.White
+                    )
+                }
+            }
+        }
+
+        CreatorFrameTier.KITSUNE_LEGEND -> {
+            val outerR = mainRadius + strokeW * 0.62f
+            // Counter-rotating gilded runic outer arcs
+            rotate(degrees = -angleDeg * 0.8f, pivot = center) {
+                val tl = Offset(cx - outerR, cy - outerR)
+                val sz = Size(outerR * 2f, outerR * 2f)
+                for (start in listOf(0f, 120f, 240f)) {
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(
+                                frame.secondaryColor,
+                                Color.White,
+                                frame.tertiaryColor,
+                                frame.primaryColor,
+                                frame.secondaryColor
+                            ),
+                            center = center
+                        ),
+                        startAngle = start,
+                        sweepAngle = 82f,
+                        useCenter = false,
+                        topLeft = tl,
+                        size = sz,
+                        style = Stroke(width = (strokeW * 0.40f).coerceAtLeast(1.4f), cap = StrokeCap.Round)
+                    )
+                }
+            }
+            // Main iridescent crimson-gold-teal sweep ring
+            rotate(degrees = angleDeg, pivot = center) {
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            frame.primaryColor,
+                            frame.secondaryColor,
+                            Color.White.copy(alpha = 0.98f),
+                            frame.tertiaryColor,
+                            frame.primaryColor,
+                            frame.secondaryColor,
+                            frame.primaryColor
+                        ),
+                        center = center
+                    ),
+                    radius = mainRadius,
+                    center = center,
+                    style = Stroke(width = strokeW * 1.22f)
+                )
+            }
+            // Inner gold filigree pinstripe
+            drawCircle(
+                color = frame.secondaryColor.copy(alpha = 0.8f),
+                radius = mainRadius - strokeW * 0.56f,
+                center = center,
+                style = Stroke(width = (strokeW * 0.18f).coerceAtLeast(0.8f))
+            )
+            // Stylized twin Kitsune fox-ear crest at top-left & top-right
+            val earTipR = mainRadius + strokeW * (1.28f + 0.14f * pulse)
+            val earBaseR = mainRadius + strokeW * 0.10f
+            for (earDeg in listOf(-124.0, -56.0)) {
+                val rad = earDeg * (PI / 180.0)
+                // Outer gold/crimson ear
+                scratchPath.reset()
+                scratchPath.moveTo(cx + cos(rad).toFloat() * earTipR, cy + sin(rad).toFloat() * earTipR)
+                scratchPath.lineTo(cx + cos(rad - 0.18).toFloat() * earBaseR, cy + sin(rad - 0.18).toFloat() * earBaseR)
+                scratchPath.lineTo(cx + cos(rad + 0.18).toFloat() * earBaseR, cy + sin(rad + 0.18).toFloat() * earBaseR)
+                scratchPath.close()
+                drawPath(path = scratchPath, color = frame.secondaryColor)
+                // Inner glowing ruby ear core
+                scratchPath.reset()
+                scratchPath.moveTo(
+                    cx + cos(rad).toFloat() * (earTipR - strokeW * 0.36f),
+                    cy + sin(rad).toFloat() * (earTipR - strokeW * 0.36f)
+                )
+                scratchPath.lineTo(cx + cos(rad - 0.09).toFloat() * earBaseR, cy + sin(rad - 0.09).toFloat() * earBaseR)
+                scratchPath.lineTo(cx + cos(rad + 0.09).toFloat() * earBaseR, cy + sin(rad + 0.09).toFloat() * earBaseR)
+                scratchPath.close()
+                drawPath(path = scratchPath, color = frame.primaryColor)
+            }
+            // Center top star-diamond jewel between ears
+            val crestCenter = Offset(cx, cy - mainRadius - strokeW * 0.45f)
+            val crestR = (strokeW * 1.05f).coerceIn(2.8f, 7.6f)
+            drawFourPointStar(path = scratchPath, center = crestCenter, radius = crestR * pulse, color = frame.secondaryColor)
+            drawCircle(color = Color.White, radius = crestR * 0.34f, center = crestCenter)
+
+            // Twin floating cyan kitsune-bi (fox-fire) stars at flanks
+            val flameR = (strokeW * 0.72f).coerceIn(2.2f, 5.4f)
+            for (deg in listOf(196f, 344f)) {
                 val rad = deg * (PI / 180.0)
                 val p = Offset(
-                    cx + cos(rad).toFloat() * (mainRadius + strokeW * 0.36f),
-                    cy + sin(rad).toFloat() * (mainRadius + strokeW * 0.36f)
+                    cx + cos(rad).toFloat() * (mainRadius + strokeW * 0.48f),
+                    cy + sin(rad).toFloat() * (mainRadius + strokeW * 0.48f)
                 )
-                drawFourPointStar(center = p, radius = flameR * 1.4f, color = frame.tertiaryColor)
+                drawCircle(color = frame.tertiaryColor.copy(alpha = 0.4f), radius = flameR * 1.2f, center = p)
+                drawFourPointStar(path = scratchPath, center = p, radius = flameR, color = frame.tertiaryColor)
+                drawCircle(color = Color.White, radius = flameR * 0.32f, center = p)
             }
         }
     }
 }
 
-private fun DrawScope.drawFourPointStar(
+private fun DrawScope.drawSakuraPetal(
+    path: Path,
     center: Offset,
     radius: Float,
     color: Color
 ) {
-    val inner = radius * 0.34f
-    val path = Path().apply {
-        moveTo(center.x, center.y - radius)
-        lineTo(center.x + inner, center.y - inner)
-        lineTo(center.x + radius, center.y)
-        lineTo(center.x + inner, center.y + inner)
-        lineTo(center.x, center.y + radius)
-        lineTo(center.x - inner, center.y + inner)
-        lineTo(center.x - radius, center.y)
-        lineTo(center.x - inner, center.y - inner)
-        close()
-    }
+    path.reset()
+    path.moveTo(center.x, center.y + radius * 0.75f)
+    path.cubicTo(
+        center.x - radius * 0.95f, center.y + radius * 0.2f,
+        center.x - radius * 0.85f, center.y - radius * 0.85f,
+        center.x - radius * 0.16f, center.y - radius * 0.72f
+    )
+    path.lineTo(center.x, center.y - radius * 0.42f)
+    path.lineTo(center.x + radius * 0.16f, center.y - radius * 0.72f)
+    path.cubicTo(
+        center.x + radius * 0.85f, center.y - radius * 0.85f,
+        center.x + radius * 0.95f, center.y + radius * 0.2f,
+        center.x, center.y + radius * 0.75f
+    )
+    path.close()
+    drawPath(path = path, color = color)
+}
+
+private fun DrawScope.drawFourPointStar(
+    path: Path,
+    center: Offset,
+    radius: Float,
+    color: Color
+) {
+    val inner = radius * 0.32f
+    path.reset()
+    path.moveTo(center.x, center.y - radius)
+    path.lineTo(center.x + inner, center.y - inner)
+    path.lineTo(center.x + radius, center.y)
+    path.lineTo(center.x + inner, center.y + inner)
+    path.lineTo(center.x, center.y + radius)
+    path.lineTo(center.x - inner, center.y + inner)
+    path.lineTo(center.x - radius, center.y)
+    path.lineTo(center.x - inner, center.y - inner)
+    path.close()
     drawPath(path = path, color = color)
 }
 
@@ -785,7 +1100,10 @@ fun CreatorTierPill(
     Surface(
         shape = CutCornerShape(topStart = 7.dp, bottomEnd = 7.dp, topEnd = 3.dp, bottomStart = 3.dp),
         color = tier.primaryColor.copy(alpha = 0.16f),
-        border = BorderStroke(0.9.dp, tier.primaryColor.copy(alpha = 0.55f)),
+        border = BorderStroke(
+            width = 0.9.dp,
+            brush = Brush.linearGradient(listOf(tier.primaryColor.copy(alpha = 0.75f), tier.secondaryColor.copy(alpha = 0.55f)))
+        ),
         modifier = modifier
     ) {
         Row(

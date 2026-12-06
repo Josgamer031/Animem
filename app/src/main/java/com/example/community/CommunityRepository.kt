@@ -68,7 +68,8 @@ class CommunityRepository(context: Context) {
         spoiler: Boolean = false,
         animeSlug: String = "",
         animeTitle: String = "",
-        providerId: String = AnimeProvider.JKANIME.id
+        providerId: String = AnimeProvider.JKANIME.id,
+        authorNameOverride: String = ""
     ): Result<Unit> {
         val cleanContent = content.trim()
         if (cleanContent.isEmpty() || cleanContent.length > 800) {
@@ -78,7 +79,8 @@ class CommunityRepository(context: Context) {
         }
         val path = "community/global/posts"
         return try {
-            val authorName = user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+            val authorName = authorNameOverride.trim().takeIf { it.isNotBlank() }?.take(60)
+                ?: user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
                 ?: "Otaku"
             val avatarKey = authorAvatarKey.trim().ifBlank { "kitsune" }.take(32)
             val avatarUrl = user.photoUrl?.toString()?.trim()?.takeIf { it.isNotBlank() }?.take(400)
@@ -169,7 +171,8 @@ class CommunityRepository(context: Context) {
         user: FirebaseUser,
         authorAvatarKey: String,
         text: String,
-        spoiler: Boolean = false
+        spoiler: Boolean = false,
+        authorNameOverride: String = ""
     ): Result<Unit> {
         val cleanPostId = postId.trim()
         val cleanText = text.trim()
@@ -182,7 +185,8 @@ class CommunityRepository(context: Context) {
         return try {
             val postRef = postsCollection().document(cleanPostId)
             val replyRef = repliesCollection(cleanPostId).document()
-            val authorName = user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+            val authorName = authorNameOverride.trim().takeIf { it.isNotBlank() }?.take(60)
+                ?: user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
                 ?: "Otaku"
             val avatarKey = authorAvatarKey.trim().ifBlank { "kitsune" }.take(32)
             val avatarUrl = user.photoUrl?.toString()?.trim()?.takeIf { it.isNotBlank() }?.take(400)
@@ -217,6 +221,40 @@ class CommunityRepository(context: Context) {
             throw e
         } catch (e: Exception) {
             Result.failure(Exception(handleFirestoreError(e, OperationType.CREATE, path)))
+        }
+    }
+
+    suspend fun updatePost(
+        postId: String,
+        topic: CommunityTopic,
+        content: String,
+        spoiler: Boolean
+    ): Result<Unit> {
+        val cleanPostId = postId.trim()
+        val cleanContent = content.trim()
+        if (cleanPostId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Publicación no válida."))
+        }
+        if (cleanContent.isEmpty() || cleanContent.length > 800) {
+            return Result.failure(
+                IllegalArgumentException("La publicación debe tener entre 1 y 800 caracteres.")
+            )
+        }
+        val path = "community/global/posts/$cleanPostId"
+        return try {
+            postsCollection().document(cleanPostId).update(
+                mapOf(
+                    "topic" to topic.id,
+                    "content" to cleanContent,
+                    "spoiler" to spoiler,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path)))
         }
     }
 
@@ -300,7 +338,8 @@ class CommunityRepository(context: Context) {
         synopsis: String = "",
         genres: List<String> = emptyList(),
         seasonLabel: String = "",
-        spoiler: Boolean = false
+        spoiler: Boolean = false,
+        authorNameOverride: String = ""
     ): Result<String> {
         val cleanSlug = animeSlug.trim().take(160)
         val cleanTitle = animeTitle.trim().take(200)
@@ -314,7 +353,8 @@ class CommunityRepository(context: Context) {
         val cleanProvider = AnimeProvider.fromId(providerId).id
         val path = "community/global/shorts"
         return try {
-            val authorName = user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+            val authorName = authorNameOverride.trim().takeIf { it.isNotBlank() }?.take(60)
+                ?: user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
                 ?: "Otaku"
             val avatarKey = authorAvatarKey.trim().ifBlank { "kitsune" }.take(32)
             val avatarUrl = user.photoUrl?.toString()?.trim()?.takeIf { it.isNotBlank() }?.take(400)
@@ -460,7 +500,8 @@ class CommunityRepository(context: Context) {
         user: FirebaseUser,
         authorAvatarKey: String,
         text: String,
-        spoiler: Boolean = false
+        spoiler: Boolean = false,
+        authorNameOverride: String = ""
     ): Result<Unit> {
         val cleanShortId = shortId.trim()
         val cleanText = text.trim()
@@ -473,7 +514,8 @@ class CommunityRepository(context: Context) {
         return try {
             val shortRef = shortsCollection().document(cleanShortId)
             val commentRef = shortCommentsCollection(cleanShortId).document()
-            val authorName = user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+            val authorName = authorNameOverride.trim().takeIf { it.isNotBlank() }?.take(60)
+                ?: user.displayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
                 ?: "Otaku"
             val avatarKey = authorAvatarKey.trim().ifBlank { "kitsune" }.take(32)
             val avatarUrl = user.photoUrl?.toString()?.trim()?.takeIf { it.isNotBlank() }?.take(400)
@@ -506,6 +548,33 @@ class CommunityRepository(context: Context) {
             throw e
         } catch (e: Exception) {
             Result.failure(Exception(handleFirestoreError(e, OperationType.CREATE, path)))
+        }
+    }
+
+    suspend fun updateShort(
+        shortId: String,
+        caption: String,
+        spoiler: Boolean
+    ): Result<Unit> {
+        val cleanId = shortId.trim()
+        if (cleanId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Short no válido."))
+        }
+        val cleanCaption = caption.trim().take(400)
+        val path = "community/global/shorts/$cleanId"
+        return try {
+            shortsCollection().document(cleanId).update(
+                mapOf(
+                    "caption" to cleanCaption,
+                    "spoiler" to spoiler,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path)))
         }
     }
 

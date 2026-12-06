@@ -1,9 +1,18 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +38,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Lock
@@ -92,7 +102,11 @@ fun CreatorProfileSheet(
     onPlayEpisode: (slug: String, episodeNumber: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String) -> Unit,
     isOwnProfile: Boolean = false,
     selectedFrameOverride: CreatorFrameTier? = null,
-    onSelectFrame: ((CreatorFrameTier?) -> Unit)? = null
+    onSelectFrame: ((CreatorFrameTier?) -> Unit)? = null,
+    customAvatarPath: String = "",
+    customAvatarData: String = "",
+    creatorBio: String = "",
+    onOpenStudio: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = LocalHapticFeedback.current
@@ -168,6 +182,8 @@ fun CreatorProfileSheet(
                     authorName = creator.authorName,
                     frame = activeFrame,
                     avatarSize = 62.dp,
+                    customAvatarPath = customAvatarPath,
+                    customAvatarData = customAvatarData,
                     showTierBadge = true
                 )
 
@@ -185,18 +201,35 @@ fun CreatorProfileSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = activeFrame.title + if (isOwnProfile) " · Tu perfil" else "",
+                        text = creatorBio.trim().ifBlank {
+                            activeFrame.title + if (isOwnProfile) " · Tu perfil" else ""
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                if (isOwnProfile && onOpenStudio != null) {
+                    IconButton(
+                        onClick = onOpenStudio,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("creator_profile_open_studio")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Administrar perfil",
+                            tint = activeFrame.primaryColor
+                        )
+                    }
                 }
 
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .testTag("creator_profile_close")
                 ) {
                     Icon(
@@ -351,6 +384,19 @@ fun CreatorProfileSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val forward = targetState >= initialState
+                    (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { if (forward) it / 8 else -it / 8 })
+                        .togetherWith(
+                            fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) { if (forward) -it / 8 else it / 8 }
+                        )
+                },
+                label = "creator_sheet_tab_transition"
+            ) { currentTab ->
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -358,7 +404,7 @@ fun CreatorProfileSheet(
                 contentPadding = PaddingValues(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (selectedTab == 0) {
+                if (currentTab == 0) {
                     if (creatorShorts.isEmpty()) {
                         item {
                             Text(
@@ -390,7 +436,7 @@ fun CreatorProfileSheet(
                             )
                         }
                     }
-                } else if (selectedTab == 1) {
+                } else if (currentTab == 1) {
                     if (creatorPosts.isEmpty()) {
                         item {
                             Text(
@@ -486,6 +532,7 @@ fun CreatorProfileSheet(
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -5,10 +5,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -728,10 +730,21 @@ private fun KitsuneMainShell(
                             NavHost(
                                 navController = navController,
                                 startDestination = HomeRoute,
-                                enterTransition = { fadeIn(tween(240)) },
-                                exitTransition = { fadeOut(tween(180)) },
-                                popEnterTransition = { fadeIn(tween(220)) },
-                                popExitTransition = { fadeOut(tween(180)) },
+                                enterTransition = {
+                                    fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.985f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+                                },
+                                exitTransition = {
+                                    fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                        scaleOut(targetScale = 0.992f, animationSpec = tween(150, easing = FastOutSlowInEasing))
+                                },
+                                popEnterTransition = {
+                                    fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.988f, animationSpec = tween(200, easing = FastOutSlowInEasing))
+                                },
+                                popExitTransition = {
+                                    fadeOut(tween(150, easing = FastOutSlowInEasing))
+                                },
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 composable<HomeRoute> {
@@ -879,10 +892,22 @@ private fun KitsuneMainShell(
                                 }
 
                                 composable<AnimeDetailRoute>(
-                                    enterTransition = { fadeIn(tween(260)) },
-                                    exitTransition = { fadeOut(tween(200)) },
-                                    popEnterTransition = { fadeIn(tween(240)) },
-                                    popExitTransition = { fadeOut(tween(220)) }
+                                    enterTransition = {
+                                        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 7 } +
+                                            fadeIn(tween(220, easing = FastOutSlowInEasing))
+                                    },
+                                    exitTransition = {
+                                        slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                            fadeOut(tween(170, easing = FastOutSlowInEasing))
+                                    },
+                                    popEnterTransition = {
+                                        slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } +
+                                            fadeIn(tween(200, easing = FastOutSlowInEasing))
+                                    },
+                                    popExitTransition = {
+                                        slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 6 } +
+                                            fadeOut(tween(190, easing = FastOutSlowInEasing))
+                                    }
                                 ) { entry ->
                                     CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                         val route: AnimeDetailRoute = entry.toRoute()
@@ -928,12 +953,18 @@ private fun KitsuneMainShell(
 
                                 composable<PlayerRoute>(
                                     enterTransition = {
-                                        slideInHorizontally(tween(280)) { it / 3 } + fadeIn(tween(240))
+                                        scaleIn(initialScale = 0.94f, animationSpec = tween(250, easing = FastOutSlowInEasing)) +
+                                            fadeIn(tween(210, easing = FastOutSlowInEasing))
                                     },
-                                    exitTransition = { fadeOut(tween(180)) },
-                                    popEnterTransition = { fadeIn(tween(220)) },
+                                    exitTransition = {
+                                        fadeOut(tween(170, easing = FastOutSlowInEasing))
+                                    },
+                                    popEnterTransition = {
+                                        fadeIn(tween(200, easing = FastOutSlowInEasing))
+                                    },
                                     popExitTransition = {
-                                        slideOutHorizontally(tween(240)) { it / 3 } + fadeOut(tween(200))
+                                        scaleOut(targetScale = 0.95f, animationSpec = tween(210, easing = FastOutSlowInEasing)) +
+                                            fadeOut(tween(180, easing = FastOutSlowInEasing))
                                     }
                                 ) { entry ->
                                     val route: PlayerRoute = entry.toRoute()

@@ -1,11 +1,18 @@
 package com.example.ui.screens
 
 import android.os.Build
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -129,7 +136,8 @@ import java.util.Locale
 
 private enum class CommunityTabMode {
     POSTS,
-    SHORTS
+    SHORTS,
+    STUDIO
 }
 
 @Composable
@@ -287,7 +295,7 @@ fun CommunityScreen(
                 }
             }
 
-            // Segmented mode switcher: Publicaciones | Shorts
+            // Segmented mode switcher: Publicaciones | Shorts | Mi perfil
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
@@ -300,57 +308,57 @@ fun CommunityScreen(
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val isPosts = activeTab == CommunityTabMode.POSTS
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isPosts) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { activeTab = CommunityTabMode.POSTS }
-                            .testTag("community_tab_posts")
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
-                            Text(
-                                text = stringResource(R.string.community_tab_posts),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isPosts) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                    val tabs = listOf(
+                        Triple(CommunityTabMode.POSTS, stringResource(R.string.community_tab_posts), "community_tab_posts"),
+                        Triple(CommunityTabMode.SHORTS, stringResource(R.string.community_tab_shorts), "community_tab_shorts"),
+                        Triple(CommunityTabMode.STUDIO, "Mi perfil", "community_tab_studio")
+                    )
+                    tabs.forEach { (mode, label, tag) ->
+                        val selected = activeTab == mode
+                        val bgColor by animateColorAsState(
+                            targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            label = "comm_tab_bg_${mode.name}"
+                        )
+                        val txtColor by animateColorAsState(
+                            targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                            label = "comm_tab_txt_${mode.name}"
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = bgColor,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    activeTab = mode
                                 }
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (!isPosts) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { activeTab = CommunityTabMode.SHORTS }
-                            .testTag("community_tab_shorts")
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
-                            Text(
-                                text = stringResource(R.string.community_tab_shorts),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (!isPosts) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
+                                .testTag(tag)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = txtColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (activeTab == CommunityTabMode.POSTS) {
+            AnimatedVisibility(
+                visible = activeTab == CommunityTabMode.POSTS,
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -480,6 +488,7 @@ fun CommunityScreen(
                         }
                     }
                 }
+                }
             }
         }
 
@@ -537,7 +546,75 @@ fun CommunityScreen(
                 .weight(1f),
             contentAlignment = Alignment.TopCenter
         ) {
-            if (activeTab == CommunityTabMode.SHORTS) {
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    (fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { if (forward) it / 10 else -it / 10 })
+                        .togetherWith(
+                            fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) { if (forward) -it / 10 else it / 10 }
+                        )
+                },
+                contentAlignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize(),
+                label = "community_tab_body_transition"
+            ) { currentTabMode ->
+            when (currentTabMode) {
+            CommunityTabMode.STUDIO -> {
+                com.example.ui.components.CreatorStudioSection(
+                    currentUser = currentUser,
+                    activeProfile = activeProfile,
+                    allShorts = allShortsList,
+                    allPosts = allPostsList,
+                    selectedFrameOverride = ownSelectedFrame,
+                    isSigningIn = isSigningIn,
+                    signInError = signInError,
+                    onSignInClick = {
+                        if (isSigningIn) return@CreatorStudioSection
+                        isSigningIn = true
+                        signInError = null
+                        scope.launch {
+                            when (val res = GoogleAuthUiHelper.signInInteractive(context, credentialManager)) {
+                                is GoogleSignInOutcome.Success -> isSigningIn = false
+                                is GoogleSignInOutcome.Cancelled -> isSigningIn = false
+                                is GoogleSignInOutcome.Error -> {
+                                    isSigningIn = false
+                                    signInError = res.message
+                                }
+                            }
+                        }
+                    },
+                    onSelectFrame = { newFrame ->
+                        ownSelectedFrame = newFrame
+                        com.example.ui.components.CreatorFramePrefs.setSelectedFrame(
+                            context = context,
+                            userId = currentUser?.uid,
+                            frame = newFrame
+                        )
+                    },
+                    onSaveIdentity = { name, avatarKey, customAvatarPath, _ ->
+                        viewModel.updateCreatorIdentity(
+                            name = name,
+                            avatarKey = avatarKey,
+                            customAvatarPath = customAvatarPath
+                        )
+                    },
+                    onUpdatePost = { postId, topic, content, spoiler, onDone ->
+                        viewModel.updatePost(postId, topic, content, spoiler, onDone)
+                    },
+                    onDeletePost = viewModel::deletePost,
+                    onUpdateShort = { shortId, caption, spoiler, onDone ->
+                        viewModel.updateShort(shortId, caption, spoiler, onDone)
+                    },
+                    onDeleteShort = viewModel::deleteShort,
+                    onOpenAnimeDetail = onOpenAnimeDetail,
+                    onPlayEpisode = onPlayEpisode,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            CommunityTabMode.SHORTS -> {
                 CommunityShortsSection(
                     shortsState = shortsState,
                     selectedFilter = shortsFilter,
@@ -562,7 +639,8 @@ fun CommunityScreen(
                     creatorFrames = creatorFrameMap,
                     modifier = Modifier.fillMaxSize()
                 )
-            } else when (val state = feedState) {
+            }
+            CommunityTabMode.POSTS -> when (val state = feedState) {
                 CommunityFeedState.SignedOut -> {
                     CommunitySignedOutView(
                         isSigningIn = isSigningIn,
@@ -905,13 +983,27 @@ fun CommunityScreen(
                     }
                 }
             }
+            }
+            }
         }
     }
 
     activeCreator?.let { target ->
         val isOwnCreatorProfile = !currentUser?.uid.isNullOrBlank() && target.userId == currentUser?.uid
+        val displayTarget = if (isOwnCreatorProfile) {
+            target.copy(
+                authorName = activeProfile.name.ifBlank { target.authorName },
+                authorAvatarKey = activeProfile.avatarKey.ifBlank { target.authorAvatarKey }
+            )
+        } else target
+        val ownBio = if (isOwnCreatorProfile) {
+            com.example.ui.components.CreatorFramePrefs.getCreatorBio(
+                context,
+                currentUser?.uid?.ifBlank { activeProfile.id }
+            )
+        } else ""
         com.example.ui.components.CreatorProfileSheet(
-            creator = target,
+            creator = displayTarget,
             allShorts = allShortsList,
             allPosts = allPostsList,
             onDismiss = { activeCreator = null },
@@ -933,6 +1025,15 @@ fun CommunityScreen(
                         userId = currentUser?.uid,
                         frame = newFrame
                     )
+                }
+            } else null,
+            customAvatarPath = if (isOwnCreatorProfile) activeProfile.customAvatarPath else "",
+            customAvatarData = if (isOwnCreatorProfile) activeProfile.customAvatarData else "",
+            creatorBio = ownBio,
+            onOpenStudio = if (isOwnCreatorProfile) {
+                {
+                    activeCreator = null
+                    activeTab = CommunityTabMode.STUDIO
                 }
             } else null
         )

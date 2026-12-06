@@ -715,9 +715,10 @@ class PlayerViewModel(
         val communityRepo = repository.createCommunityRepository()
             ?: return Result.failure(IllegalStateException("Servicio de comunidad no disponible."))
         val state = _uiState.value
-        val avatarKey = runCatching {
-            repository.activeProfile?.firstOrNull()?.avatarKey
-        }.getOrNull().orEmpty().ifBlank { "kitsune" }
+        val activeProfile = runCatching {
+            repository.activeProfile?.firstOrNull()
+        }.getOrNull()
+        val avatarKey = activeProfile?.avatarKey.orEmpty().ifBlank { "kitsune" }
         val detail = runCatching {
             repository.getAnimeDetail(state.slug, state.provider).getOrNull()
         }.getOrNull()
@@ -736,7 +737,8 @@ class PlayerViewModel(
             synopsis = detail?.synopsis.orEmpty(),
             genres = detail?.genres.orEmpty().take(5),
             seasonLabel = detail?.airedInfo.orEmpty().ifBlank { detail?.status.orEmpty() },
-            spoiler = spoiler
+            spoiler = spoiler,
+            authorNameOverride = activeProfile?.name.orEmpty()
         )
     }
 }

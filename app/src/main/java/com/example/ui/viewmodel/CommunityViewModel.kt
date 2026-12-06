@@ -416,7 +416,8 @@ class CommunityViewModel(
                 spoiler = spoiler || containsInlineSpoilerTag(cleanContent),
                 animeSlug = animeSlug,
                 animeTitle = animeTitle,
-                providerId = providerId
+                providerId = providerId,
+                authorNameOverride = activeProfile.value.name
             )
             _isSubmittingPost.value = false
             result.onSuccess {
@@ -527,7 +528,8 @@ class CommunityViewModel(
                 user = user,
                 authorAvatarKey = activeProfile.value.avatarKey,
                 text = cleanText,
-                spoiler = spoiler || containsInlineSpoilerTag(cleanText)
+                spoiler = spoiler || containsInlineSpoilerTag(cleanText),
+                authorNameOverride = activeProfile.value.name
             )
             _submittingReplyPostId.value = null
             result.onSuccess {
@@ -700,7 +702,8 @@ class CommunityViewModel(
                 user = user,
                 authorAvatarKey = activeProfile.value.avatarKey,
                 text = cleanText,
-                spoiler = spoiler || containsInlineSpoilerTag(cleanText)
+                spoiler = spoiler || containsInlineSpoilerTag(cleanText),
+                authorNameOverride = activeProfile.value.name
             )
             _submittingShortCommentId.value = null
             result.onSuccess {
@@ -718,6 +721,76 @@ class CommunityViewModel(
             repo.deleteShortComment(shortId, commentId).onFailure { err ->
                 _actionMessage.value = true to (err.message ?: "No se pudo eliminar el comentario.")
             }
+        }
+    }
+
+    fun updatePost(
+        postId: String,
+        topic: CommunityTopic,
+        content: String,
+        spoiler: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
+        val repo = communityRepository ?: return
+        val cleanContent = content.trim()
+        if (cleanContent.isEmpty()) return
+        viewModelScope.launch {
+            repo.updatePost(
+                postId = postId,
+                topic = topic,
+                content = cleanContent,
+                spoiler = spoiler || containsInlineSpoilerTag(cleanContent)
+            ).onSuccess {
+                _actionMessage.value = false to "Publicación actualizada."
+                onSuccess()
+            }.onFailure { err ->
+                _actionMessage.value = true to (err.message ?: "No se pudo actualizar la publicación.")
+            }
+        }
+    }
+
+    fun updateShort(
+        shortId: String,
+        caption: String,
+        spoiler: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.updateShort(
+                shortId = shortId,
+                caption = caption.trim(),
+                spoiler = spoiler || containsInlineSpoilerTag(caption)
+            ).onSuccess {
+                _actionMessage.value = false to "Short actualizado."
+                onSuccess()
+            }.onFailure { err ->
+                _actionMessage.value = true to (err.message ?: "No se pudo actualizar el short.")
+            }
+        }
+    }
+
+    fun updateCreatorIdentity(
+        name: String,
+        avatarKey: String,
+        customAvatarPath: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val cleanName = name.trim().take(40)
+        if (cleanName.isEmpty()) {
+            _actionMessage.value = true to "Escribe un nombre de creador válido."
+            return
+        }
+        val profile = activeProfile.value
+        viewModelScope.launch {
+            appRepository.updateProfile(
+                profileId = profile.id,
+                name = cleanName,
+                avatarKey = avatarKey.ifBlank { "kitsune" },
+                customAvatarPath = customAvatarPath
+            )
+            _actionMessage.value = false to "Perfil de creador guardado."
+            onSuccess()
         }
     }
 
