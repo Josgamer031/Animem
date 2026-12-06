@@ -99,6 +99,24 @@ class CommunityViewModel(
                 initialValue = UserProfile("default", "Otaku", "kitsune")
             )
 
+    val creatorProfiles: StateFlow<Map<String, com.example.community.PublicCreatorProfile>> =
+        if (!isFirebaseAvailable || communityRepository == null) {
+            MutableStateFlow(emptyMap())
+        } else {
+            communityRepository.observeCreatorProfiles()
+                .catch { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    emit(emptyMap())
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5_000L),
+                    initialValue = emptyMap()
+                )
+        }
+
+    private var lastSyncedCreatorSignature: String = ""
+
     private val _selectedTopic = MutableStateFlow<CommunityTopic?>(null)
     val selectedTopic: StateFlow<CommunityTopic?> = _selectedTopic.asStateFlow()
 
@@ -770,10 +788,62 @@ class CommunityViewModel(
         }
     }
 
+    fun syncPublicCreatorProfile(
+        bio: String = "",
+        frameId: String = "",
+        force: Boolean = false
+    ) {
+        val repo = communityRepository ?: return
+        val user = currentUser.value ?: return
+        val profile = activeProfile.value
+        val displayName = profile.name.trim()
+            .ifBlank { user.displayName?.trim().orEmpty() }
+            .ifBlank { "Otaku" }
+        val avatarKey = profile.avatarKey.ifBlank { "kitsune" }
+        val signature = "${user.uid}|$displayName|$avatarKey|${profile.customAvatarPath}|${profile.customAvatarData.length}|${bio.trim()}|${frameId.trim()}"
+        if (!force && signature == lastSyncedCreatorSignature) return
+
+        viewModelScope.launch {
+            val encodedAvatar = when {
+                profile.customAvatarData.isNotBlank() &&
+                    com.example.data.ProfileAvatarStorage.isValidCloudAvatarData(profile.customAvatarData) ->
+                    profile.customAvatarData
+                profile.customAvatarPath.isNotBlank() ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.example.data.ProfileAvatarStorage.encodeExistingAvatarToCloudData(profile.customAvatarPath)
+                    }
+                else -> ""
+            }
+            val existing = creatorProfiles.value[user.uid]
+            if (!force && existing != null &&
+                existing.displayName == displayName &&
+                existing.avatarKey == avatarKey &&
+                existing.customAvatarData == encodedAvatar &&
+                existing.bio == bio.trim() &&
+                existing.frameId == frameId.trim()
+            ) {
+                lastSyncedCreatorSignature = signature
+                return@launch
+            }
+            repo.upsertPublicCreatorProfile(
+                user = user,
+                displayName = displayName,
+                avatarKey = avatarKey,
+                customAvatarData = encodedAvatar,
+                bio = bio,
+                frameId = frameId
+            ).onSuccess {
+                lastSyncedCreatorSignature = signature
+            }
+        }
+    }
+
     fun updateCreatorIdentity(
         name: String,
         avatarKey: String,
         customAvatarPath: String,
+        bio: String = "",
+        frameId: String = "",
         onSuccess: () -> Unit = {}
     ) {
         val cleanName = name.trim().take(40)
@@ -782,14 +852,40 @@ class CommunityViewModel(
             return
         }
         val profile = activeProfile.value
+        val cleanAvatarKey = avatarKey.ifBlank { "kitsune" }
         viewModelScope.launch {
             appRepository.updateProfile(
                 profileId = profile.id,
                 name = cleanName,
-                avatarKey = avatarKey.ifBlank { "kitsune" },
+                avatarKey = cleanAvatarKey,
                 customAvatarPath = customAvatarPath
             )
-            _actionMessage.value = false to "Perfil de creador guardado."
+            val user = currentUser.value
+            val repo = communityRepository
+            if (user != null && repo != null) {
+                val encodedAvatar = when {
+                    customAvatarPath.isBlank() -> ""
+                    customAvatarPath == profile.customAvatarPath &&
+                        profile.customAvatarData.isNotBlank() &&
+                        com.example.data.ProfileAvatarStorage.isValidCloudAvatarData(profile.customAvatarData) ->
+                        profile.customAvatarData
+                    else -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.example.data.ProfileAvatarStorage.encodeExistingAvatarToCloudData(customAvatarPath)
+                    }
+                }
+                repo.upsertPublicCreatorProfile(
+                    user = user,
+                    displayName = cleanName,
+                    avatarKey = cleanAvatarKey,
+                    customAvatarData = encodedAvatar,
+                    bio = bio,
+                    frameId = frameId
+                ).onSuccess {
+                    lastSyncedCreatorSignature =
+                        "${user.uid}|$cleanName|$cleanAvatarKey|$customAvatarPath|${encodedAvatar.length}|${bio.trim()}|${frameId.trim()}"
+                }
+            }
+            _actionMessage.value = false to "Perfil de creador guardado y publicado."
             onSuccess()
         }
     }

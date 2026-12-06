@@ -140,9 +140,8 @@ fun CreatorProfileSheet(
             totalLikes = totalLikes
         )
     }
-    val activeFrame = remember(creatorProgress, isOwnProfile, selectedFrameOverride) {
+    val activeFrame = remember(creatorProgress, selectedFrameOverride) {
         if (
-            isOwnProfile &&
             selectedFrameOverride != null &&
             selectedFrameOverride.isUnlockedFor(creatorProgress.totalContributions, creatorProgress.totalLikes)
         ) {

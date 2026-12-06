@@ -321,7 +321,8 @@ fun computeCreatorFrameMap(
     allShorts: List<AnimeShort>,
     allPosts: List<CommunityPost>,
     ownUserId: String? = null,
-    ownSelectedFrame: CreatorFrameTier? = null
+    ownSelectedFrame: CreatorFrameTier? = null,
+    publicFrameOverrides: Map<String, String> = emptyMap()
 ): Map<String, CreatorFrameTier> {
     val contributionsByKey = HashMap<String, Int>()
     val likesByKey = HashMap<String, Int>()
@@ -344,6 +345,18 @@ fun computeCreatorFrameMap(
             .lastOrNull { it.isUnlockedFor(count, likes) }
             ?: CreatorFrameTier.STARTER
         result[key] = highest
+    }
+
+    for ((uid, frameId) in publicFrameOverrides) {
+        val cleanUid = uid.trim()
+        val chosen = CreatorFrameTier.fromId(frameId) ?: continue
+        if (cleanUid.isEmpty()) continue
+        val key = "uid:$cleanUid"
+        val count = contributionsByKey[key] ?: 0
+        val likes = likesByKey[key] ?: 0
+        if (chosen.isUnlockedFor(count, likes)) {
+            result[key] = chosen
+        }
     }
 
     val cleanOwnId = ownUserId?.trim().orEmpty()

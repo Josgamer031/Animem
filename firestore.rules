@@ -290,6 +290,33 @@ service cloud.firestore {
         data.updatedAt <= request.time;
     }
 
+    function isValidPublicCreatorProfile(data, creatorId) {
+      return data.userId is string &&
+        isValidId(data.userId) &&
+        data.userId == creatorId &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 60 &&
+        data.avatarKey is string &&
+        data.avatarKey.size() >= 1 &&
+        data.avatarKey.size() <= 32 &&
+        (!('customAvatarData' in data) || (
+          data.customAvatarData is string &&
+          data.customAvatarData.size() <= 90000 &&
+          (data.customAvatarData == '' || data.customAvatarData.matches('^[A-Za-z0-9+/=]+$'))
+        )) &&
+        (!('bio' in data) || (
+          data.bio is string &&
+          data.bio.size() <= 160
+        )) &&
+        (!('frameId' in data) || (
+          data.frameId is string &&
+          data.frameId.size() <= 32
+        )) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
     function isValidCloudEntitlement(data, userId, entitlementId) {
       return data.userId is string &&
         data.userId == userId &&
@@ -598,6 +625,28 @@ service cloud.firestore {
           isValidId(commentId) &&
           existing().userId == request.auth.uid;
       }
+    }
+
+    match /community/{roomId}/creators/{creatorId} {
+      allow get: if roomId == 'global' && isValidId(creatorId);
+      allow list: if roomId == 'global';
+
+      allow create, update: if isSignedIn() &&
+        roomId == 'global' &&
+        request.auth.uid == creatorId &&
+        isValidId(creatorId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'avatarKey', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'avatarKey', 'customAvatarData', 'bio', 'frameId', 'updatedAt'
+        ]) &&
+        isValidPublicCreatorProfile(incoming(), creatorId);
+
+      allow delete: if isSignedIn() &&
+        roomId == 'global' &&
+        request.auth.uid == creatorId &&
+        isValidId(creatorId);
     }
 
     match /users/{userId}/favorites/{favId} {

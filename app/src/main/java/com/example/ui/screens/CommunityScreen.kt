@@ -180,12 +180,20 @@ fun CommunityScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    val creatorProfiles by viewModel.creatorProfiles.collectAsStateWithLifecycle()
     var ownSelectedFrame by remember(currentUser?.uid) {
         mutableStateOf(
             com.example.ui.components.CreatorFramePrefs.getSelectedFrame(context, currentUser?.uid)
         )
     }
-    LaunchedEffect(currentUser?.uid, activeProfile.customAvatarPath) {
+    LaunchedEffect(
+        currentUser?.uid,
+        activeProfile.name,
+        activeProfile.avatarKey,
+        activeProfile.customAvatarPath,
+        activeProfile.customAvatarData,
+        ownSelectedFrame
+    ) {
         val uid = currentUser?.uid
         if (!uid.isNullOrBlank()) {
             com.example.ui.components.CreatorFramePrefs.setCachedAvatarPath(
@@ -193,16 +201,25 @@ fun CommunityScreen(
                 userId = uid,
                 path = activeProfile.customAvatarPath
             )
+            val savedBio = com.example.ui.components.CreatorFramePrefs.getCreatorBio(context, uid)
+            viewModel.syncPublicCreatorProfile(
+                bio = savedBio,
+                frameId = ownSelectedFrame?.id.orEmpty()
+            )
         }
     }
     val allShortsList = (shortsState as? com.example.ui.viewmodel.ShortsFeedState.Ready)?.shorts.orEmpty()
     val allPostsList = (feedState as? CommunityFeedState.Ready)?.posts.orEmpty()
-    val creatorFrameMap = remember(allShortsList, allPostsList, currentUser?.uid, ownSelectedFrame) {
+    val publicFrameOverrides = remember(creatorProfiles) {
+        creatorProfiles.mapValues { (_, profile) -> profile.frameId }
+    }
+    val creatorFrameMap = remember(allShortsList, allPostsList, currentUser?.uid, ownSelectedFrame, publicFrameOverrides) {
         com.example.ui.components.computeCreatorFrameMap(
             allShorts = allShortsList,
             allPosts = allPostsList,
             ownUserId = currentUser?.uid,
-            ownSelectedFrame = ownSelectedFrame
+            ownSelectedFrame = ownSelectedFrame,
+            publicFrameOverrides = publicFrameOverrides
         )
     }
 
@@ -603,12 +620,20 @@ fun CommunityScreen(
                             userId = currentUser?.uid,
                             frame = newFrame
                         )
+                        val bio = com.example.ui.components.CreatorFramePrefs.getCreatorBio(context, currentUser?.uid)
+                        viewModel.syncPublicCreatorProfile(
+                            bio = bio,
+                            frameId = newFrame?.id.orEmpty(),
+                            force = true
+                        )
                     },
-                    onSaveIdentity = { name, avatarKey, customAvatarPath, _ ->
+                    onSaveIdentity = { name, avatarKey, customAvatarPath, bio ->
                         viewModel.updateCreatorIdentity(
                             name = name,
                             avatarKey = avatarKey,
-                            customAvatarPath = customAvatarPath
+                            customAvatarPath = customAvatarPath,
+                            bio = bio,
+                            frameId = ownSelectedFrame?.id.orEmpty()
                         )
                     },
                     onUpdatePost = { postId, topic, content, spoiler, onDone ->
@@ -648,6 +673,7 @@ fun CommunityScreen(
                     onOpenCreator = { activeCreator = it },
                     creatorFrames = creatorFrameMap,
                     activeProfile = activeProfile,
+                    creatorProfiles = creatorProfiles,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -987,6 +1013,7 @@ fun CommunityScreen(
                                             com.example.ui.components.resolveCreatorKey(post.userId, post.authorName)
                                         ] ?: com.example.ui.components.CreatorFrameTier.STARTER,
                                         activeProfile = activeProfile,
+                                        publicCreator = creatorProfiles[post.userId],
                                         modifier = Modifier.animateItem()
                                     )
                                 }
@@ -1002,6 +1029,7 @@ fun CommunityScreen(
 
     activeCreator?.let { target ->
         val isOwnCreatorProfile = !currentUser?.uid.isNullOrBlank() && target.userId == currentUser?.uid
+        val publicProfile = creatorProfiles[target.userId]
         val sheetCustomPath = if (isOwnCreatorProfile) {
             activeProfile.customAvatarPath
         } else {
@@ -1009,22 +1037,38 @@ fun CommunityScreen(
                 com.example.ui.components.CreatorFramePrefs.getCachedAvatarPath(context, target.userId)
             }
         }
-        val sheetCustomData = if (isOwnCreatorProfile) activeProfile.customAvatarData else ""
-        val displayTarget = if (isOwnCreatorProfile) {
-            target.copy(
+        val sheetCustomData = when {
+            isOwnCreatorProfile && activeProfile.customAvatarData.isNotBlank() -> activeProfile.customAvatarData
+            !publicProfile?.customAvatarData.isNullOrBlank() -> publicProfile!!.customAvatarData
+            else -> ""
+        }
+        val sheetFrameOverride = if (isOwnCreatorProfile) {
+            ownSelectedFrame
+        } else {
+            com.example.ui.components.CreatorFrameTier.fromId(publicProfile?.frameId)
+        }
+        val displayTarget = when {
+            isOwnCreatorProfile -> target.copy(
                 authorName = activeProfile.name.ifBlank { target.authorName },
                 authorAvatarKey = activeProfile.avatarKey.ifBlank { target.authorAvatarKey },
                 authorAvatarUrl = ""
             )
-        } else if (sheetCustomPath.isNotBlank()) {
-            target.copy(authorAvatarUrl = "")
-        } else target
-        val ownBio = if (isOwnCreatorProfile) {
+            publicProfile != null -> target.copy(
+                authorName = publicProfile.displayName.ifBlank { target.authorName },
+                authorAvatarKey = publicProfile.avatarKey.ifBlank { target.authorAvatarKey },
+                authorAvatarUrl = ""
+            )
+            sheetCustomPath.isNotBlank() -> target.copy(authorAvatarUrl = "")
+            else -> target
+        }
+        val sheetBio = if (isOwnCreatorProfile) {
             com.example.ui.components.CreatorFramePrefs.getCreatorBio(
                 context,
                 currentUser?.uid?.ifBlank { activeProfile.id }
-            )
-        } else ""
+            ).ifBlank { publicProfile?.bio.orEmpty() }
+        } else {
+            publicProfile?.bio.orEmpty()
+        }
         com.example.ui.components.CreatorProfileSheet(
             creator = displayTarget,
             allShorts = allShortsList,
@@ -1039,7 +1083,7 @@ fun CommunityScreen(
                 onPlayEpisode(slug, ep, title, coverUrl, providerId, epUrl)
             },
             isOwnProfile = isOwnCreatorProfile,
-            selectedFrameOverride = if (isOwnCreatorProfile) ownSelectedFrame else null,
+            selectedFrameOverride = sheetFrameOverride,
             onSelectFrame = if (isOwnCreatorProfile) {
                 { newFrame ->
                     ownSelectedFrame = newFrame
@@ -1048,11 +1092,16 @@ fun CommunityScreen(
                         userId = currentUser?.uid,
                         frame = newFrame
                     )
+                    viewModel.syncPublicCreatorProfile(
+                        bio = sheetBio,
+                        frameId = newFrame?.id.orEmpty(),
+                        force = true
+                    )
                 }
             } else null,
             customAvatarPath = sheetCustomPath,
             customAvatarData = sheetCustomData,
-            creatorBio = ownBio,
+            creatorBio = sheetBio,
             onOpenStudio = if (isOwnCreatorProfile) {
                 {
                     activeCreator = null
@@ -1417,6 +1466,7 @@ private fun CommunityPostCard(
     onOpenCreator: () -> Unit = {},
     creatorFrame: com.example.ui.components.CreatorFrameTier = com.example.ui.components.CreatorFrameTier.STARTER,
     activeProfile: UserProfile? = null,
+    publicCreator: com.example.community.PublicCreatorProfile? = null,
     modifier: Modifier = Modifier
 ) {
     val isLiked = currentUserId.isNotBlank() && currentUserId in post.likedUserIds
@@ -1474,19 +1524,27 @@ private fun CommunityPostCard(
                             com.example.ui.components.CreatorFramePrefs.getCachedAvatarPath(postContext, post.userId)
                         }
                     }
-                    val resolvedCustomData = if (useOwnProfile) activeProfile!!.customAvatarData else ""
-                    val displayAvatarKey = if (useOwnProfile) {
-                        activeProfile!!.avatarKey.ifBlank { post.authorAvatarKey }
-                    } else {
-                        post.authorAvatarKey
+                    val resolvedCustomData = when {
+                        useOwnProfile && activeProfile!!.customAvatarData.isNotBlank() -> activeProfile.customAvatarData
+                        !publicCreator?.customAvatarData.isNullOrBlank() -> publicCreator!!.customAvatarData
+                        else -> ""
                     }
-                    val displayAuthorName = if (useOwnProfile && activeProfile!!.name.isNotBlank()) {
-                        activeProfile.name
-                    } else {
-                        post.authorName.ifBlank { "Otaku" }
+                    val displayAvatarKey = when {
+                        useOwnProfile -> activeProfile!!.avatarKey.ifBlank { post.authorAvatarKey }
+                        !publicCreator?.avatarKey.isNullOrBlank() -> publicCreator!!.avatarKey
+                        else -> post.authorAvatarKey
                     }
+                    val displayAuthorName = when {
+                        useOwnProfile && activeProfile!!.name.isNotBlank() -> activeProfile.name
+                        !publicCreator?.displayName.isNullOrBlank() -> publicCreator!!.displayName
+                        else -> post.authorName.ifBlank { "Otaku" }
+                    }
+                    val hasAnyProfileOverride = useOwnProfile ||
+                        resolvedCustomPath.isNotBlank() ||
+                        resolvedCustomData.isNotBlank() ||
+                        publicCreator != null
                     com.example.ui.components.CreatorFramedAvatar(
-                        avatarUrl = if (useOwnProfile || resolvedCustomPath.isNotBlank()) "" else post.authorAvatarUrl,
+                        avatarUrl = if (hasAnyProfileOverride) "" else post.authorAvatarUrl,
                         avatarKey = displayAvatarKey,
                         authorName = displayAuthorName,
                         frame = creatorFrame,

@@ -162,6 +162,7 @@ fun CommunityShortsSection(
     onOpenCreator: (CreatorProfileTarget) -> Unit = {},
     creatorFrames: Map<String, CreatorFrameTier> = emptyMap(),
     activeProfile: com.example.model.UserProfile? = null,
+    creatorProfiles: Map<String, com.example.community.PublicCreatorProfile> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     var activeCommentsShort by remember { mutableStateOf<AnimeShort?>(null) }
@@ -384,7 +385,8 @@ fun CommunityShortsSection(
                                 },
                                 creatorFrame = creatorFrames[resolveCreatorKey(short.userId, short.authorName)]
                                     ?: CreatorFrameTier.STARTER,
-                                activeProfile = activeProfile
+                                activeProfile = activeProfile,
+                                publicCreator = creatorProfiles[short.userId]
                             )
                         }
                     }
@@ -451,7 +453,8 @@ private fun ShortFeedCard(
     onPlayEpisode: () -> Unit,
     onOpenCreator: () -> Unit = {},
     creatorFrame: CreatorFrameTier = CreatorFrameTier.STARTER,
-    activeProfile: com.example.model.UserProfile? = null
+    activeProfile: com.example.model.UserProfile? = null,
+    publicCreator: com.example.community.PublicCreatorProfile? = null
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
@@ -647,10 +650,10 @@ private fun ShortFeedCard(
                                 )
                             ) {
                                 append(
-                                    if (isOwner && !activeProfile?.name.isNullOrBlank()) {
-                                        activeProfile!!.name
-                                    } else {
-                                        short.authorName
+                                    when {
+                                        isOwner && !activeProfile?.name.isNullOrBlank() -> activeProfile!!.name
+                                        !publicCreator?.displayName.isNullOrBlank() -> publicCreator!!.displayName
+                                        else -> short.authorName
                                     }
                                 )
                             }
@@ -864,19 +867,27 @@ private fun ShortFeedCard(
                             CreatorFramePrefs.getCachedAvatarPath(cardContext, short.userId)
                         }
                     }
-                    val resolvedCustomData = if (useOwnProfile) activeProfile!!.customAvatarData else ""
-                    val displayAvatarKey = if (useOwnProfile) {
-                        activeProfile!!.avatarKey.ifBlank { short.authorAvatarKey }
-                    } else {
-                        short.authorAvatarKey
+                    val resolvedCustomData = when {
+                        useOwnProfile && activeProfile!!.customAvatarData.isNotBlank() -> activeProfile.customAvatarData
+                        !publicCreator?.customAvatarData.isNullOrBlank() -> publicCreator!!.customAvatarData
+                        else -> ""
                     }
-                    val displayAuthorName = if (useOwnProfile && activeProfile!!.name.isNotBlank()) {
-                        activeProfile.name
-                    } else {
-                        short.authorName
+                    val displayAvatarKey = when {
+                        useOwnProfile -> activeProfile!!.avatarKey.ifBlank { short.authorAvatarKey }
+                        !publicCreator?.avatarKey.isNullOrBlank() -> publicCreator!!.avatarKey
+                        else -> short.authorAvatarKey
                     }
+                    val displayAuthorName = when {
+                        useOwnProfile && activeProfile!!.name.isNotBlank() -> activeProfile.name
+                        !publicCreator?.displayName.isNullOrBlank() -> publicCreator!!.displayName
+                        else -> short.authorName
+                    }
+                    val hasAnyProfileOverride = useOwnProfile ||
+                        resolvedCustomPath.isNotBlank() ||
+                        resolvedCustomData.isNotBlank() ||
+                        publicCreator != null
                     CreatorFramedAvatar(
-                        avatarUrl = if (useOwnProfile || resolvedCustomPath.isNotBlank()) "" else short.authorAvatarUrl,
+                        avatarUrl = if (hasAnyProfileOverride) "" else short.authorAvatarUrl,
                         avatarKey = displayAvatarKey,
                         authorName = "Perfil de $displayAuthorName",
                         frame = creatorFrame,

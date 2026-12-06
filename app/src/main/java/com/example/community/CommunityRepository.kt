@@ -21,6 +21,19 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
+import com.example.data.ProfileAvatarStorage
+import com.google.firebase.firestore.IgnoreExtraProperties
+
+@IgnoreExtraProperties
+data class PublicCreatorProfile(
+    val userId: String = "",
+    val displayName: String = "",
+    val avatarKey: String = "kitsune",
+    val customAvatarData: String = "",
+    val bio: String = "",
+    val frameId: String = ""
+)
+
 class CommunityRepository(context: Context) {
 
     private val db: FirebaseFirestore =
@@ -31,6 +44,72 @@ class CommunityRepository(context: Context) {
 
     private fun repliesCollection(postId: String) =
         postsCollection().document(postId).collection("replies")
+
+    private fun creatorsCollection() =
+        db.collection("community").document("global").collection("creators")
+
+    fun observeCreatorProfiles(): Flow<Map<String, PublicCreatorProfile>> =
+        creatorsCollection()
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .limit(120)
+            .snapshots()
+            .map { snapshot ->
+                val map = HashMap<String, PublicCreatorProfile>(snapshot.documents.size)
+                for (doc in snapshot.documents) {
+                    val uid = doc.getString("userId")?.trim()?.takeIf { it.isNotBlank() } ?: doc.id
+                    val rawAvatar = doc.getString("customAvatarData")?.trim().orEmpty()
+                    val safeAvatar = if (ProfileAvatarStorage.isValidCloudAvatarData(rawAvatar)) rawAvatar else ""
+                    map[uid] = PublicCreatorProfile(
+                        userId = uid,
+                        displayName = doc.getString("displayName")?.trim().orEmpty(),
+                        avatarKey = doc.getString("avatarKey")?.trim().orEmpty().ifBlank { "kitsune" },
+                        customAvatarData = safeAvatar,
+                        bio = doc.getString("bio")?.trim().orEmpty(),
+                        frameId = doc.getString("frameId")?.trim().orEmpty()
+                    )
+                }
+                map
+            }
+
+    suspend fun upsertPublicCreatorProfile(
+        user: FirebaseUser,
+        displayName: String,
+        avatarKey: String,
+        customAvatarData: String,
+        bio: String,
+        frameId: String
+    ): Result<Unit> {
+        val uid = user.uid.trim()
+        if (uid.isEmpty()) return Result.failure(IllegalStateException("Usuario no autenticado."))
+        val cleanName = displayName.trim()
+            .ifBlank { user.displayName?.trim().orEmpty() }
+            .ifBlank { "Otaku" }
+            .take(60)
+        val cleanAvatarKey = avatarKey.trim().ifBlank { "kitsune" }.take(32)
+        val cleanAvatarData = customAvatarData.trim().let {
+            if (ProfileAvatarStorage.isValidCloudAvatarData(it)) it else ""
+        }
+        val cleanBio = bio.trim().take(160)
+        val cleanFrameId = frameId.trim().take(32)
+        val path = "community/global/creators/$uid"
+        return try {
+            val payload = hashMapOf<String, Any>(
+                "userId" to uid,
+                "displayName" to cleanName,
+                "avatarKey" to cleanAvatarKey,
+                "customAvatarData" to cleanAvatarData,
+                "bio" to cleanBio,
+                "frameId" to cleanFrameId,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            creatorsCollection().document(uid).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(Exception(handleFirestoreError(e, OperationType.UPDATE, path)))
+        }
+    }
 
     fun observePosts(): Flow<List<CommunityPost>> =
         postsCollection()
