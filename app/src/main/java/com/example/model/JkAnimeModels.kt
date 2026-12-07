@@ -287,6 +287,28 @@ data class TopGenreStat(
     val percent: Int
 )
 
+data class SpiritCompanion(
+    val id: String,
+    val name: String,
+    val title: String,
+    val tagline: String,
+    val traitBadge: String,
+    val matchReason: String,
+    val accentHex: Long
+) {
+    companion object {
+        val DEFAULT = SpiritCompanion(
+            id = "kitsune_spark",
+            name = "Kitsune Chispa",
+            title = "Espíritu de la Primera Llama",
+            tagline = "Curioso, veloz y siempre listo para descubrir el próximo gran estreno.",
+            traitBadge = "Explorador",
+            matchReason = "Acompaña tus primeros episodios en KitsuneStream",
+            accentHex = 0xFFFF6B4A
+        )
+    }
+}
+
 data class ProfileWatchStats(
     val totalEpisodesWatched: Int = 0,
     val uniqueAnimesWatched: Int = 0,
@@ -302,11 +324,14 @@ data class ProfileWatchStats(
     val period: WrappedPeriod = WrappedPeriod.ALL_TIME,
     val activeDaysCount: Int = 0,
     val longestStreakDays: Int = 0,
+    val currentStreakDays: Int = 0,
+    val topGenresSharePercent: Int = 0,
     val favoriteHourRangeLabel: String = "Sin horario fijo",
     val favoriteWeekdayLabel: String = "Cualquier día",
     val otakuRankTitle: String = "Kitsune en Entrenamiento",
     val otakuRankSubtitle: String = "Tu aventura anime apenas comienza",
-    val otakuAuraLabel: String = "Chispa Inicial"
+    val otakuAuraLabel: String = "Chispa Inicial",
+    val spiritCompanion: SpiritCompanion = SpiritCompanion.DEFAULT
 ) {
     val totalInList: Int
         get() = watchingCount + planToWatchCount + completedCount + droppedCount
@@ -477,6 +502,25 @@ fun computeProfileWatchStats(
         prevDay = day
     }
 
+    // Active current streak ending today or yesterday
+    cal.timeInMillis = nowMillis
+    cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+    cal.set(java.util.Calendar.MINUTE, 0)
+    cal.set(java.util.Calendar.SECOND, 0)
+    cal.set(java.util.Calendar.MILLISECOND, 0)
+    val todayDayKey = cal.timeInMillis / 86_400_000L
+    var activeStreakDays = 0
+    if (dayKeys.isNotEmpty()) {
+        val lastDay = dayKeys.last()
+        if (lastDay == todayDayKey || lastDay == todayDayKey - 1L) {
+            var cursor = lastDay
+            while (cursor in dayKeys) {
+                activeStreakDays++
+                cursor--
+            }
+        }
+    }
+
     val peakBucket = if (validTimestamps.isEmpty()) -1 else hourBuckets.indices.maxByOrNull { hourBuckets[it] } ?: -1
     val favoriteHourLabel = when (peakBucket) {
         0 -> "Madrugada (00:00 – 05:59)"
@@ -549,6 +593,108 @@ fun computeProfileWatchStats(
         )
     }
 
+    val topGenresSharePercent = topGenres.take(3).sumOf { it.percent }.coerceIn(0, 100)
+    val primaryGenreName = topGenres.firstOrNull()?.name.orEmpty()
+    val primaryGenreNorm = java.text.Normalizer.normalize(primaryGenreName.lowercase(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+
+    val spiritCompanion = when {
+        distinctEpisodes.isEmpty() -> SpiritCompanion.DEFAULT
+        primaryGenreNorm.contains("accion") || primaryGenreNorm.contains("shonen") ||
+            primaryGenreNorm.contains("artes marciales") || primaryGenreNorm.contains("superpoderes") -> SpiritCompanion(
+            id = "crimson_kitsune",
+            name = "Kitsune Carmesí",
+            title = "Espíritu de Batalla",
+            tagline = "Vive por los clímax épicos, los power-ups imposibles y los arcos de torneo.",
+            traitBadge = "Energía Alta",
+            matchReason = "Tu género dominante es $primaryGenreName (${topGenres.firstOrNull()?.percent ?: 0}%)",
+            accentHex = 0xFFFF5252
+        )
+        primaryGenreNorm.contains("fantasia") || primaryGenreNorm.contains("magia") ||
+            primaryGenreNorm.contains("aventura") || primaryGenreNorm.contains("isekai") -> SpiritCompanion(
+            id = "astral_dragon",
+            name = "Dragón Estelar",
+            title = "Guardián de Otros Mundos",
+            tagline = "Siempre listo para cruzar un portal y explorar reinos mágicos sin mapa.",
+            traitBadge = "Soñador",
+            matchReason = "Aventurero por tu pasión en $primaryGenreName (${topGenres.firstOrNull()?.percent ?: 0}%)",
+            accentHex = 0xFF7C4DFF
+        )
+        primaryGenreNorm.contains("romance") || primaryGenreNorm.contains("shojo") ||
+            primaryGenreNorm.contains("drama") -> SpiritCompanion(
+            id = "sakura_mochi",
+            name = "Sakura Mochi",
+            title = "Emisario del Corazón",
+            tagline = "Disfruta cada mirada bajo los cerezos y nunca perdona un final agridulce.",
+            traitBadge = "Emotivo",
+            matchReason = "Elegido por tu afinidad con $primaryGenreName (${topGenres.firstOrNull()?.percent ?: 0}%)",
+            accentHex = 0xFFFF6EC7
+        )
+        primaryGenreNorm.contains("comedia") || primaryGenreNorm.contains("parodia") ||
+            primaryGenreNorm.contains("recuentos") || primaryGenreNorm.contains("escolar") ||
+            primaryGenreNorm.contains("slice") -> SpiritCompanion(
+            id = "tanuki_chill",
+            name = "Tanuki Chispa",
+            title = "Maestro del Buen Rollo",
+            tagline = "Convierte cualquier tarde en risas, ramen y episodios ligeros sin estrés.",
+            traitBadge = "Buena Vibra",
+            matchReason = "Conectado con tus maratones de $primaryGenreName (${topGenres.firstOrNull()?.percent ?: 0}%)",
+            accentHex = 0xFFFFB74D
+        )
+        primaryGenreNorm.contains("misterio") || primaryGenreNorm.contains("suspenso") ||
+            primaryGenreNorm.contains("psicologico") || primaryGenreNorm.contains("terror") ||
+            primaryGenreNorm.contains("seinen") -> SpiritCompanion(
+            id = "shadow_wolf",
+            name = "Lobo Sombrío",
+            title = "Estratega de las Sombras",
+            tagline = "Ama los giros de guion, las teorías oscuras y los duelos de ingenio.",
+            traitBadge = "Analítico",
+            matchReason = "Forjado por tu gusto en $primaryGenreName (${topGenres.firstOrNull()?.percent ?: 0}%)",
+            accentHex = 0xFF40C4FF
+        )
+        primaryGenreNorm.contains("ciencia ficcion") || primaryGenreNorm.contains("mecha") ||
+            primaryGenreNorm.contains("sci") || primaryGenreNorm.contains("espacial") -> SpiritCompanion(
+            id = "neon_owl",
+            name = "Búho Neón",
+            title = "Sabio del Futuro",
+            tagline = "Fascinado por futuros distópicos, mechas gigantes y mundos cyberpunk.",
+            traitBadge = "Visionario",
+            matchReason = "Desbloqueado por tu gusto en $primaryGenreName (${topGenres.firstOrNull()?.percent ?: 0}%)",
+            accentHex = 0xFF00E5FF
+        )
+        primaryGenreNorm.contains("deportes") || longestStreak >= 5 -> SpiritCompanion(
+            id = "thunder_inu",
+            name = "Inu Relámpago",
+            title = "Espíritu Imparable",
+            tagline = "Disciplina y constancia: un episodio más antes de dormir nunca falla.",
+            traitBadge = "Constante",
+            matchReason = if (longestStreak >= 5) {
+                "Racha máxima de $longestStreak días seguidos viendo anime"
+            } else {
+                "Impulsado por tu pasión en $primaryGenreName"
+            },
+            accentHex = 0xFFFFD740
+        )
+        peakBucket == 0 -> SpiritCompanion(
+            id = "midnight_owl",
+            name = "Búho Sabio",
+            title = "Centinela de Madrugada",
+            tagline = "Cuando la ciudad duerme, tus mejores episodios apenas comienzan.",
+            traitBadge = "Nocturno",
+            matchReason = "Tu horario pico es de madrugada",
+            accentHex = 0xFF8C9EFF
+        )
+        else -> SpiritCompanion(
+            id = "wandering_neko",
+            name = "Neko Errante",
+            title = "Viajero de Géneros",
+            tagline = "Libre y ecléctico: salta de una historia a otra siguiendo su instinto.",
+            traitBadge = "Versátil",
+            matchReason = "Has explorado $uniqueAnimes animes distintos",
+            accentHex = 0xFF69F0AE
+        )
+    }
+
     return ProfileWatchStats(
         totalEpisodesWatched = distinctEpisodes.size,
         uniqueAnimesWatched = uniqueAnimes,
@@ -564,11 +710,14 @@ fun computeProfileWatchStats(
         period = period,
         activeDaysCount = dayKeys.size,
         longestStreakDays = longestStreak,
+        currentStreakDays = activeStreakDays,
+        topGenresSharePercent = topGenresSharePercent,
         favoriteHourRangeLabel = favoriteHourLabel,
         favoriteWeekdayLabel = favoriteWeekdayLabel,
         otakuRankTitle = rankTitle,
         otakuRankSubtitle = rankSubtitle,
-        otakuAuraLabel = auraLabel
+        otakuAuraLabel = auraLabel,
+        spiritCompanion = spiritCompanion
     )
 }
 
@@ -601,14 +750,6 @@ sealed interface LaunchDeepLink {
 
     data class OpenTab(
         val tabId: String
-    ) : LaunchDeepLink
-
-    data class PayPalReturn(
-        val orderId: String
-    ) : LaunchDeepLink
-
-    data class PayPalCancel(
-        val orderId: String
     ) : LaunchDeepLink
 }
 

@@ -164,9 +164,6 @@ import com.example.R
 import com.example.ads.EpisodeAdCadence
 import com.example.ads.InterstitialAdStatus
 import com.example.ads.LocalInterstitialAdManager
-import com.example.billing.LocalAdFreeCheckoutLauncher
-import com.example.billing.LocalPayPalCheckoutManager
-import com.example.billing.PayPalCheckoutUiState
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.data.AppWallpaperStorage
 import com.example.model.AnimeProvider
@@ -1712,61 +1709,6 @@ private fun PlaybackSettingsBottomSheet(
     }
 
     val activity = context as? android.app.Activity
-    val payPalManager = LocalPayPalCheckoutManager.current
-    val adFreeCheckoutLauncher = LocalAdFreeCheckoutLauncher.current
-    val payPalState by (payPalManager?.uiState ?: remember { MutableStateFlow(PayPalCheckoutUiState()) })
-        .collectAsStateWithLifecycle()
-    val isAdFreeActive = preferences.isAdFree
-    val isSignedInWithGoogle = cloudSyncState.isSignedIn ||
-        runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
-    var showPayPalOrderDialog by remember { mutableStateOf(false) }
-    var manualOrderIdInput by remember { mutableStateOf("") }
-
-    if (showPayPalOrderDialog) {
-        AlertDialog(
-            onDismissRequest = { showPayPalOrderDialog = false },
-            title = { Text(stringResource(R.string.paypal_restore_dialog_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(R.string.paypal_restore_dialog_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = manualOrderIdInput,
-                        onValueChange = { manualOrderIdInput = it.trim() },
-                        label = { Text(stringResource(R.string.paypal_restore_dialog_hint)) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("paypal_restore_order_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val entered = manualOrderIdInput.trim()
-                        showPayPalOrderDialog = false
-                        payPalManager?.verifyPendingOrExistingOrder(
-                            manualOrderId = entered,
-                            captureIfApproved = true
-                        )
-                    },
-                    enabled = manualOrderIdInput.trim().length >= 8 && !payPalState.isBusy,
-                    modifier = Modifier.testTag("paypal_restore_confirm_button")
-                ) {
-                    Text(stringResource(R.string.ad_free_verify))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPayPalOrderDialog = false }) {
-                    Text(stringResource(R.string.paypal_cancel_pending))
-                }
-            }
-        )
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1907,20 +1849,6 @@ private fun PlaybackSettingsBottomSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (isAdFreeActive) {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = CutCornerShape(4.dp)
-                                        ) {
-                                            Text(
-                                                text = "PRO",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Black,
-                                                color = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -3141,8 +3069,7 @@ private fun PlaybackSettingsBottomSheet(
             val accountSummary = remember(
                 activeProfile.name,
                 cloudSyncState.isSignedIn,
-                cloudSyncState.userEmail,
-                isAdFreeActive
+                cloudSyncState.userEmail
             ) {
                 buildString {
                     append("Perfil: ${activeProfile.name}")
@@ -3154,9 +3081,6 @@ private fun PlaybackSettingsBottomSheet(
                             "Sin respaldo"
                         }
                     )
-                    if (isAdFreeActive) {
-                        append(" · Sin anuncios")
-                    }
                 }
             }
             SettingsCategoryCard(
@@ -3357,268 +3281,7 @@ private fun PlaybackSettingsBottomSheet(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Ad-free purchase card (PayPal + Google account)
-                Surface(
-                    color = if (isAdFreeActive) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                    } else {
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f)
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isAdFreeActive) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.40f)
-                        }
-                    ),
-                    modifier = Modifier.testTag("settings_ad_free_card")
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = if (isAdFreeActive) {
-                                        Icons.Rounded.Verified
-                                    } else {
-                                        Icons.Rounded.WorkspacePremium
-                                    },
-                                    contentDescription = null,
-                                    tint = if (isAdFreeActive) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.secondary
-                                    },
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = stringResource(
-                                        if (isAdFreeActive) R.string.ad_free_active_title else R.string.ad_free_title
-                                    ),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Surface(
-                                color = if (isAdFreeActive) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-                                } else {
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
-                                },
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text(
-                                    text = if (isAdFreeActive) {
-                                        stringResource(R.string.ad_free_active_badge)
-                                    } else {
-                                        "$${payPalState.priceUsd} USD"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isAdFreeActive) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.secondary
-                                    },
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = stringResource(
-                                if (isAdFreeActive) R.string.ad_free_active_desc else R.string.ad_free_desc
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        if (isAdFreeActive && preferences.payPalOrderId.isNotBlank()) {
-                            Text(
-                                text = stringResource(R.string.paypal_active_order_info, preferences.payPalOrderId),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        if (!payPalState.statusMessage.isNullOrBlank()) {
-                            Text(
-                                text = payPalState.statusMessage.orEmpty(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (payPalState.isError) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.secondary
-                                }
-                            )
-                        }
-
-                        if (!isAdFreeActive) {
-                            if (!isSignedInWithGoogle) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AccountCircle,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.paypal_signin_required_notice),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            } else if (cloudSyncState.userEmail.isNotBlank()) {
-                                Text(
-                                    text = stringResource(R.string.paypal_linked_account_info, cloudSyncState.userEmail),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-
-                            Button(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    val launcher = adFreeCheckoutLauncher
-                                    if (launcher != null) {
-                                        launcher()
-                                    } else {
-                                        val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-                                        payPalManager?.startCheckout(activity, userId = currentUid)
-                                    }
-                                },
-                                enabled = !payPalState.isBusy,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_ad_free_paypal_button")
-                            ) {
-                                if (payPalState.isBusy) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color.White
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                } else {
-                                    Icon(
-                                        imageVector = if (isSignedInWithGoogle) {
-                                            Icons.Rounded.WorkspacePremium
-                                        } else {
-                                            Icons.Rounded.AccountCircle
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                }
-                                Text(
-                                    text = stringResource(
-                                        if (isSignedInWithGoogle) {
-                                            R.string.paypal_pay_cta
-                                        } else {
-                                            R.string.paypal_signin_required_cta
-                                        },
-                                        payPalState.priceUsd
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-
-                            if (!payPalState.pendingOrderId.isNullOrBlank()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            payPalManager?.verifyPendingOrExistingOrder(captureIfApproved = true)
-                                        },
-                                        enabled = !payPalState.isBusy,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("settings_ad_free_paypal_verify_button")
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.paypal_verify_payment),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = { payPalManager?.reopenPendingCheckout(activity) },
-                                        enabled = !payPalState.isBusy,
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Text(stringResource(R.string.paypal_reopen_checkout))
-                                    }
-                                    TextButton(
-                                        onClick = { payPalManager?.cancelPendingCheckout() },
-                                        enabled = !payPalState.isBusy,
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Text(stringResource(R.string.paypal_cancel_pending))
-                                    }
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (!isSignedInWithGoogle) {
-                                        adFreeCheckoutLauncher?.invoke()
-                                    } else {
-                                        showPayPalOrderDialog = true
-                                    }
-                                },
-                                enabled = !payPalState.isBusy,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_ad_free_restore_paypal_button")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.paypal_restore_id_cta),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (!isAdFreeActive) {
+                run {
                     val adManager = LocalInterstitialAdManager.current
                     val adStatus by (adManager?.adStatus ?: remember { kotlinx.coroutines.flow.MutableStateFlow<InterstitialAdStatus>(InterstitialAdStatus.Idle) })
                         .collectAsStateWithLifecycle()

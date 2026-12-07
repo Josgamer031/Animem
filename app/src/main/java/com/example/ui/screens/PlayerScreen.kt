@@ -288,18 +288,14 @@ fun PlayerScreen(
     var pendingAdSeq by rememberSaveable { mutableIntStateOf(0) }
     var consumedAdSeq by rememberSaveable { mutableIntStateOf(0) }
 
-    LaunchedEffect(state.adTriggerSeq, userPreferences.isAdFree) {
-        if (!userPreferences.isAdFree && state.adTriggerSeq > pendingAdSeq) {
+    LaunchedEffect(state.adTriggerSeq) {
+        if (state.adTriggerSeq > pendingAdSeq) {
             pendingAdSeq = state.adTriggerSeq
             adManager?.preload(preferredContext = activity, forceResetRetries = true)
         }
     }
 
-    LaunchedEffect(pendingAdSeq, consumedAdSeq, isAdReady, adStatus, isInPipMode, lifecycleState, activity, userPreferences.isAdFree) {
-        if (userPreferences.isAdFree) {
-            consumedAdSeq = pendingAdSeq
-            return@LaunchedEffect
-        }
+    LaunchedEffect(pendingAdSeq, consumedAdSeq, isAdReady, adStatus, isInPipMode, lifecycleState, activity) {
         if (pendingAdSeq > consumedAdSeq &&
             !isInPipMode &&
             lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
@@ -310,7 +306,7 @@ fun PlayerScreen(
             } else if (adManager != null) {
                 // Wait up to 4.5s for Unity Ads to finish loading, then show fallback without canceling background load
                 delay(4_500L)
-                if (pendingAdSeq > consumedAdSeq && !isInPipMode && !userPreferences.isAdFree) {
+                if (pendingAdSeq > consumedAdSeq && !isInPipMode) {
                     val displayed = if (adManager.isAdReady.value) {
                         adManager.showIfReady(activity) || adManager.showFallbackNow(keepPendingLoad = true)
                     } else {

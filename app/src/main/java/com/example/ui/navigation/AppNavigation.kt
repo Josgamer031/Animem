@@ -449,8 +449,6 @@ private fun KitsuneMainShell(
                         restoreState = true
                     }
                 }
-                is LaunchDeepLink.PayPalReturn,
-                is LaunchDeepLink.PayPalCancel -> Unit
             }
         }.isSuccess
         if (handled) {

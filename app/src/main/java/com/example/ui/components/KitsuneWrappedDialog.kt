@@ -106,7 +106,7 @@ import com.example.model.WrappedPeriod
 import com.example.model.formatWatchDuration
 import kotlinx.coroutines.launch
 
-private const val WRAPPED_SLIDE_COUNT = 6
+private const val WRAPPED_SLIDE_COUNT = 7
 private const val SLIDE_AUTO_DURATION_MS = 6500
 
 private fun slideForPage(page: Int): WrappedExportSlide = when (page) {
@@ -115,6 +115,7 @@ private fun slideForPage(page: Int): WrappedExportSlide = when (page) {
     2 -> WrappedExportSlide.TOP_FIVE
     3 -> WrappedExportSlide.TOP_GENRES
     4 -> WrappedExportSlide.OTAKU_DNA
+    5 -> WrappedExportSlide.SPIRIT_COMPANION
     else -> WrappedExportSlide.FULL_POSTER
 }
 
@@ -535,6 +536,7 @@ fun KitsuneWrappedDialog(
                                 2 -> WrappedTopFiveSlide(stats, primary, secondary, glow)
                                 3 -> WrappedTopGenresSlide(stats, primary, secondary, glow)
                                 4 -> WrappedAudioAndHabitSlide(stats, primary, secondary, glow)
+                                5 -> WrappedSpiritCompanionSlide(stats, primary, secondary, glow)
                                 else -> WrappedSharePosterSlide(
                                     profile = profile,
                                     stats = stats,

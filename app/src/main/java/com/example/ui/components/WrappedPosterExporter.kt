@@ -59,7 +59,8 @@ enum class WrappedExportSlide(val id: String, val label: String) {
     TOP_ONE("top1", "Anime #1"),
     TOP_FIVE("top5", "Top 5 animes"),
     TOP_GENRES("genres", "Géneros favoritos"),
-    OTAKU_DNA("dna", "ADN Otaku")
+    OTAKU_DNA("dna", "ADN Otaku"),
+    SPIRIT_COMPANION("companion", "Compañero espiritual")
 }
 
 enum class WrappedThemePalette(
@@ -357,8 +358,10 @@ object WrappedPosterExporter {
     private fun buildShareCaption(profileName: String, stats: ProfileWatchStats): String {
         val topLine = stats.topAnime?.let { " · Anime #1: ${it.animeTitle}" }.orEmpty()
         val genreLine = stats.topGenre?.let { " · Género #1: ${it.name}" }.orEmpty()
+        val streakLine = if (stats.longestStreakDays > 0) " · Mejor racha: ${stats.longestStreakDays} días" else ""
         return "Mi Kitsune Wrapped · ${stats.period.label} ($profileName): ${formatWatchDuration(stats.totalWatchTimeMs)}, " +
-            "${stats.totalEpisodesWatched} episodios vistos$topLine$genreLine · Rango: ${stats.otakuRankTitle}."
+            "${stats.totalEpisodesWatched} episodios vistos$topLine$genreLine$streakLine · " +
+            "Rango: ${stats.otakuRankTitle} · Compañero: ${stats.spiritCompanion.name}."
     }
 
     private suspend fun loadRemoteBitmap(
@@ -683,6 +686,7 @@ object WrappedPosterExporter {
                 WrappedExportSlide.TOP_FIVE -> drawTopFiveSingleSlide(canvas, stats, topCovers, primary, secondary, glow, pad)
                 WrappedExportSlide.TOP_GENRES -> drawTopGenresSingleSlide(canvas, stats, primary, secondary, glow, pad)
                 WrappedExportSlide.OTAKU_DNA -> drawOtakuDnaSingleSlide(canvas, stats, primary, secondary, glow, pad)
+                WrappedExportSlide.SPIRIT_COMPANION -> drawSpiritCompanionSingleSlide(canvas, stats, primary, secondary, glow, pad)
                 WrappedExportSlide.FULL_POSTER -> Unit
             }
             val singleFooter = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1460,6 +1464,184 @@ object WrappedPosterExporter {
             rightCard.top + 236f,
             tileSub
         )
+    }
+
+    private fun drawSpiritCompanionSingleSlide(
+        canvas: Canvas,
+        stats: ProfileWatchStats,
+        primary: Int,
+        secondary: Int,
+        glow: Int,
+        pad: Float
+    ) {
+        val companion = stats.spiritCompanion
+        val accent = companion.accentHex.toInt()
+        val centerX = WIDTH / 2f
+
+        val kicker = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = glow
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 31f
+            letterSpacing = 0.16f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("TU COMPAÑERO ESPIRITUAL", centerX, 415f, kicker)
+
+        // Glowing spirit medallion
+        val emblemCy = 610f
+        val emblemR = 138f
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                centerX, emblemCy, emblemR * 1.45f,
+                intArrayOf(withAlpha(accent, 145), withAlpha(secondary, 45), 0x00000000),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(centerX, emblemCy, emblemR * 1.45f, haloPaint)
+        canvas.drawCircle(centerX, emblemCy, emblemR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(accent, 64)
+        })
+        canvas.drawCircle(centerX, emblemCy, emblemR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+            color = accent
+        })
+        canvas.drawCircle(centerX, emblemCy, emblemR * 0.80f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+            color = withAlpha(0xFFFFFFFF.toInt(), 90)
+        })
+        val monogram = companion.name.split(" ")
+            .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+            .take(2)
+            .joinToString("")
+            .ifBlank { "KS" }
+        val monoPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 96f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(monogram, centerX, emblemCy + 34f, monoPaint)
+
+        // Trait pill
+        val badgeText = companion.traitBadge.uppercase()
+        val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accent
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 26f
+            letterSpacing = 0.14f
+            textAlign = Paint.Align.CENTER
+        }
+        val badgeW = badgePaint.measureText(badgeText) + 64f
+        val badgeRect = RectF(centerX - badgeW / 2f, 795f, centerX + badgeW / 2f, 850f)
+        canvas.drawRoundRect(badgeRect, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(accent, 52) })
+        canvas.drawRoundRect(badgeRect, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+            color = withAlpha(accent, 175)
+        })
+        canvas.drawText(badgeText, centerX, 832f, badgePaint)
+
+        val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 76f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            TextUtils.ellipsize(companion.name, namePaint, WIDTH - pad * 2, TextUtils.TruncateAt.END).toString(),
+            centerX,
+            948f,
+            namePaint
+        )
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accent
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 34f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(companion.title, centerX, 1004f, titlePaint)
+
+        // Story card
+        val storyRect = RectF(pad, 1055f, WIDTH - pad, 1285f)
+        drawGlassCard(canvas, storyRect, accent, 36f)
+        val quotePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(0xFFFFFFFF.toInt(), 230)
+            textSize = 31f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            TextUtils.ellipsize("“${companion.tagline}”", quotePaint, storyRect.width() - 80f, TextUtils.TruncateAt.END).toString(),
+            centerX,
+            storyRect.top + 102f,
+            quotePaint
+        )
+        val reasonPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accent
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 27f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            TextUtils.ellipsize(companion.matchReason, reasonPaint, storyRect.width() - 80f, TextUtils.TruncateAt.END).toString(),
+            centerX,
+            storyRect.top + 178f,
+            reasonPaint
+        )
+
+        // Current & Best streak tiles
+        val gap = 28f
+        val cardW = (WIDTH - pad * 2 - gap) / 2f
+        val leftCard = RectF(pad, 1335f, pad + cardW, 1590f)
+        val rightCard = RectF(pad + cardW + gap, 1335f, WIDTH - pad, 1590f)
+        drawGlassCard(canvas, leftCard, accent, 34f)
+        drawGlassCard(canvas, rightCard, glow, 34f)
+
+        val tileTag = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accent
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 24f
+            letterSpacing = 0.1f
+        }
+        val tileVal = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 68f
+        }
+        val tileSub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(0xFFFFFFFF.toInt(), 195)
+            textSize = 27f
+        }
+        canvas.drawText("RACHA ACTUAL", leftCard.left + 38f, leftCard.top + 74f, tileTag)
+        canvas.drawText("${stats.currentStreakDays}", leftCard.left + 38f, leftCard.top + 162f, tileVal)
+        val currUnit = if (stats.currentStreakDays == 1) "día seguido" else "días seguidos"
+        canvas.drawText(currUnit, leftCard.left + 38f, leftCard.top + 216f, tileSub)
+
+        tileTag.color = glow
+        canvas.drawText("MEJOR RACHA", rightCard.left + 38f, rightCard.top + 74f, tileTag)
+        canvas.drawText("${stats.longestStreakDays}", rightCard.left + 38f, rightCard.top + 162f, tileVal)
+        canvas.drawText("${stats.activeDaysCount} días activos", rightCard.left + 38f, rightCard.top + 216f, tileSub)
+
+        // Genre affinity footer bar
+        if (stats.topGenres.isNotEmpty()) {
+            val top3 = stats.topGenres.take(3)
+            val affText = "Top géneros (${stats.topGenresSharePercent}%): " +
+                top3.joinToString(" · ") { "${it.name} ${it.percent}%" }
+            val affPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = secondary
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 26f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(
+                TextUtils.ellipsize(affText, affPaint, WIDTH - pad * 2, TextUtils.TruncateAt.END).toString(),
+                centerX,
+                1668f,
+                affPaint
+            )
+        }
     }
 
     private fun drawGlassCard(canvas: Canvas, rect: RectF, accentColor: Int, radius: Float) {

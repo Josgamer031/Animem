@@ -1333,12 +1333,6 @@ private fun GoogleSignInPromptStep(
                             text = stringResource(R.string.auth_perk_community),
                             accentColor = secondaryColor
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        AuthBenefitRow(
-                            icon = Icons.Rounded.VerifiedUser,
-                            text = stringResource(R.string.auth_perk_adfree),
-                            accentColor = primaryColor
-                        )
 
                         if (errorMessage != null) {
                             Spacer(modifier = Modifier.height(12.dp))
@@ -1569,11 +1563,6 @@ private fun GuestLimitationsDialog(
                 GuestLimitBullet(
                     icon = Icons.Rounded.CloudOff,
                     text = stringResource(R.string.guest_limits_item_sync),
-                    tint = errorTint
-                )
-                GuestLimitBullet(
-                    icon = Icons.Rounded.Block,
-                    text = stringResource(R.string.guest_limits_item_adfree),
                     tint = errorTint
                 )
             }
