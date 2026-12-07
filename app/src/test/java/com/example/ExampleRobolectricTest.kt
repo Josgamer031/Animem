@@ -72,6 +72,83 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `generated share links hide server names round trip and resolve MainActivity`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val pm = context.packageManager
+
+    val dubAnimeHttps = DeepLinkIntentHelper.buildAnimeHttpsLink("/dandadan-latino/", com.example.model.AnimeProvider.LATANIME)
+    val dubAnimeApp = DeepLinkIntentHelper.buildAnimeAppUri("/dandadan-latino/", com.example.model.AnimeProvider.LATANIME)
+    val subEpHttps = DeepLinkIntentHelper.buildEpisodeHttpsLink("frieren 2", 18, com.example.model.AnimeProvider.JKANIME)
+    val subEpApp = DeepLinkIntentHelper.buildEpisodeAppUri("frieren 2", 18, com.example.model.AnimeProvider.JKANIME)
+
+    assertEquals("https://kitsunestream.app/anime/dub/dandadan-latino", dubAnimeHttps)
+    assertEquals("kitsunestream://anime/dub/dandadan-latino", dubAnimeApp)
+    assertEquals("https://kitsunestream.app/episode/sub/frieren%202/18", subEpHttps)
+    assertEquals("kitsunestream://episode/sub/frieren%202/18", subEpApp)
+
+    val shareAnimeText = DeepLinkIntentHelper.buildAnimeShareText(
+      title = "DanDaDan",
+      slug = "dandadan-latino",
+      provider = com.example.model.AnimeProvider.LATANIME,
+      hasBothAudio = true
+    )
+    assertTrue(shareAnimeText.contains(dubAnimeHttps))
+    assertTrue(shareAnimeText.contains(dubAnimeApp))
+    assertTrue(!shareAnimeText.contains("latanime", ignoreCase = true))
+    assertTrue(!shareAnimeText.contains("jkanime", ignoreCase = true))
+
+    val shareEpText = DeepLinkIntentHelper.buildEpisodeShareText(
+      title = "Frieren",
+      episodeNumber = 18,
+      slug = "frieren 2",
+      provider = com.example.model.AnimeProvider.JKANIME
+    )
+    assertTrue(shareEpText.contains(subEpHttps))
+    assertTrue(shareEpText.contains(subEpApp))
+    assertTrue(!shareEpText.contains("jkanime", ignoreCase = true))
+
+    // Round-trip parsing
+    assertEquals(
+      LaunchDeepLink.OpenAnimeDetail("dandadan-latino", "latanime"),
+      DeepLinkIntentHelper.parse(Intent(Intent.ACTION_VIEW, Uri.parse(dubAnimeHttps)))
+    )
+    assertEquals(
+      LaunchDeepLink.OpenAnimeDetail("dandadan-latino", "latanime"),
+      DeepLinkIntentHelper.parse(Intent(Intent.ACTION_VIEW, Uri.parse(dubAnimeApp)))
+    )
+    assertEquals(
+      LaunchDeepLink.OpenAnimeDetail("dandadan-latino", "latanime"),
+      DeepLinkIntentHelper.parse(Intent(Intent.ACTION_VIEW, Uri.parse("http://www.kitsunestream.app/anime/dub/dandadan-latino")))
+    )
+    val parsedSubEpHttps = DeepLinkIntentHelper.parse(Intent(Intent.ACTION_VIEW, Uri.parse(subEpHttps))) as LaunchDeepLink.OpenPlayer
+    assertEquals("frieren 2", parsedSubEpHttps.slug)
+    assertEquals(18, parsedSubEpHttps.episodeNumber)
+    assertEquals("jkanime", parsedSubEpHttps.providerId)
+
+    val parsedSubEpApp = DeepLinkIntentHelper.parse(Intent(Intent.ACTION_VIEW, Uri.parse(subEpApp))) as LaunchDeepLink.OpenPlayer
+    assertEquals("frieren 2", parsedSubEpApp.slug)
+    assertEquals(18, parsedSubEpApp.episodeNumber)
+    assertEquals("jkanime", parsedSubEpApp.providerId)
+
+    // AndroidManifest intent-filter resolution
+    listOf(
+      dubAnimeHttps,
+      dubAnimeApp,
+      subEpHttps,
+      subEpApp,
+      "http://kitsunestream.app/anime/sub/naruto",
+      "https://www.kitsunestream.app/episode/dub/naruto/3"
+    ).forEach { url ->
+      val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+      val matches = pm.queryIntentActivities(intent, 0)
+      assertTrue(
+        "Expected MainActivity to resolve $url, got $matches",
+        matches.any { it.activityInfo?.name == MainActivity::class.java.name }
+      )
+    }
+  }
+
+  @Test
   fun `repository queues and consumes explore category and genre filters`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val repository = com.example.data.JkAnimeRepository(context)

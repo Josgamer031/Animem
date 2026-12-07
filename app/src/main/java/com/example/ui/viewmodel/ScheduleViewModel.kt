@@ -36,23 +36,18 @@ class ScheduleViewModel(private val repository: JkAnimeRepository) : ViewModel()
     private var loadJob: Job? = null
 
     fun getScrollPosition(provider: AnimeProvider, dayIndex: Int): Pair<Int, Int> =
-        scrollPositionsByKey["${provider.id}:$dayIndex"] ?: (0 to 0)
+        scrollPositionsByKey["unified:$dayIndex"] ?: (0 to 0)
 
     fun saveScrollPosition(provider: AnimeProvider, dayIndex: Int, index: Int, offset: Int) {
-        scrollPositionsByKey["${provider.id}:$dayIndex"] = index to offset
+        scrollPositionsByKey["unified:$dayIndex"] = index to offset
     }
 
     init {
-        viewModelScope.launch {
-            repository.selectedProvider.collect { provider ->
-                loadSchedule(isRefresh = false, provider = provider)
-            }
-        }
+        loadSchedule(isRefresh = false)
     }
 
     fun selectProvider(provider: AnimeProvider) {
         if (repository.selectedProvider.value == provider) return
-        _uiState.value = ScheduleUiState.Loading
         repository.setSelectedProvider(provider)
     }
 
@@ -62,19 +57,17 @@ class ScheduleViewModel(private val repository: JkAnimeRepository) : ViewModel()
 
     fun loadSchedule(
         isRefresh: Boolean = true,
-        provider: AnimeProvider = repository.selectedProvider.value
+        provider: AnimeProvider = AnimeProvider.JKANIME
     ) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (isRefresh) {
                 _isRefreshing.value = true
-            } else if (_uiState.value !is ScheduleUiState.Success ||
-                (_uiState.value as? ScheduleUiState.Success)?.schedule?.provider != provider
-            ) {
+            } else if (_uiState.value !is ScheduleUiState.Success) {
                 _uiState.value = ScheduleUiState.Loading
             }
 
-            repository.getSchedule(provider)
+            repository.getUnifiedSchedule(forceRefresh = isRefresh)
                 .onSuccess { schedule ->
                     _uiState.value = ScheduleUiState.Success(schedule)
                 }
@@ -84,7 +77,7 @@ class ScheduleViewModel(private val repository: JkAnimeRepository) : ViewModel()
                             error.message?.contains("Cloudflare", ignoreCase = true) == true
                         }
                     _uiState.value = ScheduleUiState.Error(
-                        message = error.localizedMessage ?: "No se pudo cargar el calendario de ${provider.displayName}",
+                        message = error.localizedMessage ?: "No se pudo cargar el calendario",
                         blockedUrl = blocked
                     )
                 }

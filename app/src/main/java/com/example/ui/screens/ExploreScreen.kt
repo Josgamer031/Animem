@@ -164,34 +164,12 @@ fun ExploreScreen(
     val scrollToTopSeq by viewModel.scrollToTopSeq.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val haptics = LocalHapticFeedback.current
-    var filtersExpanded by rememberSaveable { mutableStateOf(true) }
-    var pendingAudioChoiceItem by remember { mutableStateOf<GlobalSearchItem?>(null) }
+    var filtersExpanded by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(state.isGlobalSearch) {
-        if (state.isGlobalSearch) {
+    LaunchedEffect(state.filter.query.isNotBlank()) {
+        if (state.filter.query.isNotBlank()) {
             filtersExpanded = false
         }
-    }
-
-    pendingAudioChoiceItem?.let { picked ->
-        AudioVersionPickerDialog(
-            item = picked,
-            onPickDubbed = {
-                val target = picked.latAnime
-                pendingAudioChoiceItem = null
-                if (target != null) {
-                    onOpenAnime(target.slug, AnimeProvider.LATANIME.id)
-                }
-            },
-            onPickSubbed = {
-                val target = picked.jkAnime
-                pendingAudioChoiceItem = null
-                if (target != null) {
-                    onOpenAnime(target.slug, AnimeProvider.JKANIME.id)
-                }
-            },
-            onDismiss = { pendingAudioChoiceItem = null }
-        )
     }
 
     val activeFilterCount = listOf(
@@ -283,18 +261,10 @@ fun ExploreScreen(
                         )
                         if (!isCompactLandscape) {
                             Text(
-                                text = when {
-                                    state.isGlobalSearch -> stringResource(R.string.explore_global_badge)
-                                    isDubbedProvider -> stringResource(R.string.explore_catalog_dubbed)
-                                    else -> stringResource(R.string.explore_catalog_subbed)
-                                },
+                                text = "Catálogo completo · Doblado y Sub",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = when {
-                                    state.isGlobalSearch -> MaterialTheme.colorScheme.primary
-                                    isDubbedProvider -> MaterialTheme.colorScheme.secondary
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                }
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -303,14 +273,6 @@ fun ExploreScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isWide && !state.isGlobalSearch) {
-                            AnimeAudioModeSwitcher(
-                                selectedProvider = state.filter.provider,
-                                onSelectProvider = viewModel::selectProvider,
-                                tagPrefix = "explore_provider",
-                                modifier = Modifier.width(240.dp)
-                            )
-                        }
 
                         Surface(
                             onClick = { filtersExpanded = !filtersExpanded },
@@ -369,20 +331,7 @@ fun ExploreScreen(
                             }
                         }
 
-                        ProviderMenuButton(
-                            selectedProvider = state.filter.provider,
-                            onSelectProvider = viewModel::selectProvider,
-                            testTag = "explore_provider_menu_button"
-                        )
                     }
-                }
-
-                if (!isWide && !state.isGlobalSearch) {
-                    AnimeAudioModeSwitcher(
-                        selectedProvider = state.filter.provider,
-                        onSelectProvider = viewModel::selectProvider,
-                        tagPrefix = "explore_provider"
-                    )
                 }
 
                 Row(
@@ -469,149 +418,7 @@ fun ExploreScreen(
                     }
                 }
 
-                // Global search Doblado / Subtitulado buttons (tap active button again to show both)
-                AnimatedVisibility(
-                    visible = state.isGlobalSearch,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    val dubCount = state.globalItems.count { it.hasDub }
-                    val subCount = state.globalItems.count { it.hasSub }
-                    val chipShape = CutCornerShape(topStart = 10.dp, topEnd = 4.dp, bottomEnd = 10.dp, bottomStart = 4.dp)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val dubSelected = state.audioFilter == GlobalAudioFilter.DUBBED
-                        Surface(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.setGlobalAudioFilter(
-                                    if (dubSelected) GlobalAudioFilter.ALL else GlobalAudioFilter.DUBBED
-                                )
-                            },
-                            shape = chipShape,
-                            color = if (dubSelected) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
-                            },
-                            border = BorderStroke(
-                                width = if (dubSelected) 1.5.dp else 1.dp,
-                                color = if (dubSelected) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("explore_audio_filter_dubbed")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Translate,
-                                    contentDescription = null,
-                                    tint = if (dubSelected) {
-                                        MaterialTheme.colorScheme.onSecondary
-                                    } else {
-                                        MaterialTheme.colorScheme.secondary
-                                    },
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (!state.isLoading) {
-                                        "${stringResource(R.string.audio_badge_dubbed)} ($dubCount)"
-                                    } else {
-                                        stringResource(R.string.audio_badge_dubbed)
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (dubSelected) FontWeight.ExtraBold else FontWeight.Bold,
-                                    color = if (dubSelected) {
-                                        MaterialTheme.colorScheme.onSecondary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
 
-                        val subSelected = state.audioFilter == GlobalAudioFilter.SUBBED
-                        Surface(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.setGlobalAudioFilter(
-                                    if (subSelected) GlobalAudioFilter.ALL else GlobalAudioFilter.SUBBED
-                                )
-                            },
-                            shape = chipShape,
-                            color = if (subSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
-                            },
-                            border = BorderStroke(
-                                width = if (subSelected) 1.5.dp else 1.dp,
-                                color = if (subSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("explore_audio_filter_subbed")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Subtitles,
-                                    contentDescription = null,
-                                    tint = if (subSelected) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (!state.isLoading) {
-                                        "${stringResource(R.string.audio_badge_subbed)} ($subCount)"
-                                    } else {
-                                        stringResource(R.string.audio_badge_subbed)
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (subSelected) FontWeight.ExtraBold else FontWeight.Bold,
-                                    color = if (subSelected) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
 
                 // Recent Search History Chips
                 AnimatedVisibility(
@@ -863,23 +670,20 @@ fun ExploreScreen(
 
             // Results Summary Bar
             if (!state.isLoading && currentListSize > 0) {
-                val activeSummary = if (state.isGlobalSearch) {
-                    if (state.audioFilter == GlobalAudioFilter.ALL) {
-                        "JKAnime + Latanime"
-                    } else {
-                        state.audioFilter.label
+                val filterParts = buildList {
+                    STATUS_OPTIONS.firstOrNull { it.first == state.filter.status }?.second?.let(::add)
+                    TYPE_OPTIONS.firstOrNull { it.first == state.filter.type }?.second?.let(::add)
+                    if (state.filter.genre.isNotBlank()) {
+                        val label = GENRE_OPTIONS.firstOrNull { it.first == state.filter.genre }?.second
+                            ?: state.filter.genre.split("-").filter { it.isNotBlank() }
+                                .joinToString(" ") { p -> p.replaceFirstChar { it.uppercaseChar() } }
+                        add(label)
                     }
+                }
+                val activeSummary = if (filterParts.isNotEmpty()) {
+                    filterParts.joinToString(" · ")
                 } else {
-                    buildList {
-                        STATUS_OPTIONS.firstOrNull { it.first == state.filter.status }?.second?.let(::add)
-                        TYPE_OPTIONS.firstOrNull { it.first == state.filter.type }?.second?.let(::add)
-                        if (state.filter.genre.isNotBlank()) {
-                            val label = GENRE_OPTIONS.firstOrNull { it.first == state.filter.genre }?.second
-                                ?: state.filter.genre.split("-").filter { it.isNotBlank() }
-                                    .joinToString(" ") { p -> p.replaceFirstChar { it.uppercaseChar() } }
-                            add(label)
-                        }
-                    }.joinToString(" · ")
+                    "Doblado y Subtitulado"
                 }
 
                 Row(
@@ -890,10 +694,10 @@ fun ExploreScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (state.isGlobalSearch) {
-                            "$currentListSize resultados globales"
+                        text = if (state.filter.query.isNotBlank()) {
+                            "$currentListSize resultados"
                         } else {
-                            "$currentListSize títulos encontrados"
+                            "$currentListSize títulos"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -939,6 +743,13 @@ fun ExploreScreen(
                 }
                 val isKeyActive = contentKey == currentContentKey
                 val canSaveScroll = isKeyActive && !state.isLoading && currentListSize > 0
+                val tabReselect = com.example.ui.components.LocalTabReselectEvent.current
+
+                LaunchedEffect(tabReselect, gridState, isKeyActive) {
+                    if (isKeyActive && tabReselect.first == "nav_explore" && tabReselect.second > 0) {
+                        gridState.animateScrollToItem(0)
+                    }
+                }
 
                 LaunchedEffect(scrollToTopSeq, state.isLoading, isKeyActive) {
                     if (isKeyActive && viewModel.hasPendingScrollToTop(scrollToTopSeq)) {
@@ -956,6 +767,22 @@ fun ExploreScreen(
                     }.collect { (idx, off) ->
                         if (!viewModel.hasPendingScrollToTop(scrollToTopSeq)) {
                             viewModel.saveScrollPosition(contentKey, idx, off)
+                        }
+                    }
+                }
+
+                // Infinite scroll: auto-load next page when user nears the bottom
+                LaunchedEffect(gridState, isKeyActive, state.hasNextPage, state.isLoading, state.isLoadingMore) {
+                    if (!isKeyActive || !state.hasNextPage || state.isLoading || state.isLoadingMore) {
+                        return@LaunchedEffect
+                    }
+                    snapshotFlow {
+                        val info = gridState.layoutInfo
+                        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        lastVisible to info.totalItemsCount
+                    }.collect { (lastVisible, total) ->
+                        if (total > 0 && lastVisible >= total - 6) {
+                            viewModel.loadNextPage()
                         }
                     }
                 }
@@ -1034,17 +861,8 @@ fun ExploreScreen(
                                         GlobalSearchAnimeCard(
                                             item = item,
                                             onClick = {
-                                                when {
-                                                    item.hasBoth -> pendingAudioChoiceItem = item
-                                                    item.latAnime != null -> onOpenAnime(
-                                                        item.latAnime.slug,
-                                                        AnimeProvider.LATANIME.id
-                                                    )
-                                                    item.jkAnime != null -> onOpenAnime(
-                                                        item.jkAnime.slug,
-                                                        AnimeProvider.JKANIME.id
-                                                    )
-                                                }
+                                                val primary = item.primarySummary
+                                                onOpenAnime(primary.slug, primary.provider.id)
                                             },
                                             modifier = Modifier.animateItem(),
                                             testTag = "global_card_${item.primarySummary.slug}"
@@ -1060,8 +878,10 @@ fun ExploreScreen(
                                         AnimePosterCard(
                                             title = anime.title,
                                             coverUrl = anime.coverUrl,
-                                            badge = anime.type.ifBlank { anime.status.ifBlank { anime.provider.badgeText } },
-                                            subtitle = anime.episodeBadge.ifBlank { anime.status.ifBlank { anime.provider.shortLabel } },
+                                            badge = anime.type.ifBlank { anime.status.ifBlank { anime.provider.audioTypeLabel() } },
+                                            subtitle = anime.episodeBadge.ifBlank { anime.status },
+                                            hasDub = anime.hasDub,
+                                            hasSub = anime.hasSub,
                                             sharedElementKey = posterSharedKey(anime.provider.id, anime.slug),
                                             onClick = { onOpenAnime(anime.slug, anime.provider.id) },
                                             modifier = Modifier.animateItem(),

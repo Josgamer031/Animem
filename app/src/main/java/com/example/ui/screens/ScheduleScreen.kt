@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -98,22 +100,13 @@ fun ScheduleScreen(
             .fillMaxSize()
             .background(if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background)
     ) {
-        // Anime Atmospheric Header (providers tucked inside 3-lines menu)
-        val isLatino = selectedProvider == AnimeProvider.LATANIME
+        // Unified Atmospheric Header
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .animeAtmosphericHeader(
-                    primaryAccent = if (isLatino) {
-                        MaterialTheme.colorScheme.secondary
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
-                    secondaryAccent = if (isLatino) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.secondary
-                    },
+                    primaryAccent = MaterialTheme.colorScheme.primary,
+                    secondaryAccent = MaterialTheme.colorScheme.secondary,
                     baseColor = if (wallpaperEnabled) Color.Transparent else MaterialTheme.colorScheme.background
                 )
         ) {
@@ -130,11 +123,7 @@ fun ScheduleScreen(
                 ) {
                     AnimeJpEyebrow(
                         jpText = "放送予定 · EMISIÓN",
-                        accentColor = if (isLatino) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        }
+                        accentColor = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = stringResource(R.string.schedule_title),
@@ -143,47 +132,28 @@ fun ScheduleScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = if (isLatino) {
-                            stringResource(R.string.audio_mode_dubbed_label)
-                        } else {
-                            stringResource(R.string.audio_mode_subbed_label)
-                        },
+                        text = "Doblado y Subtitulado",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isLatino) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        }
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                    shape = CircleShape
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
-                        shape = CircleShape
+                    IconButton(
+                        onClick = { viewModel.loadSchedule(isRefresh = true) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("schedule_refresh_button")
                     ) {
-                        IconButton(
-                            onClick = { viewModel.loadSchedule(isRefresh = true, provider = selectedProvider) },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("schedule_refresh_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = stringResource(R.string.cd_refresh),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.cd_refresh),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    ProviderMenuButton(
-                        selectedProvider = selectedProvider,
-                        onSelectProvider = viewModel::selectProvider,
-                        onRefresh = { viewModel.loadSchedule(isRefresh = true, provider = selectedProvider) },
-                        testTag = "schedule_provider_menu_button"
-                    )
                 }
             }
         }
@@ -237,39 +207,81 @@ fun ScheduleScreen(
                                 ) {
                                     itemsIndexed(days) { index, day ->
                                         val selected = index == selectedDayIndex
+                                        val isToday = day.dayLabel.contains("Hoy", ignoreCase = true) || index == 0
                                         val chipScale by animateFloatAsState(
-                                            targetValue = if (selected) 1.05f else 1f,
+                                            targetValue = if (selected) 1.04f else 1f,
                                             animationSpec = spring(
                                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                                 stiffness = Spring.StiffnessMedium
                                             ),
                                             label = "schedule_day_scale"
                                         )
-                                        val label = if (day.items.isNotEmpty()) {
-                                            "${day.dayLabel} (${day.items.size})"
-                                        } else {
-                                            day.dayLabel
-                                        }
-                                        FilterChip(
-                                            selected = selected,
+                                        Surface(
                                             onClick = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 viewModel.selectDay(index)
                                             },
-                                            label = {
-                                                Text(
-                                                    text = label,
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                                )
+                                            shape = androidx.compose.foundation.shape.CircleShape,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                                             },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                                selectedLabelColor = Color.White
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                width = if (selected) 1.dp else 0.7.dp,
+                                                color = if (selected) {
+                                                    Color.White.copy(alpha = 0.28f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                                }
                                             ),
+                                            shadowElevation = if (selected) 6.dp else 0.dp,
                                             modifier = Modifier
                                                 .scale(chipScale)
+                                                .heightIn(min = 40.dp)
                                                 .testTag("schedule_day_${day.dayKey}")
-                                        )
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                                            ) {
+                                                if (isToday) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .background(
+                                                                if (selected) Color.White else MaterialTheme.colorScheme.secondary,
+                                                                androidx.compose.foundation.shape.CircleShape
+                                                            )
+                                                    )
+                                                }
+                                                Text(
+                                                    text = day.dayLabel,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (day.items.isNotEmpty()) {
+                                                    Surface(
+                                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                                        color = if (selected) {
+                                                            Color.White.copy(alpha = 0.22f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = "${day.items.size}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (selected) Color.White else MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -307,6 +319,12 @@ fun ScheduleScreen(
                                             firstVisibleItemScrollOffset = savedScroll.second
                                         )
                                     }
+                                    val tabReselect = com.example.ui.components.LocalTabReselectEvent.current
+                                    LaunchedEffect(tabReselect, gridState) {
+                                        if (tabReselect.first == "nav_schedule" && tabReselect.second > 0) {
+                                            gridState.animateScrollToItem(0)
+                                        }
+                                    }
                                     LaunchedEffect(gridState, activeProvider, dayIdx) {
                                         snapshotFlow {
                                             gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
@@ -341,10 +359,12 @@ fun ScheduleScreen(
                                                     AnimePosterCard(
                                                         title = item.title,
                                                         coverUrl = item.coverUrl,
-                                                        badge = item.releaseTime.ifBlank { item.provider.badgeText },
-                                                        subtitle = item.episodeLabel.ifBlank { activeDay?.dayLabel.orEmpty() },
+                                                        badge = item.releaseTime.ifBlank { activeDay?.dayLabel.orEmpty() },
+                                                        subtitle = item.episodeLabel,
                                                         sharedElementKey = posterSharedKey(item.provider.id, item.slug),
                                                         onClick = { onOpenAnime(item.slug, item.provider.id) },
+                                                        hasDub = item.hasDub,
+                                                        hasSub = item.hasSub,
                                                         modifier = Modifier.animateItem(),
                                                         testTag = "schedule_card_${item.slug}"
                                                     )

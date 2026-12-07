@@ -33,6 +33,9 @@ enum class AnimeProvider(
         badgeText = "Latino"
     );
 
+    fun audioTypeLabel(): String =
+        if (this == LATANIME) "Doblado" else "Subtitulado"
+
     companion object {
         fun fromId(id: String?): AnimeProvider =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: JKANIME
@@ -48,8 +51,19 @@ data class AnimeSummary(
     val status: String = "",
     val episodeBadge: String = "",
     val synopsisSnippet: String = "",
-    val provider: AnimeProvider = AnimeProvider.JKANIME
-)
+    val provider: AnimeProvider = AnimeProvider.JKANIME,
+    val hasSub: Boolean = provider == AnimeProvider.JKANIME,
+    val hasDub: Boolean = provider == AnimeProvider.LATANIME,
+    val pairedSubSlug: String = if (provider == AnimeProvider.JKANIME) slug else "",
+    val pairedDubSlug: String = if (provider == AnimeProvider.LATANIME) slug else ""
+) {
+    val hasBothAudio: Boolean get() = hasSub && hasDub
+    fun audioLabel(): String = when {
+        hasDub && hasSub -> "Doblado · Subtitulado"
+        hasDub -> "Doblado"
+        else -> "Subtitulado"
+    }
+}
 
 data class LatestEpisode(
     val animeSlug: String,
@@ -207,7 +221,9 @@ data class ScheduleItem(
     val coverUrl: String = "",
     val releaseTime: String = "",
     val episodeLabel: String = "",
-    val provider: AnimeProvider = AnimeProvider.JKANIME
+    val provider: AnimeProvider = AnimeProvider.JKANIME,
+    val hasSub: Boolean = provider == AnimeProvider.JKANIME,
+    val hasDub: Boolean = provider == AnimeProvider.LATANIME
 )
 
 data class ScheduleDay(

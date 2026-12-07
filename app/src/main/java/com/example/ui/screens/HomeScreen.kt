@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.rounded.DeleteOutline
+
 import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -304,6 +306,7 @@ fun HomeScreen(
                     viewModel.loadHome(isRefresh = true, provider = selectedProvider)
                 }
             },
+            onClearCache = viewModel::trimMemoryCaches,
             onDismiss = { showSettingsSheet = false }
         )
     }
@@ -423,6 +426,7 @@ fun HomeScreen(
                             onActiveHeroChanged = { cover -> activeHeroCoverUrl = cover },
                             continueWatching = continueWatching,
                             favorites = favorites,
+                            hasPairedCounterpart = viewModel::hasPairedCounterpart,
                             onOpenAnime = onOpenAnime,
                             onPlayEpisode = onPlayEpisode,
                             onOpenExplore = onOpenExplore,
@@ -481,12 +485,6 @@ private fun HomeTopHeader(
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
-    val isLatino = selectedProvider == AnimeProvider.LATANIME
-    val modeLabel = if (isLatino) {
-        stringResource(R.string.audio_mode_dubbed_label)
-    } else {
-        stringResource(R.string.audio_mode_subbed_label)
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -579,14 +577,10 @@ private fun HomeTopHeader(
                     )
                 }
                 Text(
-                    text = "${activeProfile.name} · $modeLabel",
+                    text = "${activeProfile.name} · Doblado y Sub",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isLatino) {
-                        MaterialTheme.colorScheme.secondary
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
+                    color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -641,12 +635,24 @@ private fun HomeTopHeader(
                     )
                 }
             }
-            ProviderMenuButton(
-                selectedProvider = selectedProvider,
-                onSelectProvider = onSelectProvider,
-                onRefresh = onRefresh,
-                testTag = "home_provider_menu_button"
-            )
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                shape = CircleShape,
+                border = actionBorder
+            ) {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("home_refresh_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.retry),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }
@@ -680,6 +686,7 @@ private fun HomeFeedContent(
     onActiveHeroChanged: (String?) -> Unit,
     continueWatching: List<WatchHistoryEntry>,
     favorites: List<FavoriteAnime>,
+    hasPairedCounterpart: (providerId: String, slug: String) -> Boolean,
     onOpenAnime: (slug: String, providerId: String) -> Unit,
     onPlayEpisode: (slug: String, episode: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String) -> Unit,
     onOpenExplore: () -> Unit,
@@ -746,6 +753,13 @@ private fun HomeFeedContent(
             .toSet()
     }
 
+    val tabReselect = com.example.ui.components.LocalTabReselectEvent.current
+    LaunchedEffect(tabReselect, listState) {
+        if (tabReselect.first == "nav_home" && tabReselect.second > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
+
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -764,93 +778,16 @@ private fun HomeFeedContent(
         }
 
         item(key = "quick_actions_row", contentType = "quick_actions") {
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
             ) {
-                val singleRow = maxWidth >= 560.dp
-                if (singleRow) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        HomeSurpriseActionButton(
-                            accentColor = heroPalette.vibrant,
-                            onClick = onSurpriseMe,
-                            modifier = Modifier.weight(1.1f)
-                        )
-                        HomeSecondaryActionButton(
-                            label = stringResource(R.string.home_open_schedule),
-                            icon = Icons.Rounded.CalendarMonth,
-                            iconTint = MaterialTheme.colorScheme.primary,
-                            testTag = "home_schedule_button",
-                            onClick = onOpenSchedule,
-                            modifier = Modifier.weight(1f)
-                        )
-                        HomeSecondaryActionButton(
-                            label = stringResource(R.string.nav_news),
-                            icon = Icons.Rounded.Newspaper,
-                            iconTint = MaterialTheme.colorScheme.tertiary,
-                            testTag = "home_news_button",
-                            onClick = onOpenNews,
-                            modifier = Modifier.weight(1f)
-                        )
-                        HomeSecondaryActionButton(
-                            label = stringResource(R.string.nav_explore),
-                            icon = Icons.Rounded.Explore,
-                            iconTint = MaterialTheme.colorScheme.secondary,
-                            testTag = "home_browse_all_button",
-                            onClick = onOpenExplore,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            HomeSurpriseActionButton(
-                                accentColor = heroPalette.vibrant,
-                                onClick = onSurpriseMe,
-                                modifier = Modifier.weight(1.05f)
-                            )
-                            HomeSecondaryActionButton(
-                                label = stringResource(R.string.home_open_schedule),
-                                icon = Icons.Rounded.CalendarMonth,
-                                iconTint = MaterialTheme.colorScheme.primary,
-                                testTag = "home_schedule_button",
-                                onClick = onOpenSchedule,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            HomeSecondaryActionButton(
-                                label = stringResource(R.string.nav_news),
-                                icon = Icons.Rounded.Newspaper,
-                                iconTint = MaterialTheme.colorScheme.tertiary,
-                                testTag = "home_news_button",
-                                onClick = onOpenNews,
-                                modifier = Modifier.weight(1f)
-                            )
-                            HomeSecondaryActionButton(
-                                label = stringResource(R.string.nav_explore),
-                                icon = Icons.Rounded.Explore,
-                                iconTint = MaterialTheme.colorScheme.secondary,
-                                testTag = "home_browse_all_button",
-                                onClick = onOpenExplore,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
+                HomeSurpriseActionButton(
+                    accentColor = heroPalette.vibrant,
+                    onClick = onSurpriseMe,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -907,13 +844,19 @@ private fun HomeFeedContent(
                         ) { index, fav ->
                             val sharedKey = posterSharedKey(fav.providerId, fav.animeSlug)
                             StaggeredReveal(index = index, maxStaggerItems = 5) {
+                                val favProvider = AnimeProvider.fromId(fav.providerId)
+                                val hasPair = remember(fav.providerId, fav.animeSlug) {
+                                    hasPairedCounterpart(fav.providerId, fav.animeSlug)
+                                }
                                 AnimePosterCard(
                                     title = fav.animeTitle,
                                     coverUrl = fav.coverUrl,
-                                    badge = fav.type.ifBlank { AnimeProvider.fromId(fav.providerId).badgeText },
+                                    badge = fav.type.ifBlank { favProvider.audioTypeLabel() },
                                     subtitle = fav.status.ifBlank { fav.totalEpisodesText },
                                     sharedElementKey = if (sharedKey in favoriteKeys) sharedKey else null,
                                     onClick = { onOpenAnime(fav.animeSlug, fav.providerId) },
+                                    hasDub = favProvider == AnimeProvider.LATANIME || hasPair,
+                                    hasSub = favProvider == AnimeProvider.JKANIME || hasPair,
                                     modifier = Modifier.width(posterWidth),
                                     testTag = "home_fav_card_${fav.animeSlug}"
                                 )
@@ -991,7 +934,7 @@ private fun HomeFeedContent(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
                         title = stringResource(R.string.section_latest_episodes),
-                        accentLabel = if (feed.provider == AnimeProvider.LATANIME) "Latino" else "Hoy"
+                        accentLabel = "Hoy"
                     )
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1004,7 +947,7 @@ private fun HomeFeedContent(
                             StaggeredReveal(index = index, maxStaggerItems = 5) {
                                 LatestEpisodeCard(
                                     animeTitle = ep.animeTitle,
-                                    episodeLabel = ep.episodeLabel,
+                                    episodeLabel = "${ep.episodeLabel} · ${ep.provider.audioTypeLabel()}",
                                     coverUrl = ep.coverUrl,
                                     onPlayClick = {
                                         onPlayEpisode(
@@ -1051,9 +994,11 @@ private fun HomeFeedContent(
                                     title = item.title,
                                     coverUrl = item.coverUrl,
                                     badge = item.releaseTime.ifBlank { supplementary.todayDayLabel.ifBlank { "Hoy" } },
-                                    subtitle = item.episodeLabel.ifBlank { item.provider.badgeText },
+                                    subtitle = item.episodeLabel,
                                     sharedElementKey = if (sharedKey in todayScheduleKeys) sharedKey else null,
                                     onClick = { onOpenAnime(item.slug, item.provider.id) },
+                                    hasDub = item.hasDub,
+                                    hasSub = item.hasSub,
                                     modifier = Modifier.width(posterWidth),
                                     testTag = "today_schedule_card_${item.slug}"
                                 )
@@ -1090,6 +1035,8 @@ private fun HomeFeedContent(
                                     subtitle = anime.episodeBadge,
                                     sharedElementKey = if (sharedKey in airingKeys) sharedKey else null,
                                     onClick = { onOpenAnime(anime.slug, anime.provider.id) },
+                                    hasDub = anime.hasDub,
+                                    hasSub = anime.hasSub,
                                     modifier = Modifier.width(posterWidth),
                                     testTag = "airing_card_${anime.slug}"
                                 )
@@ -1124,9 +1071,11 @@ private fun HomeFeedContent(
                                     title = anime.title,
                                     coverUrl = anime.coverUrl,
                                     badge = anime.type.ifBlank { "Película" },
-                                    subtitle = anime.episodeBadge.ifBlank { anime.provider.badgeText },
+                                    subtitle = anime.episodeBadge,
                                     sharedElementKey = if (sharedKey in moviesKeys) sharedKey else null,
                                     onClick = { onOpenAnime(anime.slug, anime.provider.id) },
+                                    hasDub = anime.hasDub,
+                                    hasSub = anime.hasSub,
                                     modifier = Modifier.width(posterWidth),
                                     testTag = "movie_card_${anime.slug}"
                                 )
@@ -1161,9 +1110,11 @@ private fun HomeFeedContent(
                                     title = anime.title,
                                     coverUrl = anime.coverUrl,
                                     badge = anime.type.ifBlank { "OVA" },
-                                    subtitle = anime.episodeBadge.ifBlank { anime.provider.badgeText },
+                                    subtitle = anime.episodeBadge,
                                     sharedElementKey = if (sharedKey in ovasKeys) sharedKey else null,
                                     onClick = { onOpenAnime(anime.slug, anime.provider.id) },
+                                    hasDub = anime.hasDub,
+                                    hasSub = anime.hasSub,
                                     modifier = Modifier.width(posterWidth),
                                     testTag = "ova_card_${anime.slug}"
                                 )
@@ -1174,8 +1125,8 @@ private fun HomeFeedContent(
             }
         }
 
-        // Section: Completed Series for Binge-Watching (Latanime only)
-        if (feed.provider != AnimeProvider.JKANIME && distinctCompleted.isNotEmpty()) {
+        // Section: Completed Series for Binge-Watching
+        if (distinctCompleted.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(
@@ -1198,9 +1149,11 @@ private fun HomeFeedContent(
                                     title = anime.title,
                                     coverUrl = anime.coverUrl,
                                     badge = anime.status.ifBlank { "Finalizado" },
-                                    subtitle = anime.type.ifBlank { anime.provider.badgeText },
+                                    subtitle = anime.type,
                                     sharedElementKey = if (sharedKey in completedKeys) sharedKey else null,
                                     onClick = { onOpenAnime(anime.slug, anime.provider.id) },
+                                    hasDub = anime.hasDub,
+                                    hasSub = anime.hasSub,
                                     modifier = Modifier.width(posterWidth),
                                     testTag = "completed_card_${anime.slug}"
                                 )
@@ -1245,9 +1198,11 @@ private fun HomeFeedContent(
                                     title = anime.title,
                                     coverUrl = anime.coverUrl,
                                     badge = anime.episodeBadge.ifBlank { anime.type },
-                                    subtitle = if (anime.episodeBadge.isNotBlank()) anime.type else anime.provider.badgeText,
+                                    subtitle = if (anime.episodeBadge.isNotBlank()) anime.type else "",
                                     sharedElementKey = uniqueKey,
                                     onClick = { onOpenAnime(anime.slug, anime.provider.id) },
+                                    hasDub = anime.hasDub,
+                                    hasSub = anime.hasSub,
                                     modifier = Modifier.width(posterWidth),
                                     testTag = "recent_card_${anime.slug}"
                                 )
@@ -1416,30 +1371,24 @@ private fun FeaturedHeroCarousel(
             val cardScale = 1f - (0.05f * pageOffset)
             val cardAlpha = 1f - (0.22f * pageOffset)
 
-            val heroShape = RoundedCornerShape(22.dp)
+            val heroShape = RoundedCornerShape(26.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(314.dp)
+                    .height(352.dp)
                     .graphicsLayer {
                         scaleX = cardScale
                         scaleY = cardScale
                         alpha = cardAlpha
                     }
                     .clip(heroShape)
-                    .animeCornerBrackets(
-                        color = heroPalette.vibrant.copy(alpha = 0.72f),
-                        bracketLength = 15.dp,
-                        strokeWidth = 1.8.dp,
-                        inset = 8.dp
-                    )
                     .border(
-                        width = 1.6.dp,
-                        brush = Brush.linearGradient(
+                        width = 1.dp,
+                        brush = Brush.verticalGradient(
                             listOf(
-                                heroPalette.vibrant.copy(alpha = 0.85f),
-                                Color.White.copy(alpha = 0.16f),
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                                Color.White.copy(alpha = 0.28f),
+                                heroPalette.vibrant.copy(alpha = 0.32f),
+                                Color.White.copy(alpha = 0.06f)
                             )
                         ),
                         shape = heroShape
@@ -1468,10 +1417,11 @@ private fun FeaturedHeroCarousel(
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color(0x360B0D14),
-                                    0.38f to Color(0x780B0D14),
-                                    0.72f to Color(0xDA0B0D14),
-                                    1.0f to Color(0xFA0B0D14)
+                                    0.0f to Color(0x4007090F),
+                                    0.30f to Color.Transparent,
+                                    0.58f to Color(0x9607090F),
+                                    0.82f to Color(0xE807090F),
+                                    1.0f to Color(0xFC07090F)
                                 )
                             )
                         )
@@ -1487,17 +1437,28 @@ private fun FeaturedHeroCarousel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        color = heroPalette.vibrant.copy(alpha = 0.92f),
-                        shape = CutCornerShape(topStart = 8.dp, topEnd = 3.dp, bottomEnd = 8.dp, bottomStart = 3.dp),
-                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.35f))
+                        color = Color(0xA607090F),
+                        shape = CircleShape,
+                        border = BorderStroke(0.8.dp, heroPalette.vibrant.copy(alpha = 0.72f))
                     ) {
-                        Text(
-                            text = "注目 · DESTACADO · ${anime.provider.shortLabel}",
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(heroPalette.vibrant)
+                            )
+                            Text(
+                                text = "DESTACADO",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
                     }
 
                     if (uniqueItems.size > 1) {
@@ -1580,46 +1541,55 @@ private fun FeaturedHeroCarousel(
                         )
                     }
 
+                    Spacer(modifier = Modifier.height(6.dp))
+                    com.example.ui.components.AudioAvailabilityBadges(
+                        hasDub = anime.hasDub,
+                        hasSub = anime.hasSub,
+                        onDarkSurface = true
+                    )
+
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val ctaShape = CutCornerShape(topStart = 10.dp, topEnd = 4.dp, bottomEnd = 10.dp, bottomStart = 4.dp)
                         Button(
                             onClick = { triggerOpen(anime) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = heroPalette.vibrant
+                                containerColor = heroPalette.vibrant,
+                                contentColor = Color.White
                             ),
-                            shape = ctaShape,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .height(48.dp)
+                                .height(46.dp)
                                 .border(
-                                    width = 1.2.dp,
-                                    color = Color.White.copy(alpha = 0.38f),
-                                    shape = ctaShape
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.28f),
+                                    shape = CircleShape
                                 )
                                 .testTag("hero_watch_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = stringResource(R.string.hero_watch_now),
-                                fontWeight = FontWeight.ExtraBold
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
                             )
                         }
 
                         OutlinedButton(
                             onClick = { triggerOpen(anime) },
-                            shape = ctaShape,
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = Color(0x78090B12),
+                                containerColor = Color(0x8A07090F),
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
-                                .height(48.dp)
+                                .height(46.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Info,
@@ -1692,6 +1662,7 @@ private fun PlaybackSettingsBottomSheet(
     onOpenTvCast: () -> Unit,
     onOpenProfileSwitcher: () -> Unit,
     onOpenConnectionConfig: () -> Unit,
+    onClearCache: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1973,7 +1944,7 @@ private fun PlaybackSettingsBottomSheet(
                                         text = if (cloudSyncState.isSignedIn) {
                                             cloudSyncState.userEmail.ifBlank { "Google conectado" }
                                         } else {
-                                            "Modo invitado · ${selectedProvider.displayName}"
+                                            "Modo invitado · Doblado y Sub"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2097,7 +2068,7 @@ private fun PlaybackSettingsBottomSheet(
                     add(if (preferences.autoPlayNext) "Auto-siguiente" else "Manual")
                     if (preferences.autoSkipOpening) add("Saltar intro")
                     if (tvCastState.isPresentationShowing) add("TV conectada")
-                    add(selectedProvider.displayName)
+                    add("Doblado y Sub")
                 }.joinToString(" · ")
             }
             SettingsCategoryCard(
@@ -2266,7 +2237,7 @@ private fun PlaybackSettingsBottomSheet(
                         Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Red ${selectedProvider.displayName}",
+                            text = "Conexión de red",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -2405,6 +2376,130 @@ private fun PlaybackSettingsBottomSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(text = stringResource(R.string.settings_check_premieres_now))
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                var cacheBytes by remember { mutableStateOf<Long?>(null) }
+                var offlineBytes by remember { mutableStateOf<Long?>(null) }
+                var isClearingCache by remember { mutableStateOf(false) }
+
+                LaunchedEffect(expandedCategory) {
+                    if (expandedCategory == "downloads") {
+                        val (cSize, oSize) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val dirSize = context.cacheDir?.walkTopDown()
+                                ?.filter { it.isFile }
+                                ?.sumOf { it.length() } ?: 0L
+                            val offlineDir = java.io.File(context.applicationContext.filesDir, "kitsune_offline_media")
+                            val offSize = if (offlineDir.exists()) {
+                                offlineDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                            } else 0L
+                            dirSize to offSize
+                        }
+                        cacheBytes = cSize
+                        offlineBytes = oSize
+                    }
+                }
+
+                fun formatStorageSize(bytes: Long): String {
+                    return when {
+                        bytes < 1024L -> "$bytes B"
+                        bytes < 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
+                        bytes < 1024L * 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+                        else -> String.format(java.util.Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Almacenamiento y caché",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = buildString {
+                                    append("Caché: ")
+                                    append(cacheBytes?.let { formatStorageSize(it) } ?: "Calculando…")
+                                    offlineBytes?.takeIf { it > 0L }?.let {
+                                        append(" · Descargas: ")
+                                        append(formatStorageSize(it))
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        enabled = !isClearingCache,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            coroutineScope.launch {
+                                isClearingCache = true
+                                val before = cacheBytes ?: 0L
+                                val after = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching {
+                                        val loader = coil.Coil.imageLoader(context)
+                                        loader.memoryCache?.clear()
+                                        loader.diskCache?.clear()
+                                    }
+                                    runCatching {
+                                        context.cacheDir?.listFiles()?.forEach { child ->
+                                            child.deleteRecursively()
+                                        }
+                                    }
+                                    onClearCache()
+                                    context.cacheDir?.walkTopDown()
+                                        ?.filter { it.isFile }
+                                        ?.sumOf { it.length() } ?: 0L
+                                }
+                                cacheBytes = after
+                                isClearingCache = false
+                                val freed = (before - after).coerceAtLeast(0L)
+                                Toast.makeText(
+                                    context,
+                                    if (freed > 1024L) {
+                                        "Caché limpiada (${formatStorageSize(freed)} liberados)"
+                                    } else {
+                                        "Caché limpiada"
+                                    },
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_clear_cache_button")
+                    ) {
+                        if (isClearingCache) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = if (isClearingCache) "Limpiando caché…" else "Limpiar caché")
+                    }
                 }
             }
 
@@ -3862,23 +3957,38 @@ private fun ContinueWatchingCard(
         (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0.15f
     val entryProvider = AnimeProvider.fromId(entry.providerId)
+    val remainingLabel = remember(entry.positionMs, entry.durationMs) {
+        if (entry.durationMs > 0L) {
+            val remMin = ((entry.durationMs - entry.positionMs).coerceAtLeast(0L) / 60_000L).toInt()
+            when {
+                remMin <= 0 -> "Casi terminado"
+                remMin == 1 -> "Queda 1 min"
+                else -> "Quedan $remMin min"
+            }
+        } else {
+            "Episodio ${entry.episodeNumber}"
+        }
+    }
+    val cardShape = RoundedCornerShape(16.dp)
 
     Surface(
         modifier = Modifier
-            .width(190.dp)
-            .tvFocusHighlight(shape = MaterialTheme.shapes.medium)
-            .clip(MaterialTheme.shapes.medium)
+            .width(224.dp)
+            .tvFocusHighlight(shape = cardShape)
+            .clip(cardShape)
             .clickable(onClick = onClick)
             .testTag("continue_card_${entry.animeSlug}_${entry.episodeNumber}"),
-        shape = MaterialTheme.shapes.medium,
+        shape = cardShape,
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp
+        tonalElevation = 2.dp,
+        shadowElevation = 4.dp,
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(104.dp)
+                    .height(122.dp)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
@@ -3897,11 +4007,20 @@ private fun ContinueWatchingCard(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0x660B0D14))
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color(0x4A07090F),
+                                    0.45f to Color(0x3807090F),
+                                    1.0f to Color(0xCC07090F)
+                                )
+                            )
+                        )
                 )
                 Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xBA07090F),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.22f)),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
@@ -3914,54 +4033,89 @@ private fun ContinueWatchingCard(
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }
-                if (entryProvider == AnimeProvider.LATANIME) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondary,
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                    ) {
-                        Text(
-                            text = "Latino",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                Surface(
+                    color = if (entryProvider == AnimeProvider.LATANIME) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.92f)
+                    } else {
+                        Color(0xBA07090F)
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = entryProvider.audioTypeLabel(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (entryProvider == AnimeProvider.LATANIME) {
+                            MaterialTheme.colorScheme.onSecondary
+                        } else {
+                            Color.White
+                        },
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+                Surface(
+                    color = Color(0xB807090F),
+                    shape = CircleShape,
+                    border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.hero_watch_now),
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xCC0B0D14)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(R.string.hero_watch_now),
-                        tint = Color.White
-                    )
-                }
-                LinearProgressIndicator(
-                    progress = { progress },
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = Color.White.copy(alpha = 0.25f),
-                    modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(3.dp)
+                        .height(4.dp)
+                        .background(Color.White.copy(alpha = 0.22f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .height(4.dp)
+                            .fillMaxWidth(progress)
+                            .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary,
+                                        MaterialTheme.colorScheme.secondary
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = entry.animeTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = remainingLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = entry.animeTitle,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-            )
         }
     }
 }

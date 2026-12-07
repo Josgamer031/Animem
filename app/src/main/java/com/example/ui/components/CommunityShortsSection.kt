@@ -492,10 +492,11 @@ private fun ShortFeedCard(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            Color(0xD805070C),
-                            Color(0xE8070B14),
-                            Color(0xF805070C)
+                        colorStops = arrayOf(
+                            0.0f to Color(0xCC05070C),
+                            0.42f to Color(0xD8070B14),
+                            0.76f to Color(0xF005070C),
+                            1.0f to Color(0xFC04060A)
                         )
                     )
                 )
@@ -544,22 +545,6 @@ private fun ShortFeedCard(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
-                    if (totalPages > 1) {
-                        Surface(
-                            color = Color(0xA6060A14),
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(horizontal = 10.dp, vertical = 12.dp)
-                        ) {
-                            Text(
-                                text = "$pageIndex / $totalPages",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -578,7 +563,16 @@ private fun ShortFeedCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 12.dp),
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.25f to Color(0x6604060A),
+                                1.0f to Color(0xCC04060A)
+                            )
+                        )
+                    )
+                    .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.Top
             ) {
                 if (isWide) {

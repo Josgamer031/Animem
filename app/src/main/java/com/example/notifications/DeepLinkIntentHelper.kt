@@ -48,16 +48,48 @@ object DeepLinkIntentHelper {
         }
     }
 
+    private fun providerLinkSegment(provider: AnimeProvider): String =
+        if (provider == AnimeProvider.LATANIME) "dub" else "sub"
+
+    private fun parseProviderSegment(segment: String?): AnimeProvider? =
+        when (segment?.trim()?.lowercase()) {
+            "dub", "latino", "doblado", "latanime" -> AnimeProvider.LATANIME
+            "sub", "subtitulado", "jkanime" -> AnimeProvider.JKANIME
+            else -> null
+        }
+
+    private fun cleanSlugForLink(slug: String): String =
+        Uri.encode(slug.trim().trim('/'))
+
     fun buildAnimeAppUri(slug: String, provider: AnimeProvider): String =
-        "kitsunestream://anime/${provider.id}/$slug"
+        "kitsunestream://anime/${providerLinkSegment(provider)}/${cleanSlugForLink(slug)}"
 
     fun buildEpisodeAppUri(slug: String, episodeNumber: Int, provider: AnimeProvider): String =
-        "kitsunestream://episode/${provider.id}/$slug/$episodeNumber"
+        "kitsunestream://episode/${providerLinkSegment(provider)}/${cleanSlugForLink(slug)}/${episodeNumber.coerceAtLeast(1)}"
 
-    fun buildAnimeShareText(title: String, slug: String, provider: AnimeProvider): String {
-        val webUrl = buildAnimeWebUrl(slug, provider)
+    fun buildAnimeHttpsLink(slug: String, provider: AnimeProvider): String =
+        "https://kitsunestream.app/anime/${providerLinkSegment(provider)}/${cleanSlugForLink(slug)}"
+
+    fun buildEpisodeHttpsLink(slug: String, episodeNumber: Int, provider: AnimeProvider): String =
+        "https://kitsunestream.app/episode/${providerLinkSegment(provider)}/${cleanSlugForLink(slug)}/${episodeNumber.coerceAtLeast(1)}"
+
+    fun buildAnimeShareText(
+        title: String,
+        slug: String,
+        provider: AnimeProvider,
+        hasBothAudio: Boolean = false,
+        synopsisSnippet: String = ""
+    ): String {
+        val audioInfo = if (hasBothAudio) "Doblado y Subtitulado" else provider.audioTypeLabel()
+        val httpsLink = buildAnimeHttpsLink(slug, provider)
         val appUri = buildAnimeAppUri(slug, provider)
-        return "Mira $title en KitsuneStream (${provider.displayName}):\n$webUrl\nAbrir en la app: $appUri"
+        return buildString {
+            append("Mira \"$title\" ($audioInfo) en KitsuneStream\n")
+            if (synopsisSnippet.isNotBlank()) {
+                append("\n$synopsisSnippet\n")
+            }
+            append("\nAbrir en KitsuneStream:\n$httpsLink\n$appUri")
+        }
     }
 
     fun buildEpisodeShareText(
@@ -67,9 +99,12 @@ object DeepLinkIntentHelper {
         provider: AnimeProvider,
         explicitEpisodeUrl: String = ""
     ): String {
-        val webUrl = buildEpisodeWebUrl(slug, episodeNumber, provider, explicitEpisodeUrl)
+        val httpsLink = buildEpisodeHttpsLink(slug, episodeNumber, provider)
         val appUri = buildEpisodeAppUri(slug, episodeNumber, provider)
-        return "Mira $title - Episodio $episodeNumber en KitsuneStream (${provider.displayName}):\n$webUrl\nAbrir en la app: $appUri"
+        return buildString {
+            append("Mira \"$title\" — Episodio $episodeNumber (${provider.audioTypeLabel()}) en KitsuneStream\n\n")
+            append("Abrir episodio:\n$httpsLink\n$appUri")
+        }
     }
 
     fun putOpenPlayerExtras(
@@ -154,37 +189,50 @@ object DeepLinkIntentHelper {
                 "anime" -> {
                     when {
                         segments.size >= 2 -> {
-                            val provider = AnimeProvider.fromId(segments[0])
-                            LaunchDeepLink.OpenAnimeDetail(
-                                slug = segments[1],
-                                providerId = provider.id
-                            )
+                            val explicitProvider = parseProviderSegment(segments[0])
+                            val provider = explicitProvider ?: AnimeProvider.JKANIME
+                            val slug = (if (explicitProvider != null) segments[1] else segments[0])
+                                .trim().trim('/')
+                            slug.takeIf { it.isNotBlank() }?.let {
+                                LaunchDeepLink.OpenAnimeDetail(slug = it, providerId = provider.id)
+                            }
                         }
-                        segments.size == 1 -> LaunchDeepLink.OpenAnimeDetail(
-                            slug = segments[0],
-                            providerId = AnimeProvider.JKANIME.id
-                        )
+                        segments.size == 1 -> {
+                            val slug = segments[0].trim().trim('/')
+                            slug.takeIf { it.isNotBlank() }?.let {
+                                LaunchDeepLink.OpenAnimeDetail(
+                                    slug = it,
+                                    providerId = AnimeProvider.JKANIME.id
+                                )
+                            }
+                        }
                         else -> null
                     }
                 }
                 "episode" -> {
                     when {
                         segments.size >= 3 -> {
-                            val provider = AnimeProvider.fromId(segments[0])
+                            val provider = parseProviderSegment(segments[0]) ?: AnimeProvider.JKANIME
+                            val slug = segments[1].trim().trim('/')
                             val ep = segments[2].toIntOrNull()?.coerceAtLeast(1) ?: 1
-                            LaunchDeepLink.OpenPlayer(
-                                slug = segments[1],
-                                episodeNumber = ep,
-                                providerId = provider.id
-                            )
+                            slug.takeIf { it.isNotBlank() }?.let {
+                                LaunchDeepLink.OpenPlayer(
+                                    slug = it,
+                                    episodeNumber = ep,
+                                    providerId = provider.id
+                                )
+                            }
                         }
                         segments.size == 2 -> {
+                            val slug = segments[0].trim().trim('/')
                             val ep = segments[1].toIntOrNull()?.coerceAtLeast(1) ?: 1
-                            LaunchDeepLink.OpenPlayer(
-                                slug = segments[0],
-                                episodeNumber = ep,
-                                providerId = AnimeProvider.JKANIME.id
-                            )
+                            slug.takeIf { it.isNotBlank() }?.let {
+                                LaunchDeepLink.OpenPlayer(
+                                    slug = it,
+                                    episodeNumber = ep,
+                                    providerId = AnimeProvider.JKANIME.id
+                                )
+                            }
                         }
                         else -> null
                     }
@@ -203,18 +251,37 @@ object DeepLinkIntentHelper {
             }
         }
 
-        if (host == "kitsunestream.app") {
+        if (host == "kitsunestream.app" || host == "www.kitsunestream.app") {
             return when (segments.firstOrNull()?.lowercase()) {
                 "anime" -> {
-                    val providerId = segments.getOrNull(1)?.let { AnimeProvider.fromId(it).id } ?: return null
-                    val slug = segments.getOrNull(2)?.takeIf { it.isNotBlank() } ?: return null
-                    LaunchDeepLink.OpenAnimeDetail(slug = slug, providerId = providerId)
+                    when {
+                        segments.size >= 3 -> {
+                            val provider = parseProviderSegment(segments[1]) ?: return null
+                            val slug = segments[2].trim().trim('/').takeIf { it.isNotBlank() } ?: return null
+                            LaunchDeepLink.OpenAnimeDetail(slug = slug, providerId = provider.id)
+                        }
+                        segments.size == 2 -> {
+                            val slug = segments[1].trim().trim('/').takeIf { it.isNotBlank() } ?: return null
+                            LaunchDeepLink.OpenAnimeDetail(slug = slug, providerId = AnimeProvider.JKANIME.id)
+                        }
+                        else -> null
+                    }
                 }
                 "episode" -> {
-                    val providerId = segments.getOrNull(1)?.let { AnimeProvider.fromId(it).id } ?: return null
-                    val slug = segments.getOrNull(2)?.takeIf { it.isNotBlank() } ?: return null
-                    val ep = segments.getOrNull(3)?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                    LaunchDeepLink.OpenPlayer(slug = slug, episodeNumber = ep, providerId = providerId)
+                    when {
+                        segments.size >= 4 -> {
+                            val provider = parseProviderSegment(segments[1]) ?: return null
+                            val slug = segments[2].trim().trim('/').takeIf { it.isNotBlank() } ?: return null
+                            val ep = segments[3].toIntOrNull()?.coerceAtLeast(1) ?: 1
+                            LaunchDeepLink.OpenPlayer(slug = slug, episodeNumber = ep, providerId = provider.id)
+                        }
+                        segments.size == 3 -> {
+                            val slug = segments[1].trim().trim('/').takeIf { it.isNotBlank() } ?: return null
+                            val ep = segments[2].toIntOrNull()?.coerceAtLeast(1) ?: 1
+                            LaunchDeepLink.OpenPlayer(slug = slug, episodeNumber = ep, providerId = AnimeProvider.JKANIME.id)
+                        }
+                        else -> null
+                    }
                 }
                 else -> null
             }

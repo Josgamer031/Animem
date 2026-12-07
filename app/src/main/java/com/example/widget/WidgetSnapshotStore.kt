@@ -159,7 +159,7 @@ object WidgetSnapshotStore {
                 slug = item.slug,
                 title = item.title,
                 providerId = item.provider.id,
-                badge = item.releaseTime.ifBlank { item.episodeLabel.ifBlank { item.provider.badgeText } },
+                badge = item.releaseTime.ifBlank { item.episodeLabel },
                 coverUrl = item.coverUrl,
                 episodeNumber = 0,
                 episodeUrl = ""

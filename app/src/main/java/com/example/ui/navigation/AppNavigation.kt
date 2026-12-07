@@ -55,12 +55,19 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.example.ui.components.LocalTabReselectEvent
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -401,49 +408,53 @@ private fun KitsuneMainShell(
 
     LaunchedEffect(pendingDeepLink) {
         val link = pendingDeepLink ?: return@LaunchedEffect
-        onConsumeDeepLink()
-        when (link) {
-            is LaunchDeepLink.OpenPlayer -> {
-                navController.navigate(
-                    PlayerRoute(
-                        slug = link.slug,
-                        episodeNumber = link.episodeNumber,
-                        animeTitle = link.animeTitle,
-                        coverUrl = link.coverUrl,
-                        providerId = link.providerId,
-                        episodeUrl = link.episodeUrl
-                    )
-                ) {
-                    launchSingleTop = true
-                }
-            }
-            is LaunchDeepLink.OpenAnimeDetail -> {
-                navController.navigate(
-                    AnimeDetailRoute(
-                        slug = link.slug,
-                        providerId = link.providerId
-                    )
-                ) {
-                    launchSingleTop = true
-                }
-            }
-            is LaunchDeepLink.OpenTab -> {
-                val targetRoute: Any = when (link.tabId) {
-                    com.example.notifications.DeepLinkIntentHelper.TAB_EXPLORE -> ExploreRoute
-                    com.example.notifications.DeepLinkIntentHelper.TAB_SCHEDULE -> ScheduleRoute
-                    com.example.notifications.DeepLinkIntentHelper.TAB_HISTORY -> HistoryRoute
-                    else -> HomeRoute
-                }
-                navController.navigate(targetRoute) {
-                    popUpTo(navController.graph.findStartDestination().id) {
-                        saveState = true
+        val handled = runCatching {
+            when (link) {
+                is LaunchDeepLink.OpenPlayer -> {
+                    navController.navigate(
+                        PlayerRoute(
+                            slug = link.slug,
+                            episodeNumber = link.episodeNumber,
+                            animeTitle = link.animeTitle,
+                            coverUrl = link.coverUrl,
+                            providerId = link.providerId,
+                            episodeUrl = link.episodeUrl
+                        )
+                    ) {
+                        launchSingleTop = true
                     }
-                    launchSingleTop = true
-                    restoreState = true
                 }
+                is LaunchDeepLink.OpenAnimeDetail -> {
+                    navController.navigate(
+                        AnimeDetailRoute(
+                            slug = link.slug,
+                            providerId = link.providerId
+                        )
+                    ) {
+                        launchSingleTop = true
+                    }
+                }
+                is LaunchDeepLink.OpenTab -> {
+                    val targetRoute: Any = when (link.tabId) {
+                        com.example.notifications.DeepLinkIntentHelper.TAB_EXPLORE -> ExploreRoute
+                        com.example.notifications.DeepLinkIntentHelper.TAB_SCHEDULE -> ScheduleRoute
+                        com.example.notifications.DeepLinkIntentHelper.TAB_HISTORY -> HistoryRoute
+                        else -> HomeRoute
+                    }
+                    navController.navigate(targetRoute) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+                is LaunchDeepLink.PayPalReturn,
+                is LaunchDeepLink.PayPalCancel -> Unit
             }
-            is LaunchDeepLink.PayPalReturn,
-            is LaunchDeepLink.PayPalCancel -> Unit
+        }.isSuccess
+        if (handled) {
+            onConsumeDeepLink()
         }
     }
 
@@ -519,6 +530,8 @@ private fun KitsuneMainShell(
     }
 
     val wallpaperConfig = LocalAppWallpaperConfig.current
+    val navHaptics = LocalHapticFeedback.current
+    var tabReselectEvent by remember { mutableStateOf("" to 0) }
 
     Box(
         modifier = Modifier
@@ -561,40 +574,44 @@ private fun KitsuneMainShell(
                                 .fillMaxWidth()
                                 .navigationBarsPadding()
                                 .padding(
-                                    horizontal = if (isCompactPhone) 10.dp else 14.dp,
-                                    vertical = 8.dp
+                                    horizontal = if (isCompactPhone) 14.dp else 20.dp,
+                                    vertical = 10.dp
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
-                                shape = androidx.compose.foundation.shape.CutCornerShape(
-                                    topStart = 18.dp,
-                                    topEnd = 10.dp,
-                                    bottomEnd = 18.dp,
-                                    bottomStart = 10.dp
-                                ),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                                tonalElevation = 8.dp,
-                                shadowElevation = 0.dp,
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                                tonalElevation = 6.dp,
+                                shadowElevation = 14.dp,
                                 border = BorderStroke(
-                                    width = 1.2.dp,
-                                    brush = Brush.horizontalGradient(
+                                    width = 1.dp,
+                                    brush = Brush.verticalGradient(
                                         listOf(
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.68f),
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.68f)
+                                            Color.White.copy(alpha = 0.24f),
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
                                         )
                                     )
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .widthIn(max = 580.dp)
+                                    .widthIn(max = 560.dp)
                             ) {
                                 NavigationBar(
                                     containerColor = Color.Transparent,
                                     tonalElevation = 0.dp,
                                     windowInsets = WindowInsets(0, 0, 0, 0),
-                                    modifier = Modifier.height(if (isCompactPhone) 64.dp else 68.dp)
+                                    modifier = Modifier
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    Color.White.copy(alpha = 0.06f),
+                                                    Color.Transparent
+                                                )
+                                            )
+                                        )
+                                        .height(if (isCompactPhone) 62.dp else 66.dp)
                                 ) {
                                     TOP_DESTINATIONS.forEach { dest ->
                                         val selected = when (dest.route) {
@@ -607,15 +624,35 @@ private fun KitsuneMainShell(
                                             else -> false
                                         }
                                         val labelText = stringResource(dest.labelRes)
+                                        val iconScale by animateFloatAsState(
+                                            targetValue = if (selected) 1.12f else 1f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            label = "bottom_nav_icon_scale"
+                                        )
                                         NavigationBarItem(
                                             selected = selected,
-                                            onClick = { navigateTopLevel(dest.route) },
+                                            onClick = {
+                                                navHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (selected) {
+                                                    tabReselectEvent = dest.testTag to (tabReselectEvent.second + 1)
+                                                } else {
+                                                    navigateTopLevel(dest.route)
+                                                }
+                                            },
                                             alwaysShowLabel = false,
                                             icon = {
                                                 Icon(
                                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                     contentDescription = labelText,
-                                                    modifier = Modifier.size(if (isCompactPhone) 22.dp else 24.dp)
+                                                    modifier = Modifier
+                                                        .size(if (isCompactPhone) 22.dp else 24.dp)
+                                                        .graphicsLayer {
+                                                            scaleX = iconScale
+                                                            scaleY = iconScale
+                                                        }
                                                 )
                                             },
                                             label = {
@@ -691,14 +728,33 @@ private fun KitsuneMainShell(
                                             else -> false
                                         }
                                         val labelText = stringResource(dest.labelRes)
+                                        val railIconScale by animateFloatAsState(
+                                            targetValue = if (selected) 1.12f else 1f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            label = "rail_nav_icon_scale"
+                                        )
                                         NavigationRailItem(
                                             selected = selected,
-                                            onClick = { navigateTopLevel(dest.route) },
+                                            onClick = {
+                                                navHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (selected) {
+                                                    tabReselectEvent = dest.testTag to (tabReselectEvent.second + 1)
+                                                } else {
+                                                    navigateTopLevel(dest.route)
+                                                }
+                                            },
                                             alwaysShowLabel = false,
                                             icon = {
                                                 Icon(
                                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = labelText
+                                                    contentDescription = labelText,
+                                                    modifier = Modifier.graphicsLayer {
+                                                        scaleX = railIconScale
+                                                        scaleY = railIconScale
+                                                    }
                                                 )
                                             },
                                             label = {
@@ -726,24 +782,27 @@ private fun KitsuneMainShell(
 
                     @OptIn(ExperimentalSharedTransitionApi::class)
                     SharedTransitionLayout(modifier = Modifier.weight(1f)) {
-                        CompositionLocalProvider(LocalSharedTransitionScope provides this) {
+                        CompositionLocalProvider(
+                            LocalSharedTransitionScope provides this,
+                            LocalTabReselectEvent provides tabReselectEvent
+                        ) {
                             NavHost(
                                 navController = navController,
                                 startDestination = HomeRoute,
                                 enterTransition = {
-                                    fadeIn(tween(210, easing = FastOutSlowInEasing)) +
-                                        scaleIn(initialScale = 0.985f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+                                    fadeIn(tween(175, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.988f, animationSpec = tween(185, easing = FastOutSlowInEasing))
                                 },
                                 exitTransition = {
-                                    fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                                        scaleOut(targetScale = 0.992f, animationSpec = tween(150, easing = FastOutSlowInEasing))
+                                    fadeOut(tween(125, easing = FastOutSlowInEasing)) +
+                                        scaleOut(targetScale = 0.994f, animationSpec = tween(125, easing = FastOutSlowInEasing))
                                 },
                                 popEnterTransition = {
-                                    fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                                        scaleIn(initialScale = 0.988f, animationSpec = tween(200, easing = FastOutSlowInEasing))
+                                    fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.99f, animationSpec = tween(175, easing = FastOutSlowInEasing))
                                 },
                                 popExitTransition = {
-                                    fadeOut(tween(150, easing = FastOutSlowInEasing))
+                                    fadeOut(tween(125, easing = FastOutSlowInEasing))
                                 },
                                 modifier = Modifier.fillMaxSize()
                             ) {
@@ -969,6 +1028,7 @@ private fun KitsuneMainShell(
                                 ) { entry ->
                                     val route: PlayerRoute = entry.toRoute()
                                     val vm: PlayerViewModel = viewModel(
+                                        key = "player_${route.providerId}_${route.slug}_${route.episodeNumber}",
                                         factory = JkAnimeViewModelFactory(
                                             repository = repository,
                                             slug = route.slug,

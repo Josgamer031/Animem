@@ -960,7 +960,7 @@ private fun OnboardingTourStep(
     val slides = listOf(
         Triple(
             "Catálogo Dual · Sub & Latino",
-            "Disfruta de miles de animes en Sub Español (JKAnime) y Español Latino (Latanime) con reproductores optimizados y servidores directos.",
+            "Disfruta de miles de animes en Subtitulado y Doblado Español Latino con reproductores optimizados y descargas sin conexión.",
             Icons.Rounded.LiveTv
         ),
         Triple(

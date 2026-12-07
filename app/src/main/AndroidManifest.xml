@@ -74,7 +74,20 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data android:scheme="https" android:host="kitsunestream.app" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="kitsunestream.app" />
+                <data android:host="www.kitsunestream.app" />
+                <data android:pathPrefix="/anime" />
+                <data android:pathPrefix="/episode" />
+            </intent-filter>
+
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
                 <data android:scheme="https" android:host="jkanime.net" />
                 <data android:scheme="https" android:host="www.jkanime.net" />
                 <data android:scheme="https" android:host="latanime.org" />

@@ -53,7 +53,10 @@ data class PlayerUiState(
     val blockedUrl: String? = null,
     val adTriggerSeq: Int = 0,
     val showCompleteAnimePrompt: Boolean = false,
-    val isAnimeMarkedCompleted: Boolean = false
+    val isAnimeMarkedCompleted: Boolean = false,
+    val counterpartProvider: AnimeProvider? = null,
+    val counterpartSlug: String = "",
+    val isSwitchingAudio: Boolean = false
 )
 
 class PlayerViewModel(
@@ -65,6 +68,8 @@ class PlayerViewModel(
     initialProvider: AnimeProvider = AnimeProvider.JKANIME,
     initialEpisodeUrl: String = ""
 ) : ViewModel() {
+
+    private var usedFallbackSlugTitle: Boolean = initialTitle.isBlank()
 
     private val _uiState = MutableStateFlow(
         PlayerUiState(
@@ -139,6 +144,76 @@ class PlayerViewModel(
     init {
         loadEpisode(initialEpisodeNumber, initialEpisodeUrl)
         loadEpisodesListIfNeeded()
+        loadCounterpartAudio()
+    }
+
+    private fun loadCounterpartAudio() {
+        val state = _uiState.value
+        viewModelScope.launch {
+            val pair = runCatching {
+                repository.findCounterpartSlug(state.slug, state.animeTitle, state.provider)
+            }.getOrNull()
+            val altProvider = pair?.first
+            val altSlug = pair?.second
+            if (altProvider != null && !altSlug.isNullOrBlank()) {
+                _uiState.update { current ->
+                    if (current.slug == state.slug && current.provider == state.provider) {
+                        current.copy(
+                            counterpartProvider = altProvider,
+                            counterpartSlug = altSlug
+                        )
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+    }
+
+    fun switchAudioLanguage(
+        currentPositionMs: Long,
+        onUnavailable: () -> Unit = {}
+    ) {
+        val state = _uiState.value
+        val altProvider = state.counterpartProvider ?: return
+        val altSlug = state.counterpartSlug.takeIf { it.isNotBlank() } ?: return
+        if (state.isSwitchingAudio) return
+
+        val epNum = state.episodeNumber
+        val oldProvider = state.provider
+        val oldSlug = state.slug
+        val resumeMs = currentPositionMs.coerceAtLeast(0L)
+
+        _uiState.update { it.copy(isSwitchingAudio = true) }
+        viewModelScope.launch {
+            val altDetail = repository.getAnimeDetail(altSlug, altProvider).getOrNull()
+            val matchedUrl = altDetail?.episodes?.firstOrNull { it.number == epNum }?.url.orEmpty()
+            val targetEpUrl = when {
+                matchedUrl.isNotBlank() -> matchedUrl
+                altProvider == AnimeProvider.JKANIME -> "${AnimeProvider.JKANIME.baseUrl}/$altSlug/$epNum/"
+                else -> ""
+            }
+            if (targetEpUrl.isBlank()) {
+                _uiState.update { it.copy(isSwitchingAudio = false) }
+                onUnavailable()
+                return@launch
+            }
+            episodesLoadedForSlug = null
+            _uiState.update {
+                it.copy(
+                    slug = altSlug,
+                    provider = altProvider,
+                    episodeUrl = targetEpUrl,
+                    counterpartProvider = oldProvider,
+                    counterpartSlug = oldSlug,
+                    resumePositionMs = resumeMs,
+                    episodes = emptyList(),
+                    isSwitchingAudio = false
+                )
+            }
+            loadEpisode(epNum, targetEpUrl, overrideResumeMs = resumeMs)
+            loadEpisodesListIfNeeded()
+        }
     }
 
     private fun serverKey(server: VideoServer): String =
@@ -159,10 +234,16 @@ class PlayerViewModel(
 
                 fun publishEpisodes() {
                     val sorted = map.values.sortedBy { it.number }
+                    val resolvedTitle = if ((usedFallbackSlugTitle || _uiState.value.animeTitle.isBlank()) && detail.title.isNotBlank()) {
+                        usedFallbackSlugTitle = false
+                        detail.title
+                    } else {
+                        _uiState.value.animeTitle
+                    }
                     _uiState.update { state ->
                         val knownNext = sorted.any { it.number > state.episodeNumber }
                         state.copy(
-                            animeTitle = state.animeTitle.ifBlank { detail.title },
+                            animeTitle = resolvedTitle.ifBlank { state.animeTitle },
                             coverUrl = state.coverUrl.ifBlank { detail.coverUrl },
                             episodes = sorted,
                             hasNextEpisode = state.hasNextEpisode || knownNext
@@ -202,7 +283,11 @@ class PlayerViewModel(
         }
     }
 
-    fun loadEpisode(episodeNumber: Int, explicitEpisodeUrl: String = "") {
+    fun loadEpisode(
+        episodeNumber: Int,
+        explicitEpisodeUrl: String = "",
+        overrideResumeMs: Long? = null
+    ) {
         if (episodeNumber < 1) return
         val enteredAt = System.currentTimeMillis()
         activeEpisodeEnteredAtMs = enteredAt
@@ -238,13 +323,14 @@ class PlayerViewModel(
             val initialTitle = _uiState.value.animeTitle.ifBlank { savedEntry?.animeTitle.orEmpty() }
             val initialCover = _uiState.value.coverUrl.ifBlank { savedEntry?.coverUrl.orEmpty() }
             val cachedGenres = repository.getCachedGenresForAnime(slug, provider)
+            val effectiveResumeMs = overrideResumeMs ?: savedEntry?.positionMs ?: 0L
             repository.saveWatchProgress(
                 WatchHistoryEntry(
                     animeSlug = slug,
                     animeTitle = initialTitle,
                     coverUrl = initialCover,
                     episodeNumber = episodeNumber,
-                    positionMs = savedEntry?.positionMs ?: 0L,
+                    positionMs = effectiveResumeMs,
                     durationMs = savedEntry?.durationMs ?: 0L,
                     updatedAtMillis = enteredAt,
                     providerId = provider.id,
@@ -290,7 +376,7 @@ class PlayerViewModel(
                         selectedServerUrl = offlineKey,
                         selectedServerIndex = 0,
                         resolvedVideo = offlineResolved,
-                        resumePositionMs = savedEntry?.positionMs ?: 0L,
+                        resumePositionMs = effectiveResumeMs,
                         errorMessage = null,
                         blockedUrl = null
                     )
@@ -310,7 +396,7 @@ class PlayerViewModel(
                     selectedServerUrl = "",
                     selectedServerIndex = 0,
                     resolvedVideo = null,
-                    resumePositionMs = savedEntry?.positionMs ?: 0L,
+                    resumePositionMs = effectiveResumeMs,
                     errorMessage = null,
                     blockedUrl = null
                 )
@@ -413,6 +499,7 @@ class PlayerViewModel(
         val state = _uiState.value
         val server = state.servers.getOrNull(index) ?: return
         val key = serverKey(server)
+        repository.savePreferredServerName(state.provider, server.name)
         _uiState.update {
             it.copy(
                 selectedServerUrl = key,
@@ -698,10 +785,15 @@ class PlayerViewModel(
                 "streamtape"
             )
         }
+        val preferred = repository.getPreferredServerName(provider)
         return servers.sortedBy { server ->
             val lower = "${server.name} ${server.decodedEmbedUrl}".lowercase()
-            val idx = priority.indexOfFirst { lower.contains(it) }
-            if (idx >= 0) idx else priority.size
+            if (preferred != null && (server.name.trim().lowercase() == preferred || lower.contains(preferred))) {
+                -1
+            } else {
+                val idx = priority.indexOfFirst { lower.contains(it) }
+                if (idx >= 0) idx else priority.size
+            }
         }
     }
 

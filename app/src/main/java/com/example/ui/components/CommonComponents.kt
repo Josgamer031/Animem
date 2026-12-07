@@ -36,10 +36,14 @@ import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,9 +69,86 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+
+val LocalTabReselectEvent = compositionLocalOf { "" to 0 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AudioAvailabilityBadges(
+    hasDub: Boolean,
+    hasSub: Boolean,
+    modifier: Modifier = Modifier,
+    onDarkSurface: Boolean = false
+) {
+    if (!hasDub && !hasSub) return
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = modifier
+    ) {
+        if (hasDub) {
+            val dubColor = if (onDarkSurface) Color(0xFFFFD166) else MaterialTheme.colorScheme.secondary
+            Surface(
+                color = if (onDarkSurface) Color(0xCC1E1A10) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
+                border = BorderStroke(0.8.dp, dubColor.copy(alpha = 0.65f)),
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Translate,
+                        contentDescription = null,
+                        tint = dubColor,
+                        modifier = Modifier.size(10.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.audio_badge_dubbed),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = dubColor,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        if (hasSub) {
+            val subColor = if (onDarkSurface) Color(0xFF90CAF9) else MaterialTheme.colorScheme.primary
+            Surface(
+                color = if (onDarkSurface) Color(0xCC0F1A24) else MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                border = BorderStroke(0.8.dp, subColor.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Subtitles,
+                        contentDescription = null,
+                        tint = subColor,
+                        modifier = Modifier.size(10.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.audio_badge_subbed),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = subColor,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun AnimePosterCard(
@@ -78,7 +159,9 @@ fun AnimePosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     sharedElementKey: String? = null,
-    testTag: String = "anime_poster_card"
+    testTag: String = "anime_poster_card",
+    hasDub: Boolean? = null,
+    hasSub: Boolean? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -91,38 +174,40 @@ fun AnimePosterCard(
         label = "poster_press_scale"
     )
 
+    val cardShape = RoundedCornerShape(16.dp)
     Surface(
         modifier = modifier
             .kitsuneSharedPoster(sharedElementKey)
-            .tvFocusHighlight(shape = MaterialTheme.shapes.medium)
+            .tvFocusHighlight(shape = cardShape)
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clip(MaterialTheme.shapes.medium)
+            .clip(cardShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
                 onClick = onClick
             )
             .testTag(testTag),
-        shape = MaterialTheme.shapes.medium,
+        shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceVariant,
-        tonalElevation = 3.dp
+        tonalElevation = 2.dp,
+        shadowElevation = 4.dp
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.70f)
+                .aspectRatio(0.68f)
                 .border(
-                    width = 1.dp,
+                    width = 0.8.dp,
                     brush = Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.16f),
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            Color.White.copy(alpha = 0.18f),
+                            Color.White.copy(alpha = 0.04f)
                         )
                     ),
-                    shape = MaterialTheme.shapes.medium
+                    shape = cardShape
                 )
         ) {
             if (coverUrl.isNotBlank()) {
@@ -146,32 +231,27 @@ fun AnimePosterCard(
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color(0x18090B12),
-                                0.45f to Color.Transparent,
-                                0.78f to Color(0xB8090B12),
-                                1.0f to Color(0xF5090B12)
+                                0.0f to Color(0x2407090F),
+                                0.35f to Color.Transparent,
+                                0.65f to Color(0x8807090F),
+                                0.88f to Color(0xE007090F),
+                                1.0f to Color(0xFA07090F)
                             )
                         )
                     )
             )
 
-            if (badge.isNotBlank()) {
-                val isLatinoBadge = badge.contains("latino", ignoreCase = true) ||
-                    badge.contains("dob", ignoreCase = true)
-                val badgeBg = if (isLatinoBadge) {
-                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.94f)
-                } else {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.94f)
-                }
-                val badgeFg = if (isLatinoBadge) {
-                    MaterialTheme.colorScheme.onSecondary
-                } else {
-                    Color.White
-                }
+            // Only show top badge when it adds info distinct from the bottom Doblado/Subtitulado pills
+            val redundantAudioBadge = (hasDub == true || hasSub == true) &&
+                (badge.equals("Doblado", ignoreCase = true) ||
+                    badge.equals("Subtitulado", ignoreCase = true) ||
+                    badge.equals("Latino", ignoreCase = true) ||
+                    badge.equals("Sub", ignoreCase = true))
+            if (badge.isNotBlank() && !redundantAudioBadge) {
                 Surface(
-                    color = badgeBg,
-                    shape = CutCornerShape(topStart = 2.dp, topEnd = 8.dp, bottomEnd = 8.dp, bottomStart = 2.dp),
-                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.3f)),
+                    color = Color(0xBA0B0E17),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
@@ -179,11 +259,11 @@ fun AnimePosterCard(
                     Text(
                         text = badge,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = badgeFg,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.94f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -211,6 +291,14 @@ fun AnimePosterCard(
                         color = MaterialTheme.colorScheme.secondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (hasDub == true || hasSub == true) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    AudioAvailabilityBadges(
+                        hasDub = hasDub == true,
+                        hasSub = hasSub == true,
+                        onDarkSurface = true
                     )
                 }
             }
@@ -378,32 +466,20 @@ fun SectionHeader(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f)
         ) {
-            val primarySlash = MaterialTheme.colorScheme.primary
-            val secondarySlash = MaterialTheme.colorScheme.secondary
+            val primaryAccent = MaterialTheme.colorScheme.primary
+            val secondaryAccent = MaterialTheme.colorScheme.secondary
             Box(
                 modifier = Modifier
-                    .width(9.dp)
-                    .height(22.dp)
-                    .drawBehind {
-                        val skew = size.width * 0.42f
-                        val path = Path().apply {
-                            moveTo(skew, 0f)
-                            lineTo(size.width, 0f)
-                            lineTo(size.width - skew, size.height)
-                            lineTo(0f, size.height)
-                            close()
-                        }
-                        drawPath(
-                            path = path,
-                            brush = Brush.verticalGradient(listOf(primarySlash, secondarySlash))
-                        )
-                    }
+                    .width(4.dp)
+                    .height(20.dp)
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(primaryAccent, secondaryAccent)))
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -411,17 +487,17 @@ fun SectionHeader(
             if (accentLabel.isNotBlank()) {
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                    shape = CutCornerShape(topStart = 6.dp, topEnd = 2.dp, bottomEnd = 6.dp, bottomStart = 2.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    shape = CircleShape,
                     border = BorderStroke(
-                        0.8.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        0.7.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
                     )
                 ) {
                     Text(
                         text = accentLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
@@ -630,36 +706,47 @@ fun ErrorStateView(
         verticalArrangement = Arrangement.Center
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
             shape = CircleShape,
-            modifier = Modifier.size(64.dp)
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+            modifier = Modifier.size(68.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.WarningAmber,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(32.dp)
                 )
             }
         }
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = message,
-            style = MaterialTheme.typography.bodyLarge,
+            text = "Algo salió mal",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(20.dp))
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Button(
                 onClick = onRetry,
+                shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 0.dp),
                 modifier = Modifier
-                    .height(48.dp)
+                    .height(46.dp)
                     .testTag("retry_button")
             ) {
                 Icon(
@@ -668,21 +755,29 @@ fun ErrorStateView(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(text = stringResource(R.string.retry))
+                Text(
+                    text = stringResource(R.string.retry),
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             if (onUnlockCloudflare != null) {
                 Button(
                     onClick = onUnlockCloudflare,
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.secondary,
                         contentColor = MaterialTheme.colorScheme.onSecondary
                     ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
                     modifier = Modifier
-                        .height(48.dp)
+                        .height(46.dp)
                         .testTag("unlock_cloudflare_button")
                 ) {
-                    Text(text = "Desbloquear")
+                    Text(
+                        text = "Desbloquear",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -693,50 +788,100 @@ fun ErrorStateView(
 fun EmptyStateView(
     title: String,
     subtitle: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    actionLabel: String = "",
+    onActionClick: (() -> Unit)? = null
 ) {
-    Column(
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)),
+        tonalElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(170.dp)
-                .clip(MaterialTheme.shapes.large)
-                .border(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant,
-                    MaterialTheme.shapes.large
-                )
+                .padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x660B0D14))
+                    .fillMaxWidth()
+                    .height(148.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(
+                        0.8.dp,
+                        Color.White.copy(alpha = 0.14f),
+                        RoundedCornerShape(18.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_cinema_backdrop_1795549224193),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0x6607090F),
+                                    Color(0xB807090F)
+                                )
+                            )
+                        )
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                    modifier = Modifier.size(56.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            if (actionLabel.isNotBlank() && onActionClick != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(
+                    onClick = onActionClick,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 0.dp),
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    Text(
+                        text = actionLabel,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
     }
 }

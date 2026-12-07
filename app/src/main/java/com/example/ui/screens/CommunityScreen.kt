@@ -781,6 +781,12 @@ fun CommunityScreen(
                     val feedListState = remember(filterKey) {
                         LazyListState(savedScroll.first, savedScroll.second)
                     }
+                    val tabReselect = com.example.ui.components.LocalTabReselectEvent.current
+                    LaunchedEffect(tabReselect, feedListState) {
+                        if (tabReselect.first == "nav_community" && tabReselect.second > 0) {
+                            feedListState.animateScrollToItem(0)
+                        }
+                    }
                     LaunchedEffect(feedListState, filterKey) {
                         snapshotFlow {
                             feedListState.firstVisibleItemIndex to feedListState.firstVisibleItemScrollOffset
@@ -1487,10 +1493,19 @@ private fun CommunityPostCard(
     }
 
     Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+        ),
+        border = BorderStroke(
+            width = 0.8.dp,
+            color = if (hasUnreadActivity || isMentioned) {
+                topicColor.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("community_post_${post.id}")
@@ -1498,8 +1513,8 @@ private fun CommunityPostCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

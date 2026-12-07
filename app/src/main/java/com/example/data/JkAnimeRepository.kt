@@ -263,8 +263,95 @@ class JkAnimeRepository(context: Context? = null) {
     private val wpCategoryMutex = Mutex()
     private val hasHandledFirstEpisodeInSession = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    // Bidirectional cache mapping "providerId:slug" -> counterpart slug ("" = verified absent in session)
+    private val pairedCounterpartSlugCache = ConcurrentHashMap<String, String>()
+
+    private val pairedPrefs
+        get() = appContext?.getSharedPreferences("kitsune_paired_anime_cache", Context.MODE_PRIVATE)
+
+    private val playerPrefs
+        get() = appContext?.getSharedPreferences("kitsune_player_prefs", Context.MODE_PRIVATE)
+
+    init {
+        hydratePairedAnimeCacheFromDisk()
+    }
+
+    private fun hydratePairedAnimeCacheFromDisk() {
+        val prefs = pairedPrefs ?: return
+        runCatching {
+            for ((subSlug, rawDub) in prefs.all) {
+                val dubSlug = rawDub as? String ?: continue
+                if (subSlug.isNotBlank() && dubSlug.isNotBlank()) {
+                    pairedCounterpartSlugCache["${AnimeProvider.JKANIME.id}:$subSlug"] = dubSlug
+                    pairedCounterpartSlugCache["${AnimeProvider.LATANIME.id}:$dubSlug"] = subSlug
+                }
+            }
+        }
+    }
+
+    fun registerPairedAnime(subSlug: String, dubSlug: String) {
+        val cleanSub = subSlug.trim()
+        val cleanDub = dubSlug.trim()
+        if (cleanSub.isBlank() || cleanDub.isBlank()) return
+        val prev = pairedCounterpartSlugCache.put("${AnimeProvider.JKANIME.id}:$cleanSub", cleanDub)
+        pairedCounterpartSlugCache["${AnimeProvider.LATANIME.id}:$cleanDub"] = cleanSub
+        if (prev != cleanDub) {
+            runCatching {
+                val prefs = pairedPrefs ?: return@runCatching
+                val editor = prefs.edit()
+                if (prefs.all.size > 800) {
+                    prefs.all.keys.take(150).forEach { editor.remove(it) }
+                }
+                editor.putString(cleanSub, cleanDub).apply()
+            }
+        }
+    }
+
+    fun getCachedCounterpartSlug(provider: AnimeProvider, slug: String): String? {
+        val key = "${provider.id}:${slug.trim()}"
+        return pairedCounterpartSlugCache[key]?.takeIf { it.isNotBlank() }
+    }
+
+    fun savePreferredServerName(provider: AnimeProvider, serverName: String) {
+        val clean = serverName.trim().lowercase()
+        if (clean.isBlank() || clean == "descarga offline") return
+        runCatching {
+            playerPrefs?.edit()?.putString("pref_server_${provider.id}", clean)?.apply()
+        }
+    }
+
+    fun getPreferredServerName(provider: AnimeProvider): String? =
+        runCatching {
+            playerPrefs?.getString("pref_server_${provider.id}", null)?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+
+    private fun registerPairsFromSummaries(items: List<AnimeSummary>) {
+        items.forEach { item ->
+            if (item.pairedSubSlug.isNotBlank() && item.pairedDubSlug.isNotBlank()) {
+                registerPairedAnime(item.pairedSubSlug, item.pairedDubSlug)
+            }
+        }
+    }
+
+    private fun registerPairsFromGlobalItems(items: List<com.example.model.GlobalSearchItem>) {
+        items.forEach { item ->
+            val sub = item.jkAnime?.slug.orEmpty()
+            val dub = item.latAnime?.slug.orEmpty()
+            if (sub.isNotBlank() && dub.isNotBlank()) {
+                registerPairedAnime(sub, dub)
+            }
+        }
+    }
+
     fun getCachedHomeSupplementarySections(provider: AnimeProvider): HomeSupplementarySections? =
         supplementarySectionsCache[provider]?.value
+
+    fun getCachedUnifiedHomeSupplementarySections(): HomeSupplementarySections? {
+        val jk = supplementarySectionsCache[AnimeProvider.JKANIME]?.value
+        val lat = supplementarySectionsCache[AnimeProvider.LATANIME]?.value
+        if (jk == null && lat == null) return null
+        return mergeSupplementarySections(jk, lat)
+    }
 
     fun trimMemoryCaches() {
         coverCache.clear()
@@ -1329,6 +1416,139 @@ class JkAnimeRepository(context: Context? = null) {
             }
         }
 
+    suspend fun getUnifiedSchedule(forceRefresh: Boolean = false): Result<AnimeSchedule> = runCatching {
+        coroutineScope {
+            val jkDeferred = async {
+                val cached = scheduleCache[AnimeProvider.JKANIME]
+                if (!forceRefresh && cached != null && System.currentTimeMillis() - cached.cachedAtMs < 300_000L) {
+                    Result.success(cached.value)
+                } else {
+                    getSchedule(AnimeProvider.JKANIME)
+                }
+            }
+            val latDeferred = async {
+                val cached = scheduleCache[AnimeProvider.LATANIME]
+                if (!forceRefresh && cached != null && System.currentTimeMillis() - cached.cachedAtMs < 300_000L) {
+                    Result.success(cached.value)
+                } else {
+                    getSchedule(AnimeProvider.LATANIME)
+                }
+            }
+
+            val jkRes = jkDeferred.await()
+            val latRes = latDeferred.await()
+            val jkSched = jkRes.getOrNull()
+            val latSched = latRes.getOrNull()
+
+            if (jkSched == null && latSched == null) {
+                val jkErr = jkRes.exceptionOrNull()
+                val latErr = latRes.exceptionOrNull()
+                throw (jkErr as? CloudflareBlockedException)
+                    ?: (latErr as? CloudflareBlockedException)
+                    ?: jkErr
+                    ?: latErr
+                    ?: IllegalStateException("No se pudo cargar el calendario")
+            }
+
+            val orderedDayKeys = listOf(
+                "lunes" to "Lunes",
+                "martes" to "Martes",
+                "miercoles" to "Miércoles",
+                "jueves" to "Jueves",
+                "viernes" to "Viernes",
+                "sabado" to "Sábado",
+                "domingo" to "Domingo"
+            )
+            val jkByDay = jkSched?.days?.associateBy { it.dayKey.lowercase() }.orEmpty()
+            val latByDay = latSched?.days?.associateBy { it.dayKey.lowercase() }.orEmpty()
+
+            val mergedDays = orderedDayKeys.map { (key, fallbackLabel) ->
+                val jkDay = jkByDay[key]
+                val latDay = latByDay[key]
+                val dayLabel = jkDay?.dayLabel?.takeIf { it.isNotBlank() }
+                    ?: latDay?.dayLabel?.takeIf { it.isNotBlank() }
+                    ?: fallbackLabel
+                ScheduleDay(
+                    dayKey = key,
+                    dayLabel = dayLabel,
+                    items = mergeScheduleItems(jkDay?.items.orEmpty(), latDay?.items.orEmpty())
+                )
+            }
+
+            AnimeSchedule(
+                provider = AnimeProvider.JKANIME,
+                days = mergedDays
+            )
+        }
+    }
+
+    private fun mergeScheduleItems(
+        jkItems: List<ScheduleItem>,
+        latItems: List<ScheduleItem>
+    ): List<ScheduleItem> {
+        val validLat = latItems.filter { item ->
+            val text = "${item.slug} ${item.title} ${item.episodeLabel}".lowercase()
+            !text.contains("castellano") && !text.contains("subtitulado")
+        }
+        data class Entry(
+            var jk: ScheduleItem? = null,
+            var lat: ScheduleItem? = null
+        )
+        val entries = mutableListOf<Entry>()
+        val titleIdx = hashMapOf<String, Entry>()
+        val slugIdx = hashMapOf<String, Entry>()
+
+        fun addItem(item: ScheduleItem) {
+            val tKey = GlobalSearchMatcher.normalizeTitleKey(item.title)
+            val sKey = GlobalSearchMatcher.normalizeSlugKey(item.slug)
+            val matched = (tKey.takeIf { it.isNotBlank() }?.let { titleIdx[it] })
+                ?: (sKey.takeIf { it.isNotBlank() }?.let { slugIdx[it] })
+            if (matched != null) {
+                if (item.provider == AnimeProvider.JKANIME && matched.jk == null) {
+                    matched.jk = item
+                } else if (item.provider == AnimeProvider.LATANIME && matched.lat == null) {
+                    matched.lat = item
+                }
+                if (tKey.isNotBlank()) titleIdx.putIfAbsent(tKey, matched)
+                if (sKey.isNotBlank()) slugIdx.putIfAbsent(sKey, matched)
+                return
+            }
+            val created = Entry(
+                jk = if (item.provider == AnimeProvider.JKANIME) item else null,
+                lat = if (item.provider == AnimeProvider.LATANIME) item else null
+            )
+            entries.add(created)
+            if (tKey.isNotBlank()) titleIdx[tKey] = created
+            if (sKey.isNotBlank()) slugIdx[sKey] = created
+        }
+
+        val maxSize = maxOf(jkItems.size, validLat.size)
+        for (i in 0 until maxSize) {
+            if (i < jkItems.size) addItem(jkItems[i])
+            if (i < validLat.size) addItem(validLat[i])
+        }
+
+        return entries.map { entry ->
+            val jk = entry.jk
+            val lat = entry.lat
+            if (jk != null && lat != null) {
+                registerPairedAnime(subSlug = jk.slug, dubSlug = lat.slug)
+            }
+            val primary = jk ?: lat!!
+            val cachedAlt = getCachedCounterpartSlug(primary.provider, primary.slug)
+            val hasSub = jk != null || (primary.provider == AnimeProvider.LATANIME && !cachedAlt.isNullOrBlank())
+            val hasDub = lat != null || (primary.provider == AnimeProvider.JKANIME && !cachedAlt.isNullOrBlank())
+            primary.copy(
+                title = GlobalSearchMatcher.cleanDisplayTitle(primary.title),
+                coverUrl = jk?.coverUrl?.takeIf { it.isNotBlank() } ?: lat?.coverUrl.orEmpty(),
+                releaseTime = jk?.releaseTime?.takeIf { it.isNotBlank() } ?: lat?.releaseTime.orEmpty(),
+                episodeLabel = jk?.episodeLabel?.takeIf { it.isNotBlank() } ?: lat?.episodeLabel.orEmpty(),
+                hasSub = hasSub,
+                hasDub = hasDub
+            )
+        }
+    }
+
     private suspend fun getJkAnimeSchedule(): AnimeSchedule {
         val base = httpClient.baseUrl
         val url = "$base/horario/"
@@ -1536,6 +1756,7 @@ class JkAnimeRepository(context: Context? = null) {
                 jkItems = jkRaw,
                 latItems = latRaw
             )
+            registerPairsFromGlobalItems(merged)
             val jkNext = jkPage?.hasNextPage == true
             val latNext = latPage?.hasNextPage == true
 
@@ -1548,6 +1769,264 @@ class JkAnimeRepository(context: Context? = null) {
                 jkRawItems = jkRaw,
                 latRawItems = latRaw
             )
+        }
+    }
+
+    suspend fun browseGlobal(
+        filter: DirectoryFilter,
+        fetchJk: Boolean = true,
+        fetchLat: Boolean = true
+    ): Result<GlobalSearchPage> = runCatching {
+        coroutineScope {
+            val jkDeferred = if (fetchJk) {
+                async {
+                    browseDirectory(filter.copy(provider = AnimeProvider.JKANIME))
+                }
+            } else null
+
+            val latDeferred = if (fetchLat) {
+                async {
+                    browseDirectory(filter.copy(provider = AnimeProvider.LATANIME))
+                }
+            } else null
+
+            val jkRes = jkDeferred?.await()
+            val latRes = latDeferred?.await()
+
+            val jkOk = jkRes?.isSuccess == true
+            val latOk = latRes?.isSuccess == true
+            if (!jkOk && !latOk) {
+                val jkErr = jkRes?.exceptionOrNull()
+                val latErr = latRes?.exceptionOrNull()
+                throw (jkErr as? CloudflareBlockedException)
+                    ?: (latErr as? CloudflareBlockedException)
+                    ?: jkErr
+                    ?: latErr
+                    ?: IllegalStateException("No se pudo cargar el catálogo")
+            }
+
+            val jkPage = jkRes?.getOrNull()
+            val latPage = latRes?.getOrNull()
+            val jkRaw = jkPage?.items.orEmpty()
+            val latRaw = latPage?.items.orEmpty()
+            val merged = GlobalSearchMatcher.mergeResults(
+                query = filter.query.trim(),
+                jkItems = jkRaw,
+                latItems = latRaw
+            )
+            registerPairsFromGlobalItems(merged)
+            val jkNext = jkPage?.hasNextPage == true
+            val latNext = latPage?.hasNextPage == true
+
+            GlobalSearchPage(
+                items = merged,
+                currentPage = filter.page,
+                hasNextPage = jkNext || latNext,
+                jkHasNextPage = jkNext,
+                latHasNextPage = latNext,
+                jkRawItems = jkRaw,
+                latRawItems = latRaw
+            )
+        }
+    }
+
+    suspend fun getUnifiedHomeFeed(forceRefresh: Boolean = false): Result<HomeFeed> = runCatching {
+        coroutineScope {
+            val jkDeferred = async { getHomeFeed(AnimeProvider.JKANIME, forceRefresh = forceRefresh) }
+            val latDeferred = async { getHomeFeed(AnimeProvider.LATANIME, forceRefresh = forceRefresh) }
+
+            val jkRes = jkDeferred.await()
+            val latRes = latDeferred.await()
+
+            val jkFeed = jkRes.getOrNull()
+            val latFeed = latRes.getOrNull()
+
+            if (jkFeed == null && latFeed == null) {
+                val jkErr = jkRes.exceptionOrNull()
+                val latErr = latRes.exceptionOrNull()
+                throw (jkErr as? CloudflareBlockedException)
+                    ?: (latErr as? CloudflareBlockedException)
+                    ?: jkErr
+                    ?: latErr
+                    ?: IllegalStateException("Error de conexión al cargar inicio")
+            }
+
+            // Build cross-section lookup from both feeds so an anime featured on one and airing on another gets both badges
+            val allJk = (jkFeed?.featured.orEmpty() + jkFeed?.airing.orEmpty() + jkFeed?.recentAdded.orEmpty())
+            val allLat = (latFeed?.featured.orEmpty() + latFeed?.airing.orEmpty() + latFeed?.recentAdded.orEmpty())
+            val globalPairs = GlobalSearchMatcher.mergeSummaries(allJk, allLat)
+            registerPairsFromSummaries(globalPairs)
+
+            fun enrichWithKnownPairs(list: List<AnimeSummary>): List<AnimeSummary> {
+                return list.map { item ->
+                    val cachedAlt = getCachedCounterpartSlug(item.provider, item.slug)
+                    when {
+                        item.hasBothAudio -> item
+                        item.provider == AnimeProvider.JKANIME && !cachedAlt.isNullOrBlank() ->
+                            item.copy(hasSub = true, hasDub = true, pairedSubSlug = item.slug, pairedDubSlug = cachedAlt)
+                        item.provider == AnimeProvider.LATANIME && !cachedAlt.isNullOrBlank() ->
+                            item.copy(hasSub = true, hasDub = true, pairedSubSlug = cachedAlt, pairedDubSlug = item.slug)
+                        else -> item
+                    }
+                }
+            }
+
+            val mergedFeatured = enrichWithKnownPairs(
+                GlobalSearchMatcher.mergeSummaries(jkFeed?.featured.orEmpty(), latFeed?.featured.orEmpty())
+            )
+            val mergedAiring = enrichWithKnownPairs(
+                GlobalSearchMatcher.mergeSummaries(jkFeed?.airing.orEmpty(), latFeed?.airing.orEmpty())
+            )
+            val mergedRecent = enrichWithKnownPairs(
+                GlobalSearchMatcher.mergeSummaries(jkFeed?.recentAdded.orEmpty(), latFeed?.recentAdded.orEmpty())
+            )
+
+            // Interleave latest episodes from both providers (each episode represents its own sub/dub release)
+            val jkEps = jkFeed?.latestEpisodes.orEmpty()
+            val latEps = latFeed?.latestEpisodes.orEmpty().filter { ep ->
+                val text = "${ep.animeSlug} ${ep.animeTitle} ${ep.typeLabel}".lowercase()
+                !text.contains("castellano") && !text.contains("subtitulado")
+            }
+            val interleavedEpisodes = mutableListOf<com.example.model.LatestEpisode>()
+            val seenEpKeys = hashSetOf<String>()
+            val maxEps = maxOf(jkEps.size, latEps.size)
+            for (i in 0 until maxEps) {
+                if (i < jkEps.size) {
+                    val e = jkEps[i]
+                    if (seenEpKeys.add("${e.provider.id}:${e.animeSlug}:${e.episodeNumber}")) {
+                        interleavedEpisodes.add(
+                            e.copy(animeTitle = GlobalSearchMatcher.cleanDisplayTitle(e.animeTitle))
+                        )
+                    }
+                }
+                if (i < latEps.size) {
+                    val e = latEps[i]
+                    if (seenEpKeys.add("${e.provider.id}:${e.animeSlug}:${e.episodeNumber}")) {
+                        interleavedEpisodes.add(
+                            e.copy(animeTitle = GlobalSearchMatcher.cleanDisplayTitle(e.animeTitle))
+                        )
+                    }
+                }
+            }
+
+            HomeFeed(
+                featured = mergedFeatured,
+                latestEpisodes = interleavedEpisodes,
+                airing = mergedAiring,
+                recentAdded = mergedRecent,
+                provider = AnimeProvider.JKANIME
+            )
+        }
+    }
+
+    suspend fun getUnifiedHomeSupplementarySections(
+        forceRefresh: Boolean = false
+    ): HomeSupplementarySections = coroutineScope {
+        val jkDeferred = async {
+            runCatching { getHomeSupplementarySections(AnimeProvider.JKANIME, forceRefresh = forceRefresh) }.getOrNull()
+        }
+        val latDeferred = async {
+            runCatching { getHomeSupplementarySections(AnimeProvider.LATANIME, forceRefresh = forceRefresh) }.getOrNull()
+        }
+        mergeSupplementarySections(jkDeferred.await(), latDeferred.await())
+    }
+
+    private fun mergeSupplementarySections(
+        jk: HomeSupplementarySections?,
+        lat: HomeSupplementarySections?
+    ): HomeSupplementarySections {
+        val mergedMovies = GlobalSearchMatcher.mergeSummaries(jk?.movies.orEmpty(), lat?.movies.orEmpty())
+        val mergedOvas = GlobalSearchMatcher.mergeSummaries(jk?.ovas.orEmpty(), lat?.ovas.orEmpty())
+        val mergedCompleted = GlobalSearchMatcher.mergeSummaries(jk?.completed.orEmpty(), lat?.completed.orEmpty())
+        registerPairsFromSummaries(mergedMovies)
+        registerPairsFromSummaries(mergedOvas)
+        registerPairsFromSummaries(mergedCompleted)
+
+        val todaySchedule = mergeScheduleItems(jk?.todaySchedule.orEmpty(), lat?.todaySchedule.orEmpty())
+
+        return HomeSupplementarySections(
+            todayDayLabel = jk?.todayDayLabel?.takeIf { it.isNotBlank() } ?: lat?.todayDayLabel.orEmpty(),
+            todaySchedule = todaySchedule,
+            movies = mergedMovies,
+            ovas = mergedOvas,
+            completed = mergedCompleted,
+            provider = AnimeProvider.JKANIME
+        )
+    }
+
+    suspend fun findCounterpartSlug(
+        slug: String,
+        title: String,
+        provider: AnimeProvider
+    ): Pair<AnimeProvider, String>? {
+        val otherProvider = if (provider == AnimeProvider.JKANIME) {
+            AnimeProvider.LATANIME
+        } else {
+            AnimeProvider.JKANIME
+        }
+        val cacheKey = "${provider.id}:${slug.trim()}"
+        val cached = pairedCounterpartSlugCache[cacheKey]
+        if (cached != null) {
+            return if (cached.isNotBlank()) otherProvider to cached else null
+        }
+
+        val cleanTitle = GlobalSearchMatcher.cleanDisplayTitle(title)
+        if (cleanTitle.isBlank()) return null
+
+        val queriesToTry = buildList {
+            add(cleanTitle)
+            addAll(GlobalSearchMatcher.aliasSearchQueries(cleanTitle))
+        }.distinct()
+
+        var matched: AnimeSummary? = null
+        var hadSuccessfulQuery = false
+        for (query in queriesToTry) {
+            val result = runCatching {
+                browseDirectory(
+                    DirectoryFilter(
+                        query = query,
+                        page = 1,
+                        provider = otherProvider
+                    )
+                )
+            }.getOrNull()
+            if (result?.isSuccess == true) {
+                hadSuccessfulQuery = true
+            }
+            val searchResults = result?.getOrNull()?.items.orEmpty()
+
+            val candidates = if (otherProvider == AnimeProvider.LATANIME) {
+                searchResults
+                    .filter { GlobalSearchMatcher.isAcceptableLatanimeDub(it) }
+                    .sortedByDescending { GlobalSearchMatcher.latinoMatchPriority(it) }
+            } else {
+                searchResults
+            }
+
+            matched = candidates.firstOrNull { candidate ->
+                GlobalSearchMatcher.areLikelySameAnime(
+                    titleA = cleanTitle,
+                    slugA = slug,
+                    titleB = candidate.title,
+                    slugB = candidate.slug
+                )
+            }
+            if (matched != null) break
+        }
+
+        return if (matched != null) {
+            if (provider == AnimeProvider.JKANIME) {
+                registerPairedAnime(subSlug = slug, dubSlug = matched.slug)
+            } else {
+                registerPairedAnime(subSlug = matched.slug, dubSlug = slug)
+            }
+            otherProvider to matched.slug
+        } else {
+            // Only cache negative hits when at least one remote query actually succeeded
+            if (hadSuccessfulQuery) {
+                pairedCounterpartSlugCache[cacheKey] = ""
+            }
+            null
         }
     }
 

@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.rounded.Share
+
+import android.widget.Toast
+import androidx.compose.material.icons.rounded.SwapHoriz
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -648,6 +653,18 @@ fun PlayerScreen(
                             autoSkipOpening = userPreferences.autoSkipOpening,
                             hasEpisodesList = state.episodes.isNotEmpty() || state.isLoadingEpisodesList,
                             hasServers = state.servers.isNotEmpty(),
+                            counterpartProvider = state.counterpartProvider,
+                            isSwitchingAudio = state.isSwitchingAudio,
+                            onSwitchAudio = { posMs ->
+                                val altLabel = state.counterpartProvider?.audioTypeLabel().orEmpty()
+                                viewModel.switchAudioLanguage(posMs) {
+                                    Toast.makeText(
+                                        context,
+                                        "El episodio ${state.episodeNumber} aún no está disponible en ${altLabel.lowercase()}.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
                             onOpenEpisodes = { showEpisodesSheet = true },
                             onOpenServers = { showServersSheet = true },
                             onOpenComments = { showCommentsSheet = true },
@@ -793,20 +810,95 @@ fun PlayerScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary
                                 )
+                                val canSwitchAudio = state.counterpartProvider != null && !state.isSwitchingAudio
+                                val altLabel = state.counterpartProvider?.audioTypeLabel().orEmpty()
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(6.dp)
+                                    onClick = {
+                                        if (canSwitchAudio) {
+                                            val posMs = shortInitialPosMs.takeIf { it > 0L } ?: state.resumePositionMs
+                                            viewModel.switchAudioLanguage(posMs) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "El episodio ${state.episodeNumber} aún no está disponible en ${altLabel.lowercase()}.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    enabled = state.counterpartProvider != null,
+                                    color = if (state.counterpartProvider != null) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.testTag("player_switch_audio_button")
                                 ) {
-                                    Text(
-                                        text = "${state.provider.displayName} · ${state.provider.shortLabel}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = state.provider.audioTypeLabel(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (state.counterpartProvider != null) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                        if (state.isSwitchingAudio) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 1.8.dp,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        } else if (state.counterpartProvider != null) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SwapHoriz,
+                                                contentDescription = "Cambiar a $altLabel",
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                         Spacer(modifier = Modifier.width(4.dp))
+                        IconButton(
+                            onClick = {
+                                val shareText = com.example.notifications.DeepLinkIntentHelper.buildEpisodeShareText(
+                                    title = state.animeTitle,
+                                    episodeNumber = state.episodeNumber,
+                                    slug = state.slug,
+                                    provider = state.provider,
+                                    explicitEpisodeUrl = state.episodeUrl
+                                )
+                                val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_SUBJECT, state.animeTitle)
+                                    putExtra(android.content.Intent.EXTRA_TEXT, shareText)
+                                }
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent.createChooser(sendIntent, "Compartir episodio")
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("player_share_button")
+                        ) {
+                            Icon(
+                                imageVector = androidx.compose.material.icons.Icons.Rounded.Share,
+                                contentDescription = "Compartir episodio",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         IconButton(
                             onClick = { requestDownloadCurrent() },
                             modifier = Modifier
@@ -1214,6 +1306,9 @@ private fun NativeExoPlayerBox(
     autoSkipOpening: Boolean,
     hasEpisodesList: Boolean,
     hasServers: Boolean,
+    counterpartProvider: AnimeProvider? = null,
+    isSwitchingAudio: Boolean = false,
+    onSwitchAudio: (currentPositionMs: Long) -> Unit = {},
     onOpenEpisodes: () -> Unit,
     onOpenServers: () -> Unit,
     onOpenComments: () -> Unit,
@@ -2531,10 +2626,10 @@ private fun NativeExoPlayerBox(
                     .let { if (isFullscreen) it.displayCutoutPadding() else it }
                     .padding(12.dp)
             ) {
-                // Top Bar inside ExoPlayer controls (aligned with app's anime surface & accent design)
-                val glassPillColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)
-                val glassPillBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-                val exoAnimeShape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp, topEnd = 4.dp, bottomStart = 4.dp)
+                // Top Bar inside ExoPlayer controls (clean frosted glass minimalism)
+                val glassPillColor = Color(0xA8090C14)
+                val glassPillBorder = Color.White.copy(alpha = 0.18f)
+                val exoAnimeShape = RoundedCornerShape(14.dp)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -2580,7 +2675,7 @@ private fun NativeExoPlayerBox(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Episodio $episodeNumber · ${provider.displayName}",
+                                    text = "Episodio $episodeNumber · ${provider.audioTypeLabel()}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.78f),
                                     maxLines = 1,
@@ -2611,14 +2706,54 @@ private fun NativeExoPlayerBox(
                             .let { if (isFullscreen) it else it.weight(1f) }
                             .horizontalScroll(rememberScrollState())
                     ) {
-                        // Skip Opening / Ending integrated with ExoPlayer controls (isolated clock reader)
-                        SkipOpEdTopPill(
-                            clockState = clockState,
-                            onPerformSkip = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                performSkipOpEd()
+                        // In-player Doblado / Subtitulado language switch button
+                        if (counterpartProvider != null) {
+                            val altLabel = counterpartProvider.audioTypeLabel()
+                            Surface(
+                                color = Color(0xD4101422),
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    1.2.dp,
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !isSwitchingAudio) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val exactPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                        onSwitchAudio(exactPosMs)
+                                    }
+                                    .testTag("exo_switch_audio_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = provider.audioTypeLabel(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                    if (isSwitchingAudio) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SwapHoriz,
+                                            contentDescription = "Cambiar a $altLabel",
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
-                        )
+                        }
 
                         // Cast to TV button
                         Surface(
@@ -3250,6 +3385,22 @@ private fun NativeExoPlayerBox(
                         }
                     }
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SkipOpEdTopPill(
+                            clockState = clockState,
+                            onPerformSkip = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                performSkipOpEd()
+                            }
+                        )
+                    }
+
                     PlaybackScrubSection(
                         clockState = clockState,
                         exoPlayer = exoPlayer,
@@ -3295,7 +3446,7 @@ private fun FloatingNextEpisodeOverlay(
         dur > 150_000L &&
         pos >= dur - 105_000L
     val floatingNextBottomPad by animateDpAsState(
-        targetValue = if (controlsVisible) 92.dp else 18.dp,
+        targetValue = if (controlsVisible) 136.dp else 18.dp,
         animationSpec = tween(220),
         label = "floating_next_bottom_pad"
     )
@@ -3463,9 +3614,17 @@ private fun PlaybackScrubSection(
         }
 
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
-            shape = CutCornerShape(topStart = 14.dp, bottomEnd = 14.dp, topEnd = 6.dp, bottomStart = 6.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            color = Color(0xBA090C14),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.22f),
+                        Color.White.copy(alpha = 0.06f)
+                    )
+                )
+            ),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(

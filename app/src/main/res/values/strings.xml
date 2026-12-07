@@ -9,7 +9,7 @@
     <string name="section_latest_episodes">Últimos episodios</string>
     <string name="section_airing_spotlight">En emisión</string>
     <string name="section_recent_animes">Agregados recientes</string>
-    <string name="search_placeholder">Buscar anime en JKAnime…</string>
+    <string name="search_placeholder">Buscar anime…</string>
     <string name="filter_all">Todos</string>
     <string name="filter_airing">En emisión</string>
     <string name="filter_finished">Finalizado</string>

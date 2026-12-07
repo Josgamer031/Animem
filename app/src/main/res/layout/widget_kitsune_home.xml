@@ -5,7 +5,7 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_kitsune_bg"
     android:orientation="vertical"
-    android:padding="12dp"
+    android:padding="14dp"
     tools:ignore="UseAppTint">
 
     <!-- Header Row -->
@@ -59,7 +59,7 @@
             android:id="@+id/widget_search_btn"
             android:layout_width="32dp"
             android:layout_height="32dp"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="5dp"
             android:background="@drawable/widget_icon_btn_bg"
             android:contentDescription="@string/widget_quick_search"
             android:padding="7dp"
@@ -70,11 +70,22 @@
             android:id="@+id/widget_schedule_btn"
             android:layout_width="32dp"
             android:layout_height="32dp"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="5dp"
             android:background="@drawable/widget_icon_btn_bg"
             android:contentDescription="@string/widget_quick_schedule"
             android:padding="7dp"
             android:src="@drawable/ic_widget_calendar"
+            android:tint="#FFE2E8F5" />
+
+        <ImageView
+            android:id="@+id/widget_library_btn"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="5dp"
+            android:background="@drawable/widget_icon_btn_bg"
+            android:contentDescription="@string/nav_history"
+            android:padding="7dp"
+            android:src="@drawable/ic_widget_library"
             android:tint="#FFE2E8F5" />
 
         <ImageView
@@ -106,9 +117,9 @@
 
             <ImageView
                 android:id="@+id/widget_continue_cover"
-                android:layout_width="44dp"
-                android:layout_height="62dp"
-                android:layout_marginEnd="10dp"
+                android:layout_width="50dp"
+                android:layout_height="70dp"
+                android:layout_marginEnd="11dp"
                 android:contentDescription="@string/section_continue_watching"
                 android:scaleType="centerCrop"
                 android:src="@drawable/ic_widget_poster_placeholder" />
@@ -189,8 +200,8 @@
             android:id="@+id/widget_continue_progress"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="4.5dp"
-            android:layout_marginTop="8dp"
+            android:layout_height="5dp"
+            android:layout_marginTop="9dp"
             android:max="100"
             android:progress="0"
             android:progressDrawable="@drawable/widget_progress_drawable" />
@@ -262,9 +273,9 @@
 
             <ImageView
                 android:id="@+id/widget_premiere_cover_1"
-                android:layout_width="24dp"
-                android:layout_height="34dp"
-                android:layout_marginEnd="8dp"
+                android:layout_width="28dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="9dp"
                 android:contentDescription="@null"
                 android:scaleType="centerCrop"
                 android:src="@drawable/ic_widget_poster_placeholder" />
@@ -311,9 +322,9 @@
 
             <ImageView
                 android:id="@+id/widget_premiere_cover_2"
-                android:layout_width="24dp"
-                android:layout_height="34dp"
-                android:layout_marginEnd="8dp"
+                android:layout_width="28dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="9dp"
                 android:contentDescription="@null"
                 android:scaleType="centerCrop"
                 android:src="@drawable/ic_widget_poster_placeholder" />
@@ -360,9 +371,9 @@
 
             <ImageView
                 android:id="@+id/widget_premiere_cover_3"
-                android:layout_width="24dp"
-                android:layout_height="34dp"
-                android:layout_marginEnd="8dp"
+                android:layout_width="28dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="9dp"
                 android:contentDescription="@null"
                 android:scaleType="centerCrop"
                 android:src="@drawable/ic_widget_poster_placeholder" />

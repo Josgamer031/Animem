@@ -442,33 +442,79 @@ fun HistoryScreen(
                             )
                         }
                     } else {
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val isWideHistory = maxWidth >= 700.dp
-                            val horizontalPadding = if (maxWidth >= 600.dp) 24.dp else 16.dp
-                            val savedScroll = remember { viewModel.getTabScrollPosition(0) }
-                            if (isWideHistory) {
-                                val historyGridState = remember {
-                                    LazyGridState(savedScroll.first, savedScroll.second)
-                                }
-                                LaunchedEffect(historyGridState) {
-                                    snapshotFlow {
-                                        historyGridState.firstVisibleItemIndex to historyGridState.firstVisibleItemScrollOffset
-                                    }.collect { (idx, off) ->
-                                        viewModel.saveTabScrollPosition(0, idx, off)
+                        var historyAudioFilter by rememberSaveable { mutableStateOf("all") }
+                        val filteredEntries = remember(entries, historyAudioFilter) {
+                            when (historyAudioFilter) {
+                                "dub" -> entries.filter { it.providerId == AnimeProvider.LATANIME.id }
+                                "sub" -> entries.filter { it.providerId == AnimeProvider.JKANIME.id }
+                                else -> entries
+                            }
+                        }
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val options = listOf(
+                                    "all" to "Todos",
+                                    "dub" to "Doblado",
+                                    "sub" to "Subtitulado"
+                                )
+                                items(options, key = { it.first }) { (key, label) ->
+                                    val count = when (key) {
+                                        "dub" -> entries.count { it.providerId == AnimeProvider.LATANIME.id }
+                                        "sub" -> entries.count { it.providerId == AnimeProvider.JKANIME.id }
+                                        else -> entries.size
                                     }
+                                    FilterChip(
+                                        selected = historyAudioFilter == key,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            historyAudioFilter = key
+                                        },
+                                        label = { Text("$label ($count)") },
+                                        modifier = Modifier.testTag("history_audio_filter_$key")
+                                    )
                                 }
-                                LazyVerticalGrid(
-                                    state = historyGridState,
-                                    columns = GridCells.Fixed(2),
-                                    contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                                    modifier = Modifier.fillMaxSize()
+                            }
+                            if (filteredEntries.isEmpty()) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    itemsIndexed(
-                                        items = entries,
-                                        key = { _, it -> "${it.profileId}_${it.providerId}_${it.animeSlug}_${it.episodeNumber}" }
-                                    ) { index, entry ->
+                                    EmptyStateView(
+                                        title = "Sin episodios aquí",
+                                        subtitle = "No hay episodios en ${if (historyAudioFilter == "dub") "doblado" else "subtitulado"} en tu historial."
+                                    )
+                                }
+                            } else {
+                                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                    val isWideHistory = maxWidth >= 700.dp
+                                    val horizontalPadding = if (maxWidth >= 600.dp) 24.dp else 16.dp
+                                    val savedScroll = remember { viewModel.getTabScrollPosition(0) }
+                                    if (isWideHistory) {
+                                        val historyGridState = remember {
+                                            LazyGridState(savedScroll.first, savedScroll.second)
+                                        }
+                                        LaunchedEffect(historyGridState) {
+                                            snapshotFlow {
+                                                historyGridState.firstVisibleItemIndex to historyGridState.firstVisibleItemScrollOffset
+                                            }.collect { (idx, off) ->
+                                                viewModel.saveTabScrollPosition(0, idx, off)
+                                            }
+                                        }
+                                        LazyVerticalGrid(
+                                            state = historyGridState,
+                                            columns = GridCells.Fixed(2),
+                                            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 12.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            itemsIndexed(
+                                                items = filteredEntries,
+                                                key = { _, it -> "${it.profileId}_${it.providerId}_${it.animeSlug}_${it.episodeNumber}" }
+                                            ) { index, entry ->
                                         StaggeredReveal(index = index, maxStaggerItems = 8) {
                                             HistoryEntryCard(
                                                 entry = entry,
@@ -496,6 +542,12 @@ fun HistoryScreen(
                                 val historyListState = remember {
                                     LazyListState(savedScroll.first, savedScroll.second)
                                 }
+                                val tabReselect = com.example.ui.components.LocalTabReselectEvent.current
+                                LaunchedEffect(tabReselect, historyListState) {
+                                    if (tabReselect.first == "nav_history" && tabReselect.second > 0) {
+                                        historyListState.animateScrollToItem(0)
+                                    }
+                                }
                                 LaunchedEffect(historyListState) {
                                     snapshotFlow {
                                         historyListState.firstVisibleItemIndex to historyListState.firstVisibleItemScrollOffset
@@ -503,16 +555,16 @@ fun HistoryScreen(
                                         viewModel.saveTabScrollPosition(0, idx, off)
                                     }
                                 }
-                                LazyColumn(
-                                    state = historyListState,
-                                    contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    itemsIndexed(
-                                        items = entries,
-                                        key = { _, it -> "${it.profileId}_${it.providerId}_${it.animeSlug}_${it.episodeNumber}" }
-                                    ) { index, entry ->
+                                        LazyColumn(
+                                            state = historyListState,
+                                            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            itemsIndexed(
+                                                items = filteredEntries,
+                                                key = { _, it -> "${it.profileId}_${it.providerId}_${it.animeSlug}_${it.episodeNumber}" }
+                                            ) { index, entry ->
                                         StaggeredReveal(index = index, maxStaggerItems = 7) {
                                             HistoryEntryCard(
                                                 entry = entry,
@@ -534,6 +586,8 @@ fun HistoryScreen(
                                                 modifier = Modifier.animateItem()
                                             )
                                         }
+                                    }
+                                }
                                     }
                                 }
                             }
@@ -1481,7 +1535,7 @@ private fun ProfileStatsTab(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "${stringResource(R.string.stats_provider_breakdown)} · $profileName",
+                        text = "Preferencia de audio · $profileName",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1493,13 +1547,13 @@ private fun ProfileStatsTab(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "JKAnime (Sub): ${stats.jkanimeEpisodesCount} eps",
+                            text = "Subtitulado: ${stats.jkanimeEpisodesCount} eps",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Latanime (Latino): ${stats.latanimeEpisodesCount} eps",
+                            text = "Doblado: ${stats.latanimeEpisodesCount} eps",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary,
                             fontWeight = FontWeight.SemiBold
@@ -1574,7 +1628,7 @@ private fun FavoriteGridItem(
         AnimePosterCard(
             title = favorite.animeTitle,
             coverUrl = favorite.coverUrl,
-            badge = provider.badgeText,
+            badge = provider.audioTypeLabel(),
             subtitle = favorite.watchStatus.label,
             sharedElementKey = posterSharedKey(favorite.providerId, favorite.animeSlug),
             onClick = onClick,
@@ -1751,7 +1805,7 @@ private fun HistoryEntryCard(
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            text = entryProvider.badgeText,
+                            text = entryProvider.audioTypeLabel(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1828,6 +1882,14 @@ private fun DownloadsTab(
     }
     val failedOrPausedCount = remember(downloads) {
         downloads.count { it.status == DownloadStatus.FAILED || it.status == DownloadStatus.PAUSED }
+    }
+    var downloadsAudioFilter by rememberSaveable { mutableStateOf("all") }
+    val filteredDownloads = remember(downloads, downloadsAudioFilter) {
+        when (downloadsAudioFilter) {
+            "dub" -> downloads.filter { it.providerId == AnimeProvider.LATANIME.id }
+            "sub" -> downloads.filter { it.providerId == AnimeProvider.JKANIME.id }
+            else -> downloads
+        }
     }
     val totalCachedBytes = remember(downloads, storageStats.cachedBytes) {
         val reported = downloads.sumOf {
@@ -1947,6 +2009,33 @@ private fun DownloadsTab(
             }
         }
 
+        if (downloads.isNotEmpty()) {
+            item(key = "downloads_audio_filter_row") {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val options = listOf(
+                        "all" to "Todos",
+                        "dub" to "Doblado",
+                        "sub" to "Subtitulado"
+                    )
+                    items(options, key = { it.first }) { (key, label) ->
+                        val count = when (key) {
+                            "dub" -> downloads.count { it.providerId == AnimeProvider.LATANIME.id }
+                            "sub" -> downloads.count { it.providerId == AnimeProvider.JKANIME.id }
+                            else -> downloads.size
+                        }
+                        FilterChip(
+                            selected = downloadsAudioFilter == key,
+                            onClick = { downloadsAudioFilter = key },
+                            label = { Text("$label ($count)") },
+                            modifier = Modifier.testTag("downloads_audio_filter_$key")
+                        )
+                    }
+                }
+            }
+        }
+
         if (downloads.isEmpty()) {
             item {
                 Box(
@@ -1962,9 +2051,23 @@ private fun DownloadsTab(
                     )
                 }
             }
+        } else if (filteredDownloads.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillParentMaxHeight(0.55f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyStateView(
+                        title = "Sin descargas aquí",
+                        subtitle = "No tienes descargas en ${if (downloadsAudioFilter == "dub") "doblado" else "subtitulado"}."
+                    )
+                }
+            }
         } else {
             itemsIndexed(
-                items = downloads,
+                items = filteredDownloads,
                 key = { _, it -> it.id }
             ) { index, item ->
                 StaggeredReveal(index = index, maxStaggerItems = 7) {
@@ -2071,7 +2174,7 @@ private fun DownloadEpisodeCard(
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            text = provider.badgeText,
+                            text = provider.audioTypeLabel(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

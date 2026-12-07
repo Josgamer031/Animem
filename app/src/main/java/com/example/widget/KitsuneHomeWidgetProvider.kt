@@ -133,11 +133,13 @@ class KitsuneHomeWidgetProvider : AppWidgetProvider() {
             )
 
             val repository = JkAnimeRepository(context)
-            val feed = repository.getHomeFeed(AnimeProvider.JKANIME).getOrNull()
+            val feed = repository.getUnifiedHomeFeed().getOrNull()
+                ?: repository.getHomeFeed(AnimeProvider.JKANIME).getOrNull()
             if (feed != null && feed.latestEpisodes.isNotEmpty()) {
                 WidgetSnapshotStore.updateTodayPremieresFromEpisodes(context, feed.latestEpisodes)
             }
-            val schedule = repository.getSchedule(AnimeProvider.JKANIME).getOrNull()
+            val schedule = repository.getUnifiedSchedule().getOrNull()
+                ?: repository.getSchedule(AnimeProvider.JKANIME).getOrNull()
             if (schedule != null) {
                 val todayKey = currentDayKey()
                 val today = schedule.days.firstOrNull { it.dayKey == todayKey && it.items.isNotEmpty() }
@@ -249,6 +251,7 @@ class KitsuneHomeWidgetProvider : AppWidgetProvider() {
 
             // Quick Search shortcut
             val searchIntent = Intent(context, MainActivity::class.java).apply {
+                action = "com.example.widget.OPEN_EXPLORE"
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
             DeepLinkIntentHelper.putOpenTabExtras(searchIntent, DeepLinkIntentHelper.TAB_EXPLORE)
@@ -262,6 +265,7 @@ class KitsuneHomeWidgetProvider : AppWidgetProvider() {
 
             // Quick Schedule shortcut
             val scheduleIntent = Intent(context, MainActivity::class.java).apply {
+                action = "com.example.widget.OPEN_SCHEDULE"
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
             DeepLinkIntentHelper.putOpenTabExtras(scheduleIntent, DeepLinkIntentHelper.TAB_SCHEDULE)
@@ -273,6 +277,20 @@ class KitsuneHomeWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_schedule_btn, schedulePending)
             views.setOnClickPendingIntent(R.id.widget_premieres_more, schedulePending)
+
+            // Quick Library / History shortcut
+            val libraryIntent = Intent(context, MainActivity::class.java).apply {
+                action = "com.example.widget.OPEN_HISTORY"
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            DeepLinkIntentHelper.putOpenTabExtras(libraryIntent, DeepLinkIntentHelper.TAB_HISTORY)
+            val libraryPending = PendingIntent.getActivity(
+                context,
+                3006,
+                libraryIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_library_btn, libraryPending)
 
             // Live Refresh button
             val refreshIntent = Intent(context, KitsuneHomeWidgetProvider::class.java).apply {
@@ -288,7 +306,7 @@ class KitsuneHomeWidgetProvider : AppWidgetProvider() {
 
             // Continue Watching Hero Card
             if (snapshot.continueSlug.isNotBlank() && snapshot.continueEpisodeNumber > 0) {
-                val providerName = AnimeProvider.fromId(snapshot.continueProviderId).displayName
+                val audioLabel = AnimeProvider.fromId(snapshot.continueProviderId).audioTypeLabel()
                 val pct = snapshot.continueProgressPercent.coerceIn(5, 100)
                 views.setTextViewText(
                     R.id.widget_continue_kicker,
@@ -297,7 +315,7 @@ class KitsuneHomeWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_continue_title, snapshot.continueTitle)
                 views.setTextViewText(
                     R.id.widget_continue_subtitle,
-                    "Episodio ${snapshot.continueEpisodeNumber} · $providerName"
+                    "Episodio ${snapshot.continueEpisodeNumber} · $audioLabel"
                 )
                 views.setViewVisibility(R.id.widget_resume_btn, View.VISIBLE)
                 views.setViewVisibility(R.id.widget_continue_progress, View.VISIBLE)
@@ -319,6 +337,7 @@ class KitsuneHomeWidgetProvider : AppWidgetProvider() {
                 }
 
                 val playIntent = Intent(context, MainActivity::class.java).apply {
+                    action = "com.example.widget.RESUME_${snapshot.continueSlug}_${snapshot.continueEpisodeNumber}"
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 }
                 DeepLinkIntentHelper.putOpenPlayerExtras(
@@ -401,10 +420,10 @@ class KitsuneHomeWidgetProvider : AppWidgetProvider() {
                         views.setViewVisibility(row.rowId, View.VISIBLE)
                         views.setInt(row.rowId, "setBackgroundResource", cardBgRes)
                         views.setTextViewText(row.titleId, item.title)
-                        val providerTag = AnimeProvider.fromId(item.providerId).badgeText
+                        val audioTag = AnimeProvider.fromId(item.providerId).audioTypeLabel()
                         views.setTextViewText(
                             row.badgeId,
-                            if (item.badge.isNotBlank()) "${item.badge} · $providerTag" else providerTag
+                            if (item.badge.isNotBlank()) "${item.badge} · $audioTag" else audioTag
                         )
                         views.setTextColor(row.badgeId, secondaryColor)
 
@@ -424,6 +443,7 @@ class KitsuneHomeWidgetProvider : AppWidgetProvider() {
                         }
 
                         val rowIntent = Intent(context, MainActivity::class.java).apply {
+                            action = "com.example.widget.PREMIERE_${idx}_${item.slug}"
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                         }
                         if (item.episodeNumber > 0) {

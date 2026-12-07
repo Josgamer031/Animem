@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.rounded.Share
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -101,7 +103,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.ui.viewmodel.CounterpartAudioInfo
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -187,14 +194,19 @@ fun AnimeDetailScreen(
     val isPremiereFollowed by viewModel.isPremiereFollowed.collectAsStateWithLifecycle()
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val episodeQuery by viewModel.episodeQuery.collectAsStateWithLifecycle()
+    val counterpartAudio by viewModel.counterpartAudio.collectAsStateWithLifecycle()
+    val hasBothAudio = counterpartAudio != null
+    val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     val episodesListState = rememberLazyListState()
     var commentsEpisodeNumber by rememberSaveable { mutableStateOf<Int?>(null) }
     var showCollectionsSheet by rememberSaveable { mutableStateOf(false) }
-    var pendingDownloadTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
-    var pendingBatchEpisodes by remember { mutableStateOf<List<EpisodeItem>?>(null) }
+    var pendingDownloadTarget by remember { mutableStateOf<Triple<Int, String, AnimeProvider>?>(null) }
+    var pendingBatchEpisodes by remember { mutableStateOf<Pair<List<EpisodeItem>, AnimeProvider>?>(null) }
+    var pendingAudioAction by remember { mutableStateOf<PendingAudioAction?>(null) }
+    var isResolvingAudioAction by remember { mutableStateOf(false) }
     var pendingPremiereFollow by remember { mutableStateOf(false) }
 
     val successDetail = (uiState as? AnimeDetailUiState.Success)?.detail
@@ -213,21 +225,46 @@ fun AnimeDetailScreen(
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
+    val performSingleDownload: (Int, String, AnimeProvider) -> Unit = { epNum, epUrl, targetProvider ->
+        viewModel.downloadEpisode(
+            episodeNumber = epNum,
+            episodeUrl = epUrl,
+            targetProvider = targetProvider,
+            onUnavailable = {
+                Toast.makeText(
+                    context,
+                    "El episodio $epNum aún no está disponible en ${targetProvider.audioTypeLabel().lowercase()}.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+
+    val performBatchDownload: (List<EpisodeItem>, AnimeProvider) -> Unit = { eps, targetProvider ->
+        viewModel.downloadEpisodeBatch(
+            episodes = eps,
+            targetProvider = targetProvider,
+            onQueued = { count ->
+                val msg = if (count > 0) {
+                    context.getString(R.string.downloads_batch_queued_toast, count)
+                } else {
+                    "No hay episodios nuevos disponibles en ${targetProvider.audioTypeLabel().lowercase()}."
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        pendingDownloadTarget?.let { (epNum, epUrl) ->
-            viewModel.downloadEpisode(epNum, epUrl)
+        pendingDownloadTarget?.let { (epNum, epUrl, targetProvider) ->
+            performSingleDownload(epNum, epUrl, targetProvider)
         }
         pendingDownloadTarget = null
 
-        pendingBatchEpisodes?.let { eps ->
-            viewModel.downloadEpisodeBatch(eps)
-            Toast.makeText(
-                context,
-                context.getString(R.string.downloads_batch_queued_toast, eps.size),
-                Toast.LENGTH_SHORT
-            ).show()
+        pendingBatchEpisodes?.let { (eps, targetProvider) ->
+            performBatchDownload(eps, targetProvider)
         }
         pendingBatchEpisodes = null
 
@@ -251,29 +288,134 @@ fun AnimeDetailScreen(
             PackageManager.PERMISSION_GRANTED
     }
 
-    val triggerEpisodeDownload: (Int, String) -> Unit = { epNum, epUrl ->
+    val enqueueSingleWithPermission: (Int, String, AnimeProvider) -> Unit = { epNum, epUrl, targetProvider ->
         if (needsNotifPermission()) {
-            pendingDownloadTarget = epNum to epUrl
+            pendingDownloadTarget = Triple(epNum, epUrl, targetProvider)
             notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            viewModel.downloadEpisode(epNum, epUrl)
+            performSingleDownload(epNum, epUrl, targetProvider)
+        }
+    }
+
+    val enqueueBatchWithPermission: (List<EpisodeItem>, AnimeProvider) -> Unit = { eps, targetProvider ->
+        if (eps.isNotEmpty()) {
+            if (needsNotifPermission()) {
+                pendingBatchEpisodes = eps to targetProvider
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                performBatchDownload(eps, targetProvider)
+            }
+        }
+    }
+
+    val triggerEpisodeDownload: (Int, String) -> Unit = { epNum, epUrl ->
+        val detail = successDetail
+        val alt = counterpartAudio
+        if (detail != null && alt != null) {
+            val epItem = detail.episodes.firstOrNull { it.number == epNum }
+            val onlyInAlt = epItem != null && epItem.provider != detail.provider
+            val onlyInPrimary = !onlyInAlt &&
+                alt.detail != null &&
+                alt.detail.episodes.isNotEmpty() &&
+                alt.detail.episodes.none { it.number == epNum }
+            when {
+                onlyInAlt && epItem != null -> enqueueSingleWithPermission(
+                    epNum,
+                    epItem.url.ifBlank { epUrl },
+                    epItem.provider
+                )
+                onlyInPrimary -> enqueueSingleWithPermission(epNum, epUrl, detail.provider)
+                else -> pendingAudioAction = PendingAudioAction.DownloadSingle(epNum, epUrl)
+            }
+        } else if (detail != null) {
+            enqueueSingleWithPermission(epNum, epUrl, detail.provider)
         }
     }
 
     val triggerBatchDownload: (List<EpisodeItem>) -> Unit = { eps ->
-        if (eps.isNotEmpty()) {
-            if (needsNotifPermission()) {
-                pendingBatchEpisodes = eps
-                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val detail = successDetail
+        if (eps.isNotEmpty() && detail != null) {
+            if (counterpartAudio != null) {
+                pendingAudioAction = PendingAudioAction.DownloadBatch(eps)
             } else {
-                viewModel.downloadEpisodeBatch(eps)
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.downloads_batch_queued_toast, eps.size),
-                    Toast.LENGTH_SHORT
-                ).show()
+                enqueueBatchWithPermission(eps, detail.provider)
             }
         }
+    }
+
+    val activeAudioAction = pendingAudioAction
+    val activeDetailForAudio = successDetail
+    val activeCounterpartForAudio = counterpartAudio
+    if (activeAudioAction != null && activeDetailForAudio != null && activeCounterpartForAudio != null) {
+        EpisodeAudioChoiceDialog(
+            action = activeAudioAction,
+            primaryDetail = activeDetailForAudio,
+            counterpart = activeCounterpartForAudio,
+            isBusy = isResolvingAudioAction,
+            onDismiss = {
+                if (!isResolvingAudioAction) {
+                    pendingAudioAction = null
+                }
+            },
+            onSelectProvider = { chosenProvider ->
+                when (activeAudioAction) {
+                    is PendingAudioAction.Play -> {
+                        if (chosenProvider == activeDetailForAudio.provider) {
+                            val epUrl = activeDetailForAudio.episodes
+                                .firstOrNull { it.number == activeAudioAction.episodeNumber }?.url.orEmpty()
+                            pendingAudioAction = null
+                            onPlayEpisode(
+                                activeDetailForAudio.slug,
+                                activeAudioAction.episodeNumber,
+                                com.example.data.GlobalSearchMatcher.cleanDisplayTitle(activeDetailForAudio.title),
+                                activeDetailForAudio.coverUrl,
+                                activeDetailForAudio.provider.id,
+                                epUrl
+                            )
+                        } else {
+                            isResolvingAudioAction = true
+                            coroutineScope.launch {
+                                val resolved = viewModel.resolvePlayEpisodeForProvider(
+                                    episodeNumber = activeAudioAction.episodeNumber,
+                                    chosenProvider = chosenProvider
+                                )
+                                isResolvingAudioAction = false
+                                pendingAudioAction = null
+                                if (resolved != null) {
+                                    val (targetSlug, targetProvId, targetEpUrl) = resolved
+                                    onPlayEpisode(
+                                        targetSlug,
+                                        activeAudioAction.episodeNumber,
+                                        com.example.data.GlobalSearchMatcher.cleanDisplayTitle(activeDetailForAudio.title),
+                                        activeDetailForAudio.coverUrl,
+                                        targetProvId,
+                                        targetEpUrl
+                                    )
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "El episodio ${activeAudioAction.episodeNumber} aún no está disponible en ${chosenProvider.audioTypeLabel().lowercase()}.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    }
+                    is PendingAudioAction.DownloadSingle -> {
+                        pendingAudioAction = null
+                        enqueueSingleWithPermission(
+                            activeAudioAction.episodeNumber,
+                            activeAudioAction.episodeUrl,
+                            chosenProvider
+                        )
+                    }
+                    is PendingAudioAction.DownloadBatch -> {
+                        pendingAudioAction = null
+                        enqueueBatchWithPermission(activeAudioAction.episodes, chosenProvider)
+                    }
+                }
+            }
+        )
     }
 
     val triggerPremiereToggle: () -> Unit = {
@@ -455,17 +597,47 @@ fun AnimeDetailScreen(
                         },
                         onRetryDownload = viewModel::retryDownload,
                         onRemoveDownload = viewModel::removeDownload,
+                        hasBothAudio = hasBothAudio,
                         onPlayEpisode = { epNum ->
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val epUrl = state.detail.episodes.firstOrNull { it.number == epNum }?.url.orEmpty()
-                            onPlayEpisode(
-                                state.detail.slug,
-                                epNum,
-                                state.detail.title,
-                                state.detail.coverUrl,
-                                state.detail.provider.id,
-                                epUrl
-                            )
+                            val epItem = state.detail.episodes.firstOrNull { it.number == epNum }
+                            val alt = counterpartAudio
+                            val cleanTitle = com.example.data.GlobalSearchMatcher.cleanDisplayTitle(state.detail.title)
+                            if (alt != null) {
+                                val onlyInAlt = epItem != null && epItem.provider != state.detail.provider
+                                val onlyInPrimary = !onlyInAlt &&
+                                    alt.detail != null &&
+                                    alt.detail.episodes.isNotEmpty() &&
+                                    alt.detail.episodes.none { it.number == epNum }
+                                when {
+                                    onlyInAlt && epItem != null -> onPlayEpisode(
+                                        alt.slug,
+                                        epNum,
+                                        cleanTitle,
+                                        state.detail.coverUrl,
+                                        epItem.provider.id,
+                                        epItem.url
+                                    )
+                                    onlyInPrimary -> onPlayEpisode(
+                                        state.detail.slug,
+                                        epNum,
+                                        cleanTitle,
+                                        state.detail.coverUrl,
+                                        state.detail.provider.id,
+                                        epItem?.url.orEmpty()
+                                    )
+                                    else -> pendingAudioAction = PendingAudioAction.Play(epNum)
+                                }
+                            } else {
+                                onPlayEpisode(
+                                    state.detail.slug,
+                                    epNum,
+                                    cleanTitle,
+                                    state.detail.coverUrl,
+                                    state.detail.provider.id,
+                                    epItem?.url.orEmpty()
+                                )
+                            }
                         }
                     )
                 }
@@ -530,6 +702,53 @@ fun AnimeDetailScreen(
                     }
 
                     if (successDetail != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = topBarButtonBg,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .tvFocusHighlight(shape = CircleShape, focusedScale = 1.08f)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val cleanTitle = com.example.data.GlobalSearchMatcher.cleanDisplayTitle(successDetail.title)
+                                        val snippet = successDetail.synopsis.trim()
+                                            .take(150)
+                                            .let { if (successDetail.synopsis.trim().length > 150) "$it…" else it }
+                                        val shareText = com.example.notifications.DeepLinkIntentHelper.buildAnimeShareText(
+                                            title = cleanTitle,
+                                            slug = successDetail.slug,
+                                            provider = successDetail.provider,
+                                            hasBothAudio = hasBothAudio,
+                                            synopsisSnippet = snippet
+                                        )
+                                        val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(android.content.Intent.EXTRA_SUBJECT, cleanTitle)
+                                            putExtra(android.content.Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        runCatching {
+                                            context.startActivity(
+                                                android.content.Intent.createChooser(sendIntent, "Compartir anime")
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("detail_share_button")
+                                ) {
+                                    Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Rounded.Share,
+                                        contentDescription = "Compartir anime",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         Box(contentAlignment = Alignment.Center) {
                             if (heartBurstAlpha.value > 0.01f) {
                                 Box(
@@ -570,6 +789,7 @@ fun AnimeDetailScreen(
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -621,6 +841,7 @@ private fun AnimeDetailContent(
     onBatchDownload: (List<EpisodeItem>) -> Unit,
     onRetryDownload: (String) -> Unit,
     onRemoveDownload: (String) -> Unit,
+    hasBothAudio: Boolean = false,
     onPlayEpisode: (Int) -> Unit
 ) {
     var synopsisExpanded by remember { mutableStateOf(false) }
@@ -734,7 +955,8 @@ private fun AnimeDetailContent(
                             detail = detail,
                             coverPalette = coverPalette,
                             listState = listState,
-                            compactHeight = true
+                            compactHeight = true,
+                            hasBothAudio = hasBothAudio
                         )
                     }
 
@@ -866,7 +1088,8 @@ private fun AnimeDetailContent(
                         detail = detail,
                         coverPalette = coverPalette,
                         listState = listState,
-                        compactHeight = false
+                        compactHeight = false,
+                        hasBothAudio = hasBothAudio
                     )
                 }
 
@@ -966,12 +1189,13 @@ private fun DetailHeroHeader(
     detail: AnimeDetail,
     coverPalette: CoverPalette,
     listState: LazyListState,
-    compactHeight: Boolean
+    compactHeight: Boolean,
+    hasBothAudio: Boolean = false
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (compactHeight) 256.dp else 340.dp)
+            .heightIn(min = if (compactHeight) 268.dp else 362.dp)
             .clipToBounds(),
         contentAlignment = Alignment.BottomStart
     ) {
@@ -984,11 +1208,11 @@ private fun DetailHeroHeader(
                     } else {
                         900f
                     }
-                    translationY = offset * 0.42f
-                    val scale = 1f + (offset / 1900f).coerceIn(0f, 0.14f)
+                    translationY = offset * 0.46f
+                    val scale = 1.04f + (offset / 1500f).coerceIn(0f, 0.18f)
                     scaleX = scale
                     scaleY = scale
-                    alpha = (1f - (offset / 560f)).coerceIn(0.15f, 1f)
+                    alpha = (1f - (offset / 520f)).coerceIn(0.12f, 1f)
                 }
         ) {
             if (detail.coverUrl.isNotBlank()) {
@@ -998,7 +1222,7 @@ private fun DetailHeroHeader(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(0.42f)
+                        .alpha(0.50f)
                 )
             } else {
                 Image(
@@ -1007,7 +1231,7 @@ private fun DetailHeroHeader(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(0.38f)
+                        .alpha(0.42f)
                 )
             }
         }
@@ -1018,10 +1242,15 @@ private fun DetailHeroHeader(
                 .matchParentSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            coverPalette.ambientGlow,
-                            Color(0xB80B0D14),
-                            if (wallpaperEnabled) {
+                        colorStops = arrayOf(
+                            0.0f to coverPalette.ambientGlow.copy(alpha = 0.55f),
+                            0.42f to Color(0x8807090F),
+                            0.78f to if (wallpaperEnabled) {
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.90f)
+                            },
+                            1.0f to if (wallpaperEnabled) {
                                 MaterialTheme.colorScheme.background.copy(alpha = 0.45f)
                             } else {
                                 MaterialTheme.colorScheme.background
@@ -1031,29 +1260,32 @@ private fun DetailHeroHeader(
                 )
         )
 
+        val posterShape = RoundedCornerShape(16.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = if (compactHeight) 66.dp else 74.dp, bottom = 18.dp),
+                .padding(start = 16.dp, end = 16.dp, top = if (compactHeight) 68.dp else 82.dp, bottom = 20.dp),
             verticalAlignment = Alignment.Bottom
         ) {
             Surface(
-                shape = MaterialTheme.shapes.medium,
-                tonalElevation = 8.dp,
+                shape = posterShape,
+                tonalElevation = 6.dp,
+                shadowElevation = 14.dp,
                 modifier = Modifier
-                    .width(if (compactHeight) 110.dp else 122.dp)
-                    .aspectRatio(0.70f)
+                    .width(if (compactHeight) 114.dp else 128.dp)
+                    .aspectRatio(0.68f)
                     .kitsuneSharedPoster(posterSharedKey(detail.provider.id, detail.slug))
                     .border(
-                        1.5.dp,
+                        1.2.dp,
                         Brush.verticalGradient(
                             listOf(
-                                coverPalette.vibrant.copy(alpha = 0.85f),
-                                Color.White.copy(alpha = 0.18f)
+                                Color.White.copy(alpha = 0.36f),
+                                coverPalette.vibrant.copy(alpha = 0.48f),
+                                Color.White.copy(alpha = 0.10f)
                             )
                         ),
-                        MaterialTheme.shapes.medium
+                        posterShape
                     )
             ) {
                 if (detail.coverUrl.isNotBlank()) {
@@ -1074,14 +1306,25 @@ private fun DetailHeroHeader(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(bottom = 8.dp)
                 ) {
-                    StatusPill(
-                        text = "${detail.provider.displayName} · ${detail.provider.shortLabel}",
-                        containerColor = if (detail.provider == AnimeProvider.LATANIME) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            MaterialTheme.colorScheme.tertiary
-                        }
-                    )
+                    if (hasBothAudio) {
+                        StatusPill(
+                            text = "Doblado",
+                            containerColor = MaterialTheme.colorScheme.secondary
+                        )
+                        StatusPill(
+                            text = "Subtitulado",
+                            containerColor = MaterialTheme.colorScheme.tertiary
+                        )
+                    } else {
+                        StatusPill(
+                            text = detail.provider.audioTypeLabel(),
+                            containerColor = if (detail.provider == AnimeProvider.LATANIME) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.tertiary
+                            }
+                        )
+                    }
                     if (detail.status.isNotBlank()) {
                         StatusPill(
                             text = detail.status,
@@ -1577,7 +1820,7 @@ private fun DetailSimilarSection(
                         AnimePosterCard(
                             title = sim.title,
                             coverUrl = sim.coverUrl,
-                            badge = sim.type.ifBlank { sim.provider.badgeText },
+                            badge = sim.type.ifBlank { sim.provider.audioTypeLabel() },
                             subtitle = sim.episodeBadge.ifBlank { sim.status },
                             sharedElementKey = null,
                             onClick = { onOpenSimilarAnime(sim.slug, sim.provider.id) },
@@ -1834,14 +2077,47 @@ private fun LazyListScope.detailEpisodeListItems(
     onRemoveDownload: (String) -> Unit
 ) {
     if (isLoadingEpisodes) {
-        item {
-            Box(
+        items(5, key = { "ep_skel_$it" }) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.24f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
+                    .padding(horizontal = 16.dp, vertical = 5.dp)
             ) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(106.dp)
+                            .height(60.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.52f)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.32f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        )
+                    }
+                }
             }
         }
     } else if (filteredEpisodes.isEmpty()) {
@@ -2256,22 +2532,28 @@ private fun EpisodeRowItem(
         (watchedEntry.positionMs.toFloat() / watchedEntry.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
+    val rowShape = RoundedCornerShape(14.dp)
     Surface(
-        shape = MaterialTheme.shapes.small,
+        shape = rowShape,
         color = if (isLatestWatched) {
-            accentColor.copy(alpha = 0.12f)
+            accentColor.copy(alpha = 0.14f)
         } else {
-            MaterialTheme.colorScheme.surface
+            MaterialTheme.colorScheme.surface.copy(alpha = if (isWatched) 0.72f else 0.96f)
         },
-        border = if (isLatestWatched) {
-            BorderStroke(1.dp, accentColor.copy(alpha = 0.7f))
-        } else null,
-        tonalElevation = 2.dp,
+        border = BorderStroke(
+            width = if (isLatestWatched) 1.2.dp else 0.7.dp,
+            color = if (isLatestWatched) {
+                accentColor.copy(alpha = 0.75f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+            }
+        ),
+        tonalElevation = if (isLatestWatched) 3.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
-            .alpha(if (isWatched && !isLatestWatched) 0.78f else 1f)
-            .tvFocusHighlight(shape = MaterialTheme.shapes.small, focusedScale = 1.02f)
-            .clip(MaterialTheme.shapes.small)
+            .alpha(if (isWatched && !isLatestWatched) 0.80f else 1f)
+            .tvFocusHighlight(shape = rowShape, focusedScale = 1.02f)
+            .clip(rowShape)
             .clickable(onClick = onClick)
             .testTag("episode_item_${episode.number}")
     ) {
@@ -2281,9 +2563,9 @@ private fun EpisodeRowItem(
         ) {
             Box(
                 modifier = Modifier
-                    .width(96.dp)
-                    .height(56.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .width(106.dp)
+                    .height(60.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
@@ -2297,28 +2579,39 @@ private fun EpisodeRowItem(
                 }
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xAA0B0D14)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .background(Color(0x4207090F))
+                )
+                Surface(
+                    color = if (isLatestWatched) accentColor.copy(alpha = 0.92f) else Color(0xB307090F),
+                    shape = CircleShape,
+                    border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.4f)),
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
                 if (progress > 0f) {
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        color = accentColor,
-                        trackColor = Color.White.copy(alpha = 0.25f),
+                    Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(3.dp)
-                    )
+                            .height(3.5.dp)
+                            .background(Color.White.copy(alpha = 0.24f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progress)
+                                .background(accentColor)
+                        )
+                    }
                 }
             }
 
@@ -2608,3 +2901,231 @@ private fun DetailCollectionsBottomSheet(
     }
 }
 
+
+private sealed interface PendingAudioAction {
+    data class Play(val episodeNumber: Int) : PendingAudioAction
+    data class DownloadSingle(val episodeNumber: Int, val episodeUrl: String) : PendingAudioAction
+    data class DownloadBatch(val episodes: List<EpisodeItem>) : PendingAudioAction
+}
+
+@Composable
+private fun EpisodeAudioChoiceDialog(
+    action: PendingAudioAction,
+    primaryDetail: AnimeDetail,
+    counterpart: CounterpartAudioInfo,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSelectProvider: (AnimeProvider) -> Unit
+) {
+    val dubInfo = if (primaryDetail.provider == AnimeProvider.LATANIME) {
+        Triple(primaryDetail.episodes, false, true)
+    } else {
+        Triple(counterpart.detail?.episodes.orEmpty(), counterpart.isLoadingDetail, counterpart.detail != null)
+    }
+    val subInfo = if (primaryDetail.provider == AnimeProvider.JKANIME) {
+        Triple(primaryDetail.episodes, false, true)
+    } else {
+        Triple(counterpart.detail?.episodes.orEmpty(), counterpart.isLoadingDetail, counterpart.detail != null)
+    }
+
+    val (dialogTitle, dialogSubtitle) = when (action) {
+        is PendingAudioAction.Play ->
+            "Episodio ${action.episodeNumber}" to "¿Cómo quieres ver este episodio?"
+        is PendingAudioAction.DownloadSingle ->
+            "Descargar Episodio ${action.episodeNumber}" to "Elige el idioma de descarga"
+        is PendingAudioAction.DownloadBatch ->
+            "Descarga en lote (${action.episodes.size} eps)" to "¿Qué versión quieres descargar?"
+    }
+
+    val dubAvailable: Boolean
+    val dubStatusText: String
+    when (action) {
+        is PendingAudioAction.Play, is PendingAudioAction.DownloadSingle -> {
+            val epNum = if (action is PendingAudioAction.Play) action.episodeNumber else (action as PendingAudioAction.DownloadSingle).episodeNumber
+            val (eps, loading, loaded) = dubInfo
+            val exists = eps.any { it.number == epNum }
+            dubAvailable = !loaded || exists
+            dubStatusText = when {
+                exists -> "Audio Español Latino · Disponible"
+                loading -> "Audio Español Latino · Verificando…"
+                loaded -> "Aún no disponible en doblado"
+                else -> "Audio Español Latino"
+            }
+        }
+        is PendingAudioAction.DownloadBatch -> {
+            val (eps, loading, loaded) = dubInfo
+            val epNums = eps.map { it.number }.toSet()
+            val matchCount = action.episodes.count { it.number in epNums }
+            dubAvailable = !loaded || matchCount > 0
+            dubStatusText = when {
+                loaded && matchCount > 0 -> "Español Latino · $matchCount de ${action.episodes.size} eps disponibles"
+                loading -> "Español Latino · Verificando episodios…"
+                loaded -> "Sin episodios disponibles en doblado"
+                else -> "Audio Español Latino"
+            }
+        }
+    }
+
+    val subStatusText: String = when (action) {
+        is PendingAudioAction.Play, is PendingAudioAction.DownloadSingle -> {
+            val (_, loading, _) = subInfo
+            if (loading) "Japonés con subtítulos · Verificando…" else "Japonés con subtítulos en español"
+        }
+        is PendingAudioAction.DownloadBatch -> {
+            "Japonés con subtítulos · ${action.episodes.size} eps"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = dialogTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = dialogSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    onClick = { onSelectProvider(AnimeProvider.LATANIME) },
+                    enabled = !isBusy && dubAvailable,
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (dubAvailable) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (dubAvailable) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("audio_choice_dubbed")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondary.copy(alpha = if (dubAvailable) 0.25f else 0.1f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Translate,
+                                    contentDescription = null,
+                                    tint = if (dubAvailable) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.audio_badge_dubbed),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dubAvailable) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = dubStatusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = { onSelectProvider(AnimeProvider.JKANIME) },
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("audio_choice_subbed")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Subtitles,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.audio_badge_subbed),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = subStatusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (isBusy) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Preparando episodio…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isBusy
+            ) {
+                Text(stringResource(R.string.comments_cancel))
+            }
+        }
+    )
+}

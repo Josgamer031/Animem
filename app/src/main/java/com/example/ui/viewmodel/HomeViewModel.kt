@@ -67,48 +67,39 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
                 UserProfile("default", "Otaku", "kitsune")
             )
 
-    // Independent per profile (via repository.watchHistory) AND independent per provider
+    // Independent per profile (unified across Doblado & Subtitulado)
     val continueWatching: StateFlow<List<WatchHistoryEntry>> =
-        combine(
-            repository.selectedProvider,
-            repository.watchHistory ?: MutableStateFlow(emptyList())
-        ) { provider, entries ->
-            entries.filter { it.providerId == provider.id }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        (repository.watchHistory ?: MutableStateFlow(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val favorites: StateFlow<List<FavoriteAnime>> =
-        combine(
-            repository.selectedProvider,
-            repository.favorites ?: MutableStateFlow(emptyList())
-        ) { provider, entries ->
-            entries.filter { it.providerId == provider.id }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        (repository.favorites ?: MutableStateFlow(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun hasPairedCounterpart(providerId: String, slug: String): Boolean =
+        repository.getCachedCounterpartSlug(AnimeProvider.fromId(providerId), slug) != null
+
+    fun trimMemoryCaches() {
+        repository.trimMemoryCaches()
+    }
 
     private val scrollPositionsByProvider = mutableMapOf<AnimeProvider, Pair<Int, Int>>()
     private var loadJob: Job? = null
     private var supplementaryJob: Job? = null
 
     fun getScrollPosition(provider: AnimeProvider): Pair<Int, Int> =
-        scrollPositionsByProvider[provider] ?: (0 to 0)
+        scrollPositionsByProvider[AnimeProvider.JKANIME] ?: (0 to 0)
 
     fun saveScrollPosition(provider: AnimeProvider, index: Int, offset: Int) {
-        scrollPositionsByProvider[provider] = index to offset
+        scrollPositionsByProvider[AnimeProvider.JKANIME] = index to offset
     }
 
     init {
-        viewModelScope.launch {
-            repository.selectedProvider
-                .collect { provider ->
-                    loadHome(isRefresh = false, provider = provider)
-                }
-        }
+        loadHome(isRefresh = false)
     }
 
     fun selectProvider(provider: AnimeProvider) {
         if (repository.selectedProvider.value == provider) return
-        _uiState.value = HomeUiState.Loading
-        _supplementarySections.value = repository.getCachedHomeSupplementarySections(provider)
-            ?: HomeSupplementarySections(provider = provider)
         repository.setSelectedProvider(provider)
     }
 
@@ -237,38 +228,36 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
 
     fun loadHome(
         isRefresh: Boolean = true,
-        provider: AnimeProvider = repository.selectedProvider.value
+        provider: AnimeProvider = AnimeProvider.JKANIME
     ) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (isRefresh) {
                 _isRefreshing.value = true
-            } else if (_uiState.value !is HomeUiState.Success ||
-                (_uiState.value as? HomeUiState.Success)?.feed?.provider != provider
-            ) {
+            } else if (_uiState.value !is HomeUiState.Success) {
                 _uiState.value = HomeUiState.Loading
             }
 
-            repository.getHomeFeed(provider, forceRefresh = isRefresh)
+            repository.getUnifiedHomeFeed(forceRefresh = isRefresh)
                 .onSuccess { feed ->
                     if (feed.latestEpisodes.isEmpty() && feed.featured.isEmpty() && feed.recentAdded.isEmpty()) {
                         _uiState.value = HomeUiState.Error(
-                            "No se encontraron elementos en ${provider.displayName}. Intenta actualizar."
+                            "No se encontraron animes. Intenta actualizar."
                         )
                     } else {
                         _uiState.value = HomeUiState.Success(feed)
-                        loadSupplementarySections(provider, forceRefresh = isRefresh)
+                        loadSupplementarySections(forceRefresh = isRefresh)
                     }
                 }
                 .onFailure { error ->
                     val currentSuccess = _uiState.value as? HomeUiState.Success
-                    if (currentSuccess == null || currentSuccess.feed.provider != provider) {
+                    if (currentSuccess == null) {
                         val blocked = (error as? CloudflareBlockedException)?.targetUrl
                             ?: "${provider.baseUrl}/".takeIf {
                                 error.message?.contains("Cloudflare", ignoreCase = true) == true
                             }
                         _uiState.value = HomeUiState.Error(
-                            message = error.localizedMessage ?: "Error de conexión con ${provider.displayName}",
+                            message = error.localizedMessage ?: "Error de conexión al cargar inicio",
                             blockedUrl = blocked
                         )
                     }
@@ -278,25 +267,20 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
     }
 
     private fun loadSupplementarySections(
-        provider: AnimeProvider,
         forceRefresh: Boolean = false
     ) {
-        repository.getCachedHomeSupplementarySections(provider)?.let { cached ->
+        repository.getCachedUnifiedHomeSupplementarySections()?.let { cached ->
             val current = _supplementarySections.value
             val cachedHasContent = cached.movies.isNotEmpty() || cached.ovas.isNotEmpty() ||
                 cached.completed.isNotEmpty() || cached.todaySchedule.isNotEmpty()
-            if (current.provider != provider ||
-                ((current.movies.isEmpty() || current.completed.isEmpty()) && cachedHasContent)
-            ) {
+            if ((current.movies.isEmpty() || current.completed.isEmpty()) && cachedHasContent) {
                 _supplementarySections.value = cached
             }
         }
         supplementaryJob?.cancel()
         supplementaryJob = viewModelScope.launch {
-            val sections = repository.getHomeSupplementarySections(provider, forceRefresh = forceRefresh)
-            if (repository.selectedProvider.value == provider) {
-                _supplementarySections.value = sections
-            }
+            val sections = repository.getUnifiedHomeSupplementarySections(forceRefresh = forceRefresh)
+            _supplementarySections.value = sections
         }
     }
 }
