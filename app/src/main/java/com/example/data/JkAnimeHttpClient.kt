@@ -18,13 +18,13 @@ import java.util.concurrent.TimeUnit
 class CloudflareBlockedException(
     val targetUrl: String,
     val statusCode: Int,
-    message: String = "jkanime.net requiere verificación de Cloudflare (HTTP $statusCode)."
+    message: String = "animegratis.net requiere verificación de Cloudflare (HTTP $statusCode)."
 ) : IOException(message)
 
 class JkAnimeHttpClient {
 
     companion object {
-        const val BASE_URL = "https://jkanime.net"
+        const val BASE_URL = "https://animegratis.net"
         const val DEFAULT_MOBILE_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         const val DESKTOP_UA =
@@ -269,13 +269,40 @@ class JkAnimeHttpClient {
 
     fun isCloudflareHtml(html: String): Boolean {
         if (html.isBlank()) return false
-        return html.contains("cf-browser-verification", ignoreCase = true) ||
-            html.contains("Just a moment...", ignoreCase = true) ||
-            html.contains("Un momento...", ignoreCase = true) ||
-            html.contains("Checking your browser", ignoreCase = true) ||
-            html.contains("Attention Required! | Cloudflare", ignoreCase = true) ||
-            html.contains("cdn-cgi/challenge-platform", ignoreCase = true) ||
+        val titleMatch = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(html.take(6_000))
+        val pageTitle = titleMatch?.groupValues?.get(1)?.trim().orEmpty()
+        val hasChallengeTitle = pageTitle.equals("Just a moment...", ignoreCase = true) ||
+            pageTitle.equals("Un momento...", ignoreCase = true) ||
+            pageTitle.contains("Attention Required! | Cloudflare", ignoreCase = true) ||
+            pageTitle.contains("Checking your browser", ignoreCase = true) ||
+            pageTitle.equals("Please Wait... | Cloudflare", ignoreCase = true)
+        if (hasChallengeTitle) return true
+
+        val hasHardChallengeMarkup = html.contains("cf-browser-verification", ignoreCase = true) ||
+            html.contains("id=\"challenge-running\"", ignoreCase = true) ||
+            html.contains("id=\"challenge-form\"", ignoreCase = true) ||
+            html.contains("window._cf_chl_opt", ignoreCase = true) ||
+            html.contains("Attention Required! | Cloudflare", ignoreCase = true)
+        if (hasHardChallengeMarkup) return true
+
+        // Real pages often include passive cdn-cgi/challenge-platform beacons, comment cf-turnstile,
+        // or loading text like "Un momento...". Never flag a page with real site content!
+        val hasRealContent = html.length > 32_000 ||
+            html.contains("<main", ignoreCase = true) ||
+            html.contains("<article", ignoreCase = true) ||
+            html.contains("astro-island", ignoreCase = true) ||
+            html.contains("anime-card", ignoreCase = true) ||
+            html.contains("manga-card", ignoreCase = true) ||
+            html.contains("chapterlist", ignoreCase = true) ||
+            html.contains("wp-manga", ignoreCase = true) ||
+            html.contains("readerarea", ignoreCase = true) ||
+            html.contains("reading-content", ignoreCase = true)
+        if (hasRealContent) return false
+
+        return html.contains("cdn-cgi/challenge-platform", ignoreCase = true) ||
             html.contains("__cf_chl_", ignoreCase = true) ||
+            html.contains("Checking your browser", ignoreCase = true) ||
             html.contains("cf-turnstile", ignoreCase = true)
     }
 

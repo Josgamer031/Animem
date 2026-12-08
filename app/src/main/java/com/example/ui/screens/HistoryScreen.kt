@@ -445,8 +445,8 @@ fun HistoryScreen(
                         var historyAudioFilter by rememberSaveable { mutableStateOf("all") }
                         val filteredEntries = remember(entries, historyAudioFilter) {
                             when (historyAudioFilter) {
-                                "dub" -> entries.filter { it.providerId == AnimeProvider.LATANIME.id }
-                                "sub" -> entries.filter { it.providerId == AnimeProvider.JKANIME.id }
+                                "dub" -> entries.filter { it.providerId == "latanime" || it.animeSlug.contains("latino", ignoreCase = true) || it.animeTitle.contains("latino", ignoreCase = true) || it.animeTitle.contains("doblado", ignoreCase = true) }
+                                "sub" -> entries.filterNot { it.providerId == "latanime" || it.animeSlug.contains("latino", ignoreCase = true) || it.animeTitle.contains("latino", ignoreCase = true) || it.animeTitle.contains("doblado", ignoreCase = true) }
                                 else -> entries
                             }
                         }
@@ -462,8 +462,8 @@ fun HistoryScreen(
                                 )
                                 items(options, key = { it.first }) { (key, label) ->
                                     val count = when (key) {
-                                        "dub" -> entries.count { it.providerId == AnimeProvider.LATANIME.id }
-                                        "sub" -> entries.count { it.providerId == AnimeProvider.JKANIME.id }
+                                        "dub" -> entries.count { it.providerId == "latanime" || it.animeSlug.contains("latino", ignoreCase = true) || it.animeTitle.contains("latino", ignoreCase = true) || it.animeTitle.contains("doblado", ignoreCase = true) }
+                                        "sub" -> entries.count { !(it.providerId == "latanime" || it.animeSlug.contains("latino", ignoreCase = true) || it.animeTitle.contains("latino", ignoreCase = true) || it.animeTitle.contains("doblado", ignoreCase = true)) }
                                         else -> entries.size
                                     }
                                     FilterChip(
@@ -1886,8 +1886,8 @@ private fun DownloadsTab(
     var downloadsAudioFilter by rememberSaveable { mutableStateOf("all") }
     val filteredDownloads = remember(downloads, downloadsAudioFilter) {
         when (downloadsAudioFilter) {
-            "dub" -> downloads.filter { it.providerId == AnimeProvider.LATANIME.id }
-            "sub" -> downloads.filter { it.providerId == AnimeProvider.JKANIME.id }
+            "dub" -> downloads.filter { it.providerId == "latanime" || it.animeSlug.contains("latino", ignoreCase = true) || it.animeTitle.contains("latino", ignoreCase = true) || it.animeTitle.contains("doblado", ignoreCase = true) }
+            "sub" -> downloads.filterNot { it.providerId == "latanime" || it.animeSlug.contains("latino", ignoreCase = true) || it.animeTitle.contains("latino", ignoreCase = true) || it.animeTitle.contains("doblado", ignoreCase = true) }
             else -> downloads
         }
     }
@@ -2021,8 +2021,8 @@ private fun DownloadsTab(
                     )
                     items(options, key = { it.first }) { (key, label) ->
                         val count = when (key) {
-                            "dub" -> downloads.count { it.providerId == AnimeProvider.LATANIME.id }
-                            "sub" -> downloads.count { it.providerId == AnimeProvider.JKANIME.id }
+                            "dub" -> downloads.count { it.providerId == "latanime" || it.animeSlug.contains("latino", ignoreCase = true) || it.animeTitle.contains("latino", ignoreCase = true) || it.animeTitle.contains("doblado", ignoreCase = true) }
+                            "sub" -> downloads.count { !(it.providerId == "latanime" || it.animeSlug.contains("latino", ignoreCase = true) || it.animeTitle.contains("latino", ignoreCase = true) || it.animeTitle.contains("doblado", ignoreCase = true)) }
                             else -> downloads.size
                         }
                         FilterChip(

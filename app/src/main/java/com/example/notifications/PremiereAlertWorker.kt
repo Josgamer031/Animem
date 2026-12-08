@@ -208,16 +208,7 @@ class PremiereAlertWorker(
         val trackedFavoriteKeys = trackedFavorites.map { "${it.providerId}:${it.animeSlug}".lowercase(Locale.ROOT) }.toSet()
 
         val repository = JkAnimeRepository(applicationContext)
-        val providersToFetch = buildSet {
-            add(AnimeProvider.JKANIME)
-            if (trackedFavorites.any { it.providerId == AnimeProvider.LATANIME.id } ||
-                followedKeys.any { it.startsWith("${AnimeProvider.LATANIME.id}:") } ||
-                targetAnimeKey.startsWith("${AnimeProvider.LATANIME.id}:") ||
-                forceCheck
-            ) {
-                add(AnimeProvider.LATANIME)
-            }
-        }
+        val providersToFetch = setOf(AnimeProvider.ANIMEGRATIS)
 
         val allLatestEpisodes = mutableListOf<LatestEpisode>()
         val fetchedSchedules = mutableListOf<AnimeSchedule>()

@@ -28,7 +28,7 @@ class ProfileStore(private val context: Context) {
         id = DEFAULT_PROFILE_ID,
         name = "Otaku",
         avatarKey = "kitsune",
-        preferredProviderId = AnimeProvider.JKANIME.id,
+        preferredProviderId = AnimeProvider.ANIMEGRATIS.id,
         createdAtMillis = 0L,
         updatedAtMillis = 0L
     )
@@ -46,7 +46,7 @@ class ProfileStore(private val context: Context) {
     suspend fun createProfile(
         name: String,
         avatarKey: String,
-        preferredProviderId: String = AnimeProvider.JKANIME.id,
+        preferredProviderId: String = AnimeProvider.ANIMEGRATIS.id,
         customAvatarPath: String = "",
         pin: String = ""
     ): UserProfile {

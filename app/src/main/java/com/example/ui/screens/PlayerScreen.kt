@@ -3,7 +3,9 @@ package com.example.ui.screens
 import androidx.compose.material.icons.rounded.Share
 
 import android.widget.Toast
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Translate
 
 import android.app.Activity
 import android.content.Context
@@ -272,6 +274,8 @@ fun PlayerScreen(
     var isFullscreen by remember { mutableStateOf(true) }
     var showEpisodesSheet by remember { mutableStateOf(false) }
     var showServersSheet by remember { mutableStateOf(false) }
+    var showAudioPickerDialog by remember { mutableStateOf(false) }
+    var pendingAudioSwitchPosMs by remember { mutableLongStateOf(0L) }
     var showCommentsSheet by remember { mutableStateOf(false) }
     var showCreateShortSheet by remember { mutableStateOf(false) }
     var shortInitialPosMs by remember { mutableLongStateOf(0L) }
@@ -443,16 +447,46 @@ fun PlayerScreen(
     if (showServersSheet && !isInPipMode) {
         PlayerServersBottomSheet(
             servers = state.servers,
+            availableAudioTypes = state.availableAudioTypes,
+            selectedAudio = state.selectedAudio,
             selectedServerUrl = state.selectedServerUrl,
             selectedServerIndex = state.selectedServerIndex,
             serverSupportMap = state.serverSupportMap,
-            provider = state.provider,
+            onSelectAudio = { code ->
+                val posMs = shortInitialPosMs.takeIf { it > 0L } ?: state.resumePositionMs
+                viewModel.setSelectedAudio(
+                    audio = code,
+                    persistPreference = (code == "sub" || code == "dub"),
+                    resumePosMs = posMs.takeIf { it > 0L }
+                )
+            },
             onSelectServer = { idx ->
                 showServersSheet = false
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 viewModel.selectServer(idx)
             },
             onDismiss = { showServersSheet = false }
+        )
+    }
+
+    if (showAudioPickerDialog && !isInPipMode && state.availableAudioTypes.isNotEmpty()) {
+        PlayerAudioPickerDialog(
+            availableAudioTypes = state.availableAudioTypes,
+            activeAudioCode = state.activeAudioCode(),
+            servers = state.servers,
+            onSelectAudio = { chosenCode ->
+                showAudioPickerDialog = false
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val posMs = pendingAudioSwitchPosMs.takeIf { it > 0L }
+                    ?: shortInitialPosMs.takeIf { it > 0L }
+                    ?: state.resumePositionMs
+                viewModel.setSelectedAudio(
+                    audio = chosenCode,
+                    persistPreference = (chosenCode == "sub" || chosenCode == "dub"),
+                    resumePosMs = posMs.takeIf { it > 0L }
+                )
+            },
+            onDismiss = { showAudioPickerDialog = false }
         )
     }
 
@@ -649,14 +683,18 @@ fun PlayerScreen(
                             autoSkipOpening = userPreferences.autoSkipOpening,
                             hasEpisodesList = state.episodes.isNotEmpty() || state.isLoadingEpisodesList,
                             hasServers = state.servers.isNotEmpty(),
-                            counterpartProvider = state.counterpartProvider,
+                            canSwitchAudio = state.availableAudioTypes.size > 1,
+                            currentAudioLabel = state.activeAudioLabel(),
+                            nextAudioLabel = state.nextAudioLabel(),
                             isSwitchingAudio = state.isSwitchingAudio,
                             onSwitchAudio = { posMs ->
-                                val altLabel = state.counterpartProvider?.audioTypeLabel().orEmpty()
-                                viewModel.switchAudioLanguage(posMs) {
+                                if (state.availableAudioTypes.size > 1) {
+                                    pendingAudioSwitchPosMs = posMs
+                                    showAudioPickerDialog = true
+                                } else {
                                     Toast.makeText(
                                         context,
-                                        "El episodio ${state.episodeNumber} aún no está disponible en ${altLabel.lowercase()}.",
+                                        "No hay otro idioma disponible para el episodio ${state.episodeNumber}.",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -806,23 +844,19 @@ fun PlayerScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary
                                 )
-                                val canSwitchAudio = state.counterpartProvider != null && !state.isSwitchingAudio
-                                val altLabel = state.counterpartProvider?.audioTypeLabel().orEmpty()
+                                val hasMultipleAudios = state.availableAudioTypes.size > 1
+                                val canSwitchAudio = hasMultipleAudios && !state.isSwitchingAudio
+                                val currentAudioLabel = state.activeAudioLabel()
+                                val altLabel = state.nextAudioLabel()
                                 Surface(
                                     onClick = {
                                         if (canSwitchAudio) {
-                                            val posMs = shortInitialPosMs.takeIf { it > 0L } ?: state.resumePositionMs
-                                            viewModel.switchAudioLanguage(posMs) {
-                                                Toast.makeText(
-                                                    context,
-                                                    "El episodio ${state.episodeNumber} aún no está disponible en ${altLabel.lowercase()}.",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
+                                            pendingAudioSwitchPosMs = shortInitialPosMs.takeIf { it > 0L } ?: state.resumePositionMs
+                                            showAudioPickerDialog = true
                                         }
                                     },
-                                    enabled = state.counterpartProvider != null,
-                                    color = if (state.counterpartProvider != null) {
+                                    enabled = hasMultipleAudios,
+                                    color = if (hasMultipleAudios) {
                                         MaterialTheme.colorScheme.secondaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.surfaceVariant
@@ -836,10 +870,10 @@ fun PlayerScreen(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
-                                            text = state.provider.audioTypeLabel(),
+                                            text = currentAudioLabel,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (state.counterpartProvider != null) {
+                                            color = if (hasMultipleAudios) {
                                                 MaterialTheme.colorScheme.onSecondaryContainer
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -851,7 +885,7 @@ fun PlayerScreen(
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                 modifier = Modifier.size(12.dp)
                                             )
-                                        } else if (state.counterpartProvider != null) {
+                                        } else if (hasMultipleAudios) {
                                             Icon(
                                                 imageVector = Icons.Rounded.SwapHoriz,
                                                 contentDescription = "Cambiar a $altLabel",
@@ -1160,14 +1194,71 @@ fun PlayerScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            if (state.availableAudioTypes.size > 1) {
+                                val hasBothDubs = "dub" in state.availableAudioTypes && "castellano" in state.availableAudioTypes
+                                val audioOptions = buildList {
+                                    add("all" to "Todos")
+                                    state.availableAudioTypes.forEach { code ->
+                                        val label = when (code) {
+                                            "sub" -> "Subtitulado"
+                                            "dub" -> if (hasBothDubs) "Latino" else "Doblado"
+                                            "castellano" -> "Castellano"
+                                            else -> code
+                                        }
+                                        add(code to label)
+                                    }
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(end = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    itemsIndexed(audioOptions) { _, (code, label) ->
+                                        val isAudioSelected = state.selectedAudio.equals(code, ignoreCase = true)
+                                        FilterChip(
+                                            selected = isAudioSelected,
+                                            onClick = {
+                                                val posMs = shortInitialPosMs.takeIf { it > 0L } ?: state.resumePositionMs
+                                                viewModel.setSelectedAudio(
+                                                    audio = code,
+                                                    persistPreference = (code == "sub" || code == "dub"),
+                                                    resumePosMs = posMs.takeIf { it > 0L }
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    fontWeight = if (isAudioSelected) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("player_audio_chip_$code")
+                                        )
+                                    }
+                                }
+                            }
+                            val indexedServers = remember(state.servers, state.selectedAudio) {
+                                val all = state.servers.mapIndexed { i, s -> i to s }
+                                val sel = state.selectedAudio.trim().lowercase()
+                                if (sel == "sub" || sel == "dub" || sel == "castellano") {
+                                    all.filter { (_, s) -> s.audioType.equals(sel, ignoreCase = true) }
+                                        .ifEmpty { all }
+                                } else {
+                                    all
+                                }
+                            }
                             LazyRow(
                                 contentPadding = PaddingValues(end = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                itemsIndexed(state.servers) { idx, server ->
+                                itemsIndexed(indexedServers) { _, (idx, server) ->
                                     val key = server.decodedEmbedUrl.ifBlank { "${server.name}_${server.rawUrl}" }
                                     val selected = key == state.selectedServerUrl || idx == state.selectedServerIndex
                                     val support = state.serverSupportMap[key] ?: ServerPlaybackSupport.AVAILABLE
+                                    val audioShortTag = when (server.audioType.trim().lowercase()) {
+                                        "dub" -> "LAT"
+                                        "castellano" -> "ESP"
+                                        "sub" -> "SUB"
+                                        else -> ""
+                                    }
                                     val tagText = when (support) {
                                         ServerPlaybackSupport.AVAILABLE -> "Disponible"
                                         ServerPlaybackSupport.CHECKING -> "Verificando"
@@ -1217,6 +1308,24 @@ fun PlayerScreen(
                                                     text = server.name,
                                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                                 )
+                                                if (audioShortTag.isNotEmpty()) {
+                                                    Surface(
+                                                        color = if (selected) {
+                                                            Color.White.copy(alpha = 0.28f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                                        },
+                                                        shape = RoundedCornerShape(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = audioShortTag,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (selected) Color.White else MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
                                                 Surface(
                                                     color = if (selected) {
                                                         Color.White.copy(alpha = 0.22f)
@@ -1302,7 +1411,9 @@ private fun NativeExoPlayerBox(
     autoSkipOpening: Boolean,
     hasEpisodesList: Boolean,
     hasServers: Boolean,
-    counterpartProvider: AnimeProvider? = null,
+    canSwitchAudio: Boolean = false,
+    currentAudioLabel: String = "",
+    nextAudioLabel: String = "",
     isSwitchingAudio: Boolean = false,
     onSwitchAudio: (currentPositionMs: Long) -> Unit = {},
     onOpenEpisodes: () -> Unit,
@@ -2671,7 +2782,7 @@ private fun NativeExoPlayerBox(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Episodio $episodeNumber · ${provider.audioTypeLabel()}",
+                                    text = "Episodio $episodeNumber · ${currentAudioLabel.ifBlank { provider.audioTypeLabel() }}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.78f),
                                     maxLines = 1,
@@ -2702,9 +2813,9 @@ private fun NativeExoPlayerBox(
                             .let { if (isFullscreen) it else it.weight(1f) }
                             .horizontalScroll(rememberScrollState())
                     ) {
-                        // In-player Doblado / Subtitulado language switch button
-                        if (counterpartProvider != null) {
-                            val altLabel = counterpartProvider.audioTypeLabel()
+                        // In-player Doblado / Subtitulado / Castellano language switch button
+                        if (canSwitchAudio) {
+                            val altLabel = nextAudioLabel.ifBlank { "otro idioma" }
                             Surface(
                                 color = Color(0xD4101422),
                                 shape = CircleShape,
@@ -2728,7 +2839,7 @@ private fun NativeExoPlayerBox(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Text(
-                                        text = provider.audioTypeLabel(),
+                                        text = currentAudioLabel.ifBlank { provider.audioTypeLabel() },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
@@ -3926,18 +4037,151 @@ private fun PlayerEpisodesBottomSheet(
     }
 }
 
+@Composable
+private fun PlayerAudioPickerDialog(
+    availableAudioTypes: List<String>,
+    activeAudioCode: String,
+    servers: List<com.example.model.VideoServer>,
+    onSelectAudio: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val hasBothDubs = "dub" in availableAudioTypes && "castellano" in availableAudioTypes
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Cambiar idioma",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "Elige el audio disponible para este episodio",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                availableAudioTypes.forEach { code ->
+                    val isSelected = code.equals(activeAudioCode, ignoreCase = true)
+                    val count = servers.count { it.audioType.equals(code, ignoreCase = true) }
+                    val (title, subtitle, icon, accent) = when (code) {
+                        "dub" -> Quadruple(
+                            if (hasBothDubs) "Español Latino" else "Doblado (Latino)",
+                            if (count > 0) "Audio latino · $count serv." else "Audio Español Latino",
+                            Icons.Rounded.Translate,
+                            MaterialTheme.colorScheme.secondary
+                        )
+                        "castellano" -> Quadruple(
+                            "Castellano",
+                            if (count > 0) "Audio España · $count serv." else "Audio Español de España",
+                            Icons.Rounded.Translate,
+                            Color(0xFFFFB74D)
+                        )
+                        else -> Quadruple(
+                            "Subtitulado",
+                            if (count > 0) "Japonés sub español · $count serv." else "Japonés con subtítulos",
+                            Icons.Rounded.Subtitles,
+                            MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Surface(
+                        onClick = { onSelectAudio(code) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isSelected) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("player_audio_picker_$code")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                color = accent.copy(alpha = if (isSelected) 0.28f else 0.16f),
+                                shape = CircleShape,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Seleccionado",
+                                    tint = accent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
+}
+
+private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayerServersBottomSheet(
     servers: List<com.example.model.VideoServer>,
+    availableAudioTypes: List<String>,
+    selectedAudio: String,
     selectedServerUrl: String,
     selectedServerIndex: Int,
     serverSupportMap: Map<String, ServerPlaybackSupport>,
-    provider: AnimeProvider,
+    onSelectAudio: (String) -> Unit,
     onSelectServer: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val hasBothDubs = "dub" in availableAudioTypes && "castellano" in availableAudioTypes
+    val indexedServers = remember(servers, selectedAudio) {
+        val all = servers.mapIndexed { i, s -> i to s }
+        val sel = selectedAudio.trim().lowercase()
+        if (sel == "sub" || sel == "dub" || sel == "castellano") {
+            all.filter { (_, s) -> s.audioType.equals(sel, ignoreCase = true) }.ifEmpty { all }
+        } else {
+            all
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -3969,16 +4213,53 @@ private fun PlayerServersBottomSheet(
                 )
             }
 
+            if (availableAudioTypes.size > 1) {
+                val audioOptions = buildList {
+                    add("all" to "Todos")
+                    availableAudioTypes.forEach { code ->
+                        val label = when (code) {
+                            "sub" -> "Subtitulado"
+                            "dub" -> if (hasBothDubs) "Latino" else "Doblado"
+                            "castellano" -> "Castellano"
+                            else -> code
+                        }
+                        add(code to label)
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(audioOptions) { _, (code, label) ->
+                        val isAudioSelected = selectedAudio.equals(code, ignoreCase = true)
+                        FilterChip(
+                            selected = isAudioSelected,
+                            onClick = { onSelectAudio(code) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    fontWeight = if (isAudioSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            modifier = Modifier.testTag("sheet_audio_chip_$code")
+                        )
+                    }
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 320.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                itemsIndexed(servers) { idx, server ->
+                itemsIndexed(indexedServers) { _, (idx, server) ->
                     val key = server.decodedEmbedUrl.ifBlank { "${server.name}_${server.rawUrl}" }
                     val selected = key == selectedServerUrl || idx == selectedServerIndex
                     val support = serverSupportMap[key] ?: ServerPlaybackSupport.AVAILABLE
+                    val audioShortTag = when (server.audioType.trim().lowercase()) {
+                        "dub" -> "LAT"
+                        "castellano" -> "ESP"
+                        "sub" -> "SUB"
+                        else -> ""
+                    }
                     val tagText = when (support) {
                         ServerPlaybackSupport.AVAILABLE -> "Disponible"
                         ServerPlaybackSupport.CHECKING -> "Verificando"
@@ -4019,7 +4300,8 @@ private fun PlayerServersBottomSheet(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 when (support) {
                                     ServerPlaybackSupport.CHECKING -> {
@@ -4052,8 +4334,24 @@ private fun PlayerServersBottomSheet(
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
-                                    }
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                if (audioShortTag.isNotEmpty()) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = audioShortTag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                             }
                             Surface(
                                 color = badgeColor.copy(alpha = 0.18f),

@@ -101,7 +101,7 @@ fun CloudflareUnlockDialog(
                 }
 
                 Text(
-                    text = "jkanime.net activó protección Cloudflare para esta IP. Puedes probar un dominio espejo, abrir la web en tu navegador externo o ingresar la cookie cf_clearance.",
+                    text = "animegratis.net activó protección Cloudflare para esta IP. Puedes reintentar, abrir la web en tu navegador externo o ingresar la cookie cf_clearance.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

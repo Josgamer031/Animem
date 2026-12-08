@@ -103,11 +103,15 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
                     accumulatedGlobalLat.clear()
                     _uiState.update {
                         it.copy(
-                            filter = pending.copy(page = 1, provider = AnimeProvider.JKANIME),
+                            filter = pending.copy(page = 1, provider = AnimeProvider.ANIMEGRATIS),
                             items = emptyList(),
                             isGlobalSearch = true,
                             globalItems = emptyList(),
-                            audioFilter = GlobalAudioFilter.ALL,
+                            audioFilter = when (pending.audio.lowercase()) {
+                                "dub" -> GlobalAudioFilter.DUBBED
+                                "sub" -> GlobalAudioFilter.SUBBED
+                                else -> GlobalAudioFilter.ALL
+                            },
                             hasNextPage = false,
                             jkHasNextPage = false,
                             latHasNextPage = false,
@@ -151,6 +155,9 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
         _uiState.update { it.copy(audioFilter = audioFilter) }
         scrollPositionsByKey[GLOBAL_SCROLL_KEY] = 0 to 0
         _scrollToTopSeq.update { it + 1 }
+        if (_uiState.value.filter.query.isBlank()) {
+            searchOrFilter(resetPage = true)
+        }
     }
 
     fun submitSearch() {
@@ -245,7 +252,7 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
         accumulatedGlobalLat.clear()
         _uiState.update {
             it.copy(
-                filter = DirectoryFilter(provider = AnimeProvider.JKANIME),
+                filter = DirectoryFilter(provider = AnimeProvider.ANIMEGRATIS),
                 isGlobalSearch = true,
                 globalItems = emptyList(),
                 audioFilter = GlobalAudioFilter.ALL
@@ -283,7 +290,6 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
                     it.copy(
                         filter = targetFilter,
                         isGlobalSearch = true,
-                        audioFilter = GlobalAudioFilter.ALL,
                         isLoading = true,
                         errorMessage = null,
                         blockedUrl = null
@@ -298,8 +304,22 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
                 }
             }
 
-            val fetchJk = if (resetPage) true else _uiState.value.jkHasNextPage
-            val fetchLat = if (resetPage) true else _uiState.value.latHasNextPage
+            val activeAudio = _uiState.value.audioFilter
+            val fetchJk = when (activeAudio) {
+                GlobalAudioFilter.DUBBED -> false
+                else -> if (resetPage) true else _uiState.value.jkHasNextPage
+            }
+            val fetchLat = when (activeAudio) {
+                GlobalAudioFilter.SUBBED -> false
+                else -> if (resetPage) true else _uiState.value.latHasNextPage
+            }
+            val filterWithAudio = targetFilter.copy(
+                audio = when (activeAudio) {
+                    GlobalAudioFilter.DUBBED -> "dub"
+                    GlobalAudioFilter.SUBBED -> "sub"
+                    GlobalAudioFilter.ALL -> "all"
+                }
+            )
             val result = if (cleanQuery.isNotBlank()) {
                 repository.searchGlobal(
                     query = cleanQuery,
@@ -309,7 +329,7 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
                 )
             } else {
                 repository.browseGlobal(
-                    filter = targetFilter,
+                    filter = filterWithAudio,
                     fetchJk = fetchJk,
                     fetchLat = fetchLat
                 )
@@ -341,38 +361,7 @@ class ExploreViewModel(private val repository: JkAnimeRepository) : ViewModel() 
                         repository.registerPairedAnime(sub, dub)
                     }
                 }
-                // Also merge items across pages via persisted pair cache & show known dual badges immediately
-                val merged = rawMerged.map { item ->
-                    val jk = item.jkAnime
-                    val lat = item.latAnime
-                    when {
-                        jk != null && lat == null -> {
-                            val knownDubSlug = repository.getCachedCounterpartSlug(AnimeProvider.JKANIME, jk.slug)
-                            if (!knownDubSlug.isNullOrBlank()) {
-                                item.copy(
-                                    id = "${jk.slug}|$knownDubSlug",
-                                    latAnime = jk.copy(
-                                        slug = knownDubSlug,
-                                        provider = AnimeProvider.LATANIME
-                                    )
-                                )
-                            } else item
-                        }
-                        lat != null && jk == null -> {
-                            val knownSubSlug = repository.getCachedCounterpartSlug(AnimeProvider.LATANIME, lat.slug)
-                            if (!knownSubSlug.isNullOrBlank()) {
-                                item.copy(
-                                    id = "$knownSubSlug|${lat.slug}",
-                                    jkAnime = lat.copy(
-                                        slug = knownSubSlug,
-                                        provider = AnimeProvider.JKANIME
-                                    )
-                                )
-                            } else item
-                        }
-                        else -> item
-                    }
-                }.distinctBy { it.id }
+                val merged = rawMerged.distinctBy { it.id }
 
                 _uiState.update { state ->
                     state.copy(

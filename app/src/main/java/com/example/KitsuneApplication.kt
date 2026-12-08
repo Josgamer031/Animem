@@ -41,12 +41,7 @@ class KitsuneApplication : Application() {
             val repo = repository
             val imageClient = repo.httpClient.okHttpClient.newBuilder()
                 .addInterceptor { chain ->
-                    val reqUrl = chain.request().url.toString()
-                    val referer = if (reqUrl.contains("latanime", ignoreCase = true)) {
-                        "https://latanime.org/"
-                    } else {
-                        "${repo.httpClient.baseUrl}/"
-                    }
+                    val referer = "${repo.httpClient.baseUrl}/"
                     val req = chain.request().newBuilder()
                         .header("User-Agent", repo.httpClient.activeUserAgent)
                         .header("Referer", referer)

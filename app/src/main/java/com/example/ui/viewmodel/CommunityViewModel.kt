@@ -306,7 +306,7 @@ class CommunityViewModel(
                                     )
                                 )
                             val postAnimeKey = if (post.animeSlug.isNotBlank()) {
-                                "${post.providerId.ifBlank { AnimeProvider.JKANIME.id }.lowercase()}:${post.animeSlug.lowercase()}"
+                                "${post.providerId.ifBlank { AnimeProvider.ANIMEGRATIS.id }.lowercase()}:${post.animeSlug.lowercase()}"
                             } else {
                                 ""
                             }
@@ -412,7 +412,7 @@ class CommunityViewModel(
         spoiler: Boolean = false,
         animeSlug: String = "",
         animeTitle: String = "",
-        providerId: String = AnimeProvider.JKANIME.id,
+        providerId: String = AnimeProvider.ANIMEGRATIS.id,
         onSuccess: () -> Unit = {}
     ) {
         val repo = communityRepository ?: return

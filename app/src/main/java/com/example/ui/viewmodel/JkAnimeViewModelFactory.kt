@@ -11,8 +11,9 @@ class JkAnimeViewModelFactory(
     private val episodeNumber: Int = 1,
     private val animeTitle: String = "",
     private val coverUrl: String = "",
-    private val providerId: String = AnimeProvider.JKANIME.id,
-    private val episodeUrl: String = ""
+    private val providerId: String = AnimeProvider.ANIMEGRATIS.id,
+    private val episodeUrl: String = "",
+    private val initialAudio: String = ""
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -33,7 +34,7 @@ class JkAnimeViewModelFactory(
             modelClass.isAssignableFrom(AnimeDetailViewModel::class.java) ->
                 AnimeDetailViewModel(repository, slug, provider) as T
             modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
-                PlayerViewModel(repository, slug, episodeNumber, animeTitle, coverUrl, provider, episodeUrl) as T
+                PlayerViewModel(repository, slug, episodeNumber, animeTitle, coverUrl, provider, episodeUrl, initialAudio) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }

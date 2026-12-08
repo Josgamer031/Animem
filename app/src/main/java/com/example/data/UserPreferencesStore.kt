@@ -38,6 +38,7 @@ class UserPreferencesStore(private val context: Context) {
     private val recentSearchesByProfileKey = stringPreferencesKey("recent_searches_by_profile")
     private val appWallpaperUriKey = stringPreferencesKey("app_wallpaper_uri")
     private val appWallpaperDimAlphaKey = floatPreferencesKey("app_wallpaper_dim_alpha")
+    private val preferredAudioKey = stringPreferencesKey("preferred_audio")
 
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
         val rawTheme = prefs[colorThemeKey]
@@ -61,8 +62,20 @@ class UserPreferencesStore(private val context: Context) {
             seenCommunityPostReplies = decodeStringIntMap(prefs[seenCommunityPostRepliesKey]),
             recentSearchesByProfile = decodeStringListMap(prefs[recentSearchesByProfileKey]),
             appWallpaperUri = prefs[appWallpaperUriKey].orEmpty(),
-            appWallpaperDimAlpha = (prefs[appWallpaperDimAlphaKey] ?: 0.62f).coerceIn(0.20f, 0.90f)
+            appWallpaperDimAlpha = (prefs[appWallpaperDimAlphaKey] ?: 0.62f).coerceIn(0.20f, 0.90f),
+            preferredAudio = prefs[preferredAudioKey]?.takeIf { it in setOf("ask", "sub", "dub") } ?: "ask"
         )
+    }
+
+    suspend fun setPreferredAudio(audio: String) {
+        val normalized = when (audio.trim().lowercase()) {
+            "sub", "subtitulado" -> "sub"
+            "dub", "doblado", "latino" -> "dub"
+            else -> "ask"
+        }
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[preferredAudioKey] = normalized
+        }
     }
 
     suspend fun setDownloadsWifiOnly(enabled: Boolean) {

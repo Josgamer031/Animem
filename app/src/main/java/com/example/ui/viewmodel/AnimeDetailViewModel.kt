@@ -59,18 +59,23 @@ sealed interface AnimeDetailUiState {
 class AnimeDetailViewModel(
     private val repository: JkAnimeRepository,
     private val slug: String,
-    private val provider: AnimeProvider = AnimeProvider.JKANIME
+    private val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<AnimeDetailUiState>(AnimeDetailUiState.Loading)
     val uiState: StateFlow<AnimeDetailUiState> = _uiState.asStateFlow()
 
-    private val _counterpartAudio = MutableStateFlow<CounterpartAudioInfo?>(
-        repository.getCachedCounterpartSlug(provider, slug)?.let { cachedSlug ->
-            val other = if (provider == AnimeProvider.JKANIME) AnimeProvider.LATANIME else AnimeProvider.JKANIME
-            CounterpartAudioInfo(provider = other, slug = cachedSlug, isLoadingDetail = true)
+    val userPreferences: StateFlow<com.example.model.UserPreferences> =
+        (repository.userPreferences ?: MutableStateFlow(com.example.model.UserPreferences()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.example.model.UserPreferences())
+
+    fun setPreferredAudio(audio: String) {
+        viewModelScope.launch {
+            repository.setPreferredAudio(audio)
         }
-    )
+    }
+
+    private val _counterpartAudio = MutableStateFlow<CounterpartAudioInfo?>(null)
     val counterpartAudio: StateFlow<CounterpartAudioInfo?> = _counterpartAudio.asStateFlow()
 
     val watchedEpisodes: StateFlow<Map<Int, WatchHistoryEntry>> =
@@ -345,15 +350,9 @@ class AnimeDetailViewModel(
             _counterpartAudio.value = alt.copy(detail = fetched, isLoadingDetail = false)
         }
         val matchedEp = altDetail?.episodes?.firstOrNull { it.number == episodeNumber }
-        val resolvedUrl = when {
-            matchedEp != null -> matchedEp.url
-            chosenProvider == AnimeProvider.JKANIME -> "${AnimeProvider.JKANIME.baseUrl}/${alt.slug}/$episodeNumber/"
-            else -> ""
-        }
-        if (chosenProvider == AnimeProvider.LATANIME && altDetail != null && matchedEp == null) {
-            return null
-        }
-        return Triple(alt.slug, chosenProvider.id, resolvedUrl)
+        val resolvedUrl = matchedEp?.url
+            ?: "${AnimeProvider.ANIMEGRATIS.baseUrl}/anime/${alt.slug}/episodio-$episodeNumber"
+        return Triple(alt.slug, AnimeProvider.ANIMEGRATIS.id, resolvedUrl)
     }
 
     private fun startBackgroundEpisodePaging(detail: AnimeDetail) {
@@ -647,14 +646,10 @@ class AnimeDetailViewModel(
             val mapped = episodes.mapNotNull { ep ->
                 if (ep.number in existingCompleted) return@mapNotNull null
                 val match = altByNum[ep.number]
-                when {
-                    match != null -> match
-                    targetProvider == AnimeProvider.JKANIME -> ep.copy(
-                        url = "${AnimeProvider.JKANIME.baseUrl}/${alt.slug}/${ep.number}/",
-                        provider = AnimeProvider.JKANIME
-                    )
-                    else -> null
-                }
+                match ?: ep.copy(
+                    url = "${AnimeProvider.ANIMEGRATIS.baseUrl}/anime/${alt.slug}/episodio-${ep.number}",
+                    provider = AnimeProvider.ANIMEGRATIS
+                )
             }
             if (mapped.isEmpty()) {
                 onQueued?.invoke(0)

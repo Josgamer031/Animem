@@ -2,11 +2,11 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Cinema Midnight / Crimson Shonen Palette
-val ObsidianBg = Color(0xFF0B0D14)
-val SlateSurface = Color(0xFF131722)
-val SlateElevated = Color(0xFF1B2131)
-val SlateOutline = Color(0xFF2B3348)
+// Cinema Midnight / Neo-Tokyo Crimson Shonen Palette
+val ObsidianBg = Color(0xFF07090F)
+val SlateSurface = Color(0xFF10141F)
+val SlateElevated = Color(0xFF181F30)
+val SlateOutline = Color(0xFF2A344D)
 
 // Pure Black AMOLED Palette
 val AmoledBg = Color(0xFF000000)

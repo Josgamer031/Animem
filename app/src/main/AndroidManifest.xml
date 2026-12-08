@@ -86,10 +86,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data android:scheme="https" android:host="jkanime.net" />
-                <data android:scheme="https" android:host="www.jkanime.net" />
-                <data android:scheme="https" android:host="latanime.org" />
-                <data android:scheme="https" android:host="www.latanime.org" />
+                <data android:scheme="https" android:host="animegratis.net" />
+                <data android:scheme="https" android:host="www.animegratis.net" />
             </intent-filter>
         </activity>
 

@@ -678,7 +678,7 @@ private fun CreatorShortRow(
     onOpenDetail: () -> Unit
 ) {
     val clipSecs = ((short.endPositionMs - short.startPositionMs).coerceAtLeast(1_000L) / 1_000L)
-    val audioTag = if (short.providerId == AnimeProvider.LATANIME.id) "Latino" else "Sub"
+    val audioTag = short.audioLabel()
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,

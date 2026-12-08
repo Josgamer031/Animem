@@ -157,10 +157,10 @@ fun CreateAnimeShortSheet(
     var isPublishing by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    val audioLabel = if (providerId.equals(AnimeProvider.LATANIME.id, ignoreCase = true)) {
+    val audioLabel = if (providerId.equals("latanime", ignoreCase = true) || providerId.equals("dub", ignoreCase = true)) {
         stringResource(R.string.audio_mode_dubbed_label)
     } else {
-        stringResource(R.string.audio_mode_subbed_label)
+        "AnimeGratis · Sub / Dob"
     }
 
     ModalBottomSheet(

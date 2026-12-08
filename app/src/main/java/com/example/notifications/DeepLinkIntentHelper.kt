@@ -30,10 +30,8 @@ object DeepLinkIntentHelper {
         "terminos-y-condiciones", "politica-de-privacidad", "dmca", "contacto"
     )
 
-    fun buildAnimeWebUrl(slug: String, provider: AnimeProvider): String = when (provider) {
-        AnimeProvider.LATANIME -> "${provider.baseUrl}/anime/$slug"
-        AnimeProvider.JKANIME -> "${provider.baseUrl}/$slug/"
-    }
+    fun buildAnimeWebUrl(slug: String, provider: AnimeProvider): String =
+        "${provider.baseUrl}/anime/$slug"
 
     fun buildEpisodeWebUrl(
         slug: String,
@@ -42,19 +40,16 @@ object DeepLinkIntentHelper {
         explicitEpisodeUrl: String = ""
     ): String {
         if (explicitEpisodeUrl.startsWith("http")) return explicitEpisodeUrl
-        return when (provider) {
-            AnimeProvider.LATANIME -> "${provider.baseUrl}/ver/$slug-episodio-$episodeNumber"
-            AnimeProvider.JKANIME -> "${provider.baseUrl}/$slug/$episodeNumber/"
-        }
+        return "${provider.baseUrl}/anime/$slug/episodio-$episodeNumber"
     }
 
-    private fun providerLinkSegment(provider: AnimeProvider): String =
-        if (provider == AnimeProvider.LATANIME) "dub" else "sub"
+    private fun providerLinkSegment(provider: AnimeProvider): String = "animegratis"
 
     private fun parseProviderSegment(segment: String?): AnimeProvider? =
         when (segment?.trim()?.lowercase()) {
-            "dub", "latino", "doblado", "latanime" -> AnimeProvider.LATANIME
-            "sub", "subtitulado", "jkanime" -> AnimeProvider.JKANIME
+            "dub", "latino", "doblado", "latanime",
+            "sub", "subtitulado", "jkanime",
+            "animegratis" -> AnimeProvider.ANIMEGRATIS
             else -> null
         }
 
@@ -153,8 +148,7 @@ object DeepLinkIntentHelper {
                 return LaunchDeepLink.OpenTab(tabId)
             }
             val slug = intent.getStringExtra(EXTRA_SLUG)?.takeIf { it.isNotBlank() } ?: return null
-            val providerId = intent.getStringExtra(EXTRA_PROVIDER_ID)?.takeIf { it.isNotBlank() }
-                ?: AnimeProvider.JKANIME.id
+            val providerId = AnimeProvider.fromId(intent.getStringExtra(EXTRA_PROVIDER_ID)).id
             return when (type) {
                 TYPE_PLAYER -> {
                     val ep = intent.getIntExtra(EXTRA_EPISODE, 1).coerceAtLeast(1)
@@ -190,11 +184,13 @@ object DeepLinkIntentHelper {
                     when {
                         segments.size >= 2 -> {
                             val explicitProvider = parseProviderSegment(segments[0])
-                            val provider = explicitProvider ?: AnimeProvider.JKANIME
                             val slug = (if (explicitProvider != null) segments[1] else segments[0])
                                 .trim().trim('/')
                             slug.takeIf { it.isNotBlank() }?.let {
-                                LaunchDeepLink.OpenAnimeDetail(slug = it, providerId = provider.id)
+                                LaunchDeepLink.OpenAnimeDetail(
+                                    slug = it,
+                                    providerId = AnimeProvider.ANIMEGRATIS.id
+                                )
                             }
                         }
                         segments.size == 1 -> {
@@ -202,7 +198,7 @@ object DeepLinkIntentHelper {
                             slug.takeIf { it.isNotBlank() }?.let {
                                 LaunchDeepLink.OpenAnimeDetail(
                                     slug = it,
-                                    providerId = AnimeProvider.JKANIME.id
+                                    providerId = AnimeProvider.ANIMEGRATIS.id
                                 )
                             }
                         }
@@ -212,14 +208,13 @@ object DeepLinkIntentHelper {
                 "episode" -> {
                     when {
                         segments.size >= 3 -> {
-                            val provider = parseProviderSegment(segments[0]) ?: AnimeProvider.JKANIME
                             val slug = segments[1].trim().trim('/')
                             val ep = segments[2].toIntOrNull()?.coerceAtLeast(1) ?: 1
                             slug.takeIf { it.isNotBlank() }?.let {
                                 LaunchDeepLink.OpenPlayer(
                                     slug = it,
                                     episodeNumber = ep,
-                                    providerId = provider.id
+                                    providerId = AnimeProvider.ANIMEGRATIS.id
                                 )
                             }
                         }
@@ -230,7 +225,7 @@ object DeepLinkIntentHelper {
                                 LaunchDeepLink.OpenPlayer(
                                     slug = it,
                                     episodeNumber = ep,
-                                    providerId = AnimeProvider.JKANIME.id
+                                    providerId = AnimeProvider.ANIMEGRATIS.id
                                 )
                             }
                         }
@@ -246,13 +241,12 @@ object DeepLinkIntentHelper {
                 "anime" -> {
                     when {
                         segments.size >= 3 -> {
-                            val provider = parseProviderSegment(segments[1]) ?: return null
                             val slug = segments[2].trim().trim('/').takeIf { it.isNotBlank() } ?: return null
-                            LaunchDeepLink.OpenAnimeDetail(slug = slug, providerId = provider.id)
+                            LaunchDeepLink.OpenAnimeDetail(slug = slug, providerId = AnimeProvider.ANIMEGRATIS.id)
                         }
                         segments.size == 2 -> {
                             val slug = segments[1].trim().trim('/').takeIf { it.isNotBlank() } ?: return null
-                            LaunchDeepLink.OpenAnimeDetail(slug = slug, providerId = AnimeProvider.JKANIME.id)
+                            LaunchDeepLink.OpenAnimeDetail(slug = slug, providerId = AnimeProvider.ANIMEGRATIS.id)
                         }
                         else -> null
                     }
@@ -260,15 +254,14 @@ object DeepLinkIntentHelper {
                 "episode" -> {
                     when {
                         segments.size >= 4 -> {
-                            val provider = parseProviderSegment(segments[1]) ?: return null
                             val slug = segments[2].trim().trim('/').takeIf { it.isNotBlank() } ?: return null
                             val ep = segments[3].toIntOrNull()?.coerceAtLeast(1) ?: 1
-                            LaunchDeepLink.OpenPlayer(slug = slug, episodeNumber = ep, providerId = provider.id)
+                            LaunchDeepLink.OpenPlayer(slug = slug, episodeNumber = ep, providerId = AnimeProvider.ANIMEGRATIS.id)
                         }
                         segments.size == 3 -> {
                             val slug = segments[1].trim().trim('/').takeIf { it.isNotBlank() } ?: return null
                             val ep = segments[2].toIntOrNull()?.coerceAtLeast(1) ?: 1
-                            LaunchDeepLink.OpenPlayer(slug = slug, episodeNumber = ep, providerId = AnimeProvider.JKANIME.id)
+                            LaunchDeepLink.OpenPlayer(slug = slug, episodeNumber = ep, providerId = AnimeProvider.ANIMEGRATIS.id)
                         }
                         else -> null
                     }
@@ -277,52 +270,29 @@ object DeepLinkIntentHelper {
             }
         }
 
-        if (host.contains("jkanime")) {
-            val slug = segments.firstOrNull()?.takeIf {
-                it.isNotBlank() && it.lowercase() !in NON_ANIME_JK_SEGMENTS && !it.contains('.')
-            } ?: return null
-            val epNum = segments.getOrNull(1)?.toIntOrNull()
-            return if (epNum != null && epNum >= 1) {
-                LaunchDeepLink.OpenPlayer(
-                    slug = slug,
-                    episodeNumber = epNum,
-                    providerId = AnimeProvider.JKANIME.id,
-                    episodeUrl = uri.toString()
-                )
-            } else {
-                LaunchDeepLink.OpenAnimeDetail(
-                    slug = slug,
-                    providerId = AnimeProvider.JKANIME.id
-                )
-            }
-        }
-
-        if (host.contains("latanime")) {
+        if (host.contains("animegratis")) {
             val first = segments.firstOrNull()?.lowercase() ?: return null
             if (first == "anime") {
-                val slug = segments.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
-                return LaunchDeepLink.OpenAnimeDetail(
-                    slug = slug,
-                    providerId = AnimeProvider.LATANIME.id
-                )
-            }
-            if (first == "ver") {
-                val epSlug = segments.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
-                val epRegex = Regex("""-(?:episodio|capitulo|cap|ep)-(\d+)$""", RegexOption.IGNORE_CASE)
-                val match = epRegex.find(epSlug)
-                val epNum = match?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    ?: Regex("""-(\d+)$""").find(epSlug)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    ?: 1
-                val animeSlug = epSlug
-                    .replace(epRegex, "")
-                    .replace(Regex("""-\d+$"""), "")
-                    .ifBlank { epSlug }
-                return LaunchDeepLink.OpenPlayer(
-                    slug = animeSlug,
-                    episodeNumber = epNum.coerceAtLeast(1),
-                    providerId = AnimeProvider.LATANIME.id,
-                    episodeUrl = uri.toString()
-                )
+                val slug = segments.getOrNull(1)?.takeIf {
+                    it.isNotBlank() && it.lowercase() !in NON_ANIME_JK_SEGMENTS
+                } ?: return null
+                val epSegment = segments.getOrNull(2).orEmpty()
+                val epNum = Regex("""(?:episodio|cap|ep)-(\d+)""", RegexOption.IGNORE_CASE)
+                    .find(epSegment)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: epSegment.toIntOrNull()
+                return if (epNum != null && epNum >= 1) {
+                    LaunchDeepLink.OpenPlayer(
+                        slug = slug,
+                        episodeNumber = epNum,
+                        providerId = AnimeProvider.ANIMEGRATIS.id,
+                        episodeUrl = uri.toString()
+                    )
+                } else {
+                    LaunchDeepLink.OpenAnimeDetail(
+                        slug = slug,
+                        providerId = AnimeProvider.ANIMEGRATIS.id
+                    )
+                }
             }
         }
 

@@ -122,10 +122,10 @@ object UnityAdsNetworkConfigurator {
         runCatching {
             val attrClass = Class.forName(UNITY_ATTRIBUTION_CLASS)
             val attrKey = ServiceKey("", attrClass.kotlin)
-            val originalLazy = registry.services[attrKey] ?: return
-            // Wrap without evaluating immediately so SessionRepository/ApplicationContext is untouched until Unity init
+            val originalLazy = registry.services[attrKey] as? Lazy<*> ?: return
+            // Without evaluating immediately, wrap safely
             val wrappedLazy = lazy {
-                val instance = originalLazy.value
+                val instance = runCatching { originalLazy.value }.getOrNull()
                 if (instance != null) {
                     runCatching {
                         val field = attrClass.getDeclaredField("measurementManager\$delegate")

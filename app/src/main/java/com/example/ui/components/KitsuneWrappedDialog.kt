@@ -919,7 +919,7 @@ private fun WrappedTopOneSlide(
                 }
             } else if (isTwoColumn) {
                 val posterHeight = (availHeight * 0.78f).coerceIn(140.dp, 320.dp)
-                val audioLabel = if (top.providerId == AnimeProvider.LATANIME.id) "Doblado Latino" else "Subtitulado"
+                val audioLabel = if (top.providerId == "latanime" || top.animeSlug.contains("latino", ignoreCase = true)) "Doblado Latino" else "Subtitulado"
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
@@ -977,7 +977,7 @@ private fun WrappedTopOneSlide(
                 val maxPosterHeight = (availHeight * 0.48f).coerceIn(150.dp, 310.dp)
                 val maxPosterWidth = (availWidth * 0.62f).coerceIn(110.dp, 220.dp)
                 val resolvedWidth = minOf(maxPosterWidth, maxPosterHeight * 0.70f)
-                val audioLabel = if (top.providerId == AnimeProvider.LATANIME.id) "Doblado Latino" else "Subtitulado"
+                val audioLabel = if (top.providerId == "latanime" || top.animeSlug.contains("latino", ignoreCase = true)) "Doblado Latino" else "Subtitulado"
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -1283,7 +1283,7 @@ private fun TopFiveAnimeRow(
                             .background(accent)
                     )
                 }
-                val audioTag = if (anime.providerId == AnimeProvider.LATANIME.id) "Latino" else "Sub"
+                val audioTag = if (anime.providerId == "latanime" || anime.animeSlug.contains("latino", ignoreCase = true)) "Latino" else "Sub"
                 Text(
                     text = "${anime.episodesWatched} eps · ${formatWatchDuration(anime.watchTimeMs)} · $audioTag",
                     style = MaterialTheme.typography.labelSmall,

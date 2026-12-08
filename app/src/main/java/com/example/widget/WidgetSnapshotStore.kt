@@ -30,7 +30,7 @@ data class WidgetSnapshot(
     val continueSlug: String = "",
     val continueTitle: String = "",
     val continueEpisodeNumber: Int = 0,
-    val continueProviderId: String = AnimeProvider.JKANIME.id,
+    val continueProviderId: String = AnimeProvider.ANIMEGRATIS.id,
     val continueEpisodeUrl: String = "",
     val continueCoverUrl: String = "",
     val continueProgressPercent: Int = 0,

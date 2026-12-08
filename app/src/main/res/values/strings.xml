@@ -29,7 +29,7 @@
     <string name="empty_history_subtitle">Los episodios que reproduzcas aparecerán aquí para retomarlos al instante.</string>
     <string name="empty_search_title">Sin resultados</string>
     <string name="empty_search_subtitle">Prueba otro título o ajusta los filtros del directorio.</string>
-    <string name="error_network">No se pudo conectar con jkanime.net. Verifica tu conexión o intenta de nuevo.</string>
+    <string name="error_network">No se pudo conectar con animegratis.net. Verifica tu conexión o intenta de nuevo.</string>
     <string name="cd_poster">Póster de %1$s</string>
     <string name="cd_back">Volver</string>
     <string name="cd_search">Buscar</string>

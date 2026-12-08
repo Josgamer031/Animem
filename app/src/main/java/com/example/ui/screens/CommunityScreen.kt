@@ -137,6 +137,7 @@ import java.util.Locale
 private enum class CommunityTabMode {
     POSTS,
     SHORTS,
+    NEWS,
     STUDIO
 }
 
@@ -147,6 +148,10 @@ fun CommunityScreen(
     onPlayEpisode: (slug: String, episodeNumber: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String) -> Unit = { slug, _, _, _, providerId, _ ->
         onOpenAnimeDetail(slug, providerId)
     },
+    newsViewModel: com.example.ui.viewmodel.NewsViewModel? = null,
+    onSearchAnimeInCatalog: (query: String) -> Unit = {},
+    onUnlockCloudflare: (targetUrl: String, onUnlocked: () -> Unit) -> Unit = { _, _ -> },
+    initialTab: String = "",
     okHttpClient: OkHttpClient? = null,
     modifier: Modifier = Modifier
 ) {
@@ -158,7 +163,23 @@ fun CommunityScreen(
     val loadingCommentsShortIds by viewModel.loadingCommentsShortIds.collectAsStateWithLifecycle()
     val submittingShortCommentId by viewModel.submittingShortCommentId.collectAsStateWithLifecycle()
     val resolvedClipStreams by viewModel.resolvedClipStreams.collectAsStateWithLifecycle()
-    var activeTab by rememberSaveable { mutableStateOf(CommunityTabMode.POSTS) }
+    var activeTab by rememberSaveable {
+        mutableStateOf(
+            when (initialTab.trim().lowercase()) {
+                "news", "noticias" -> CommunityTabMode.NEWS
+                "shorts" -> CommunityTabMode.SHORTS
+                "studio", "perfil" -> CommunityTabMode.STUDIO
+                else -> CommunityTabMode.POSTS
+            }
+        )
+    }
+    LaunchedEffect(initialTab) {
+        when (initialTab.trim().lowercase()) {
+            "news", "noticias" -> activeTab = CommunityTabMode.NEWS
+            "shorts" -> activeTab = CommunityTabMode.SHORTS
+            "studio", "perfil" -> activeTab = CommunityTabMode.STUDIO
+        }
+    }
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val activeProfile by viewModel.activeProfile.collectAsStateWithLifecycle()
     val selectedTopic by viewModel.selectedTopic.collectAsStateWithLifecycle()
@@ -336,9 +357,10 @@ fun CommunityScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val tabs = listOf(
-                        Triple(CommunityTabMode.POSTS, stringResource(R.string.community_tab_posts), "community_tab_posts"),
+                        Triple(CommunityTabMode.POSTS, "Foro", "community_tab_posts"),
                         Triple(CommunityTabMode.SHORTS, stringResource(R.string.community_tab_shorts), "community_tab_shorts"),
-                        Triple(CommunityTabMode.STUDIO, "Mi perfil", "community_tab_studio")
+                        Triple(CommunityTabMode.NEWS, stringResource(R.string.nav_news), "community_tab_news"),
+                        Triple(CommunityTabMode.STUDIO, "Perfil", "community_tab_studio")
                     )
                     tabs.forEach { (mode, label, tag) ->
                         val selected = activeTab == mode
@@ -365,13 +387,14 @@ fun CommunityScreen(
                                 }
                                 .testTag(tag)
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp, horizontal = 3.dp)) {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = txtColor,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -677,6 +700,17 @@ fun CommunityScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            CommunityTabMode.NEWS -> {
+                if (newsViewModel != null) {
+                    NewsScreen(
+                        viewModel = newsViewModel,
+                        onSearchAnimeInCatalog = onSearchAnimeInCatalog,
+                        onUnlockCloudflare = onUnlockCloudflare,
+                        embeddedInCommunity = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
             CommunityTabMode.POSTS -> when (val state = feedState) {
                 CommunityFeedState.SignedOut -> {
                     CommunitySignedOutView(
@@ -902,7 +936,7 @@ fun CommunityScreen(
                                         val finalTitle = selectedSuggestion?.title
                                             ?: customAnimeTitle.trim()
                                         val finalProvider = selectedSuggestion?.providerId
-                                            ?: AnimeProvider.JKANIME.id
+                                            ?: AnimeProvider.ANIMEGRATIS.id
                                         viewModel.createPost(
                                             topic = composerTopic,
                                             content = newPostContent,
@@ -1674,7 +1708,7 @@ private fun CommunityPostCard(
                         .then(
                             if (clickableAnime) {
                                 Modifier.clickable {
-                                    onOpenAnime(post.animeSlug, post.providerId.ifBlank { AnimeProvider.JKANIME.id })
+                                    onOpenAnime(post.animeSlug, post.providerId.ifBlank { AnimeProvider.ANIMEGRATIS.id })
                                 }
                             } else {
                                 Modifier

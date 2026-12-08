@@ -134,12 +134,12 @@ class KitsuneHomeWidgetProvider : AppWidgetProvider() {
 
             val repository = JkAnimeRepository(context)
             val feed = repository.getUnifiedHomeFeed().getOrNull()
-                ?: repository.getHomeFeed(AnimeProvider.JKANIME).getOrNull()
+                ?: repository.getHomeFeed(AnimeProvider.ANIMEGRATIS).getOrNull()
             if (feed != null && feed.latestEpisodes.isNotEmpty()) {
                 WidgetSnapshotStore.updateTodayPremieresFromEpisodes(context, feed.latestEpisodes)
             }
             val schedule = repository.getUnifiedSchedule().getOrNull()
-                ?: repository.getSchedule(AnimeProvider.JKANIME).getOrNull()
+                ?: repository.getSchedule(AnimeProvider.ANIMEGRATIS).getOrNull()
             if (schedule != null) {
                 val todayKey = currentDayKey()
                 val today = schedule.days.firstOrNull { it.dayKey == todayKey && it.items.isNotEmpty() }

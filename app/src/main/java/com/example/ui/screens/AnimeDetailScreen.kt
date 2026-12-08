@@ -181,7 +181,7 @@ import kotlinx.coroutines.launch
 fun AnimeDetailScreen(
     viewModel: AnimeDetailViewModel,
     onBack: () -> Unit,
-    onPlayEpisode: (slug: String, episode: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String) -> Unit,
+    onPlayEpisode: (slug: String, episode: Int, title: String, coverUrl: String, providerId: String, episodeUrl: String, audioMode: String) -> Unit,
     onOpenAnime: (slug: String, providerId: String) -> Unit,
     onNavigateToGenreExplore: () -> Unit,
     onUnlockCloudflare: (targetUrl: String, onUnlocked: () -> Unit) -> Unit
@@ -195,7 +195,9 @@ fun AnimeDetailScreen(
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val episodeQuery by viewModel.episodeQuery.collectAsStateWithLifecycle()
     val counterpartAudio by viewModel.counterpartAudio.collectAsStateWithLifecycle()
-    val hasBothAudio = counterpartAudio != null
+    val userPrefs by viewModel.userPreferences.collectAsStateWithLifecycle()
+    val successDetail = (uiState as? AnimeDetailUiState.Success)?.detail
+    val hasBothAudio = counterpartAudio != null || (successDetail?.hasBothAudio == true)
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -208,8 +210,6 @@ fun AnimeDetailScreen(
     var pendingAudioAction by remember { mutableStateOf<PendingAudioAction?>(null) }
     var isResolvingAudioAction by remember { mutableStateOf(false) }
     var pendingPremiereFollow by remember { mutableStateOf(false) }
-
-    val successDetail = (uiState as? AnimeDetailUiState.Success)?.detail
 
     val executePremiereToggle: () -> Unit = {
         val nextActive = !isPremiereFollowed
@@ -345,73 +345,46 @@ fun AnimeDetailScreen(
 
     val activeAudioAction = pendingAudioAction
     val activeDetailForAudio = successDetail
-    val activeCounterpartForAudio = counterpartAudio
-    if (activeAudioAction != null && activeDetailForAudio != null && activeCounterpartForAudio != null) {
+    if (activeAudioAction != null && activeDetailForAudio != null) {
         EpisodeAudioChoiceDialog(
             action = activeAudioAction,
             primaryDetail = activeDetailForAudio,
-            counterpart = activeCounterpartForAudio,
             isBusy = isResolvingAudioAction,
             onDismiss = {
                 if (!isResolvingAudioAction) {
                     pendingAudioAction = null
                 }
             },
-            onSelectProvider = { chosenProvider ->
+            onSelectAudio = { chosenAudio, rememberChoice ->
+                if (rememberChoice && (chosenAudio == "dub" || chosenAudio == "sub")) {
+                    viewModel.setPreferredAudio(chosenAudio)
+                }
                 when (activeAudioAction) {
                     is PendingAudioAction.Play -> {
-                        if (chosenProvider == activeDetailForAudio.provider) {
-                            val epUrl = activeDetailForAudio.episodes
-                                .firstOrNull { it.number == activeAudioAction.episodeNumber }?.url.orEmpty()
-                            pendingAudioAction = null
-                            onPlayEpisode(
-                                activeDetailForAudio.slug,
-                                activeAudioAction.episodeNumber,
-                                com.example.data.GlobalSearchMatcher.cleanDisplayTitle(activeDetailForAudio.title),
-                                activeDetailForAudio.coverUrl,
-                                activeDetailForAudio.provider.id,
-                                epUrl
-                            )
-                        } else {
-                            isResolvingAudioAction = true
-                            coroutineScope.launch {
-                                val resolved = viewModel.resolvePlayEpisodeForProvider(
-                                    episodeNumber = activeAudioAction.episodeNumber,
-                                    chosenProvider = chosenProvider
-                                )
-                                isResolvingAudioAction = false
-                                pendingAudioAction = null
-                                if (resolved != null) {
-                                    val (targetSlug, targetProvId, targetEpUrl) = resolved
-                                    onPlayEpisode(
-                                        targetSlug,
-                                        activeAudioAction.episodeNumber,
-                                        com.example.data.GlobalSearchMatcher.cleanDisplayTitle(activeDetailForAudio.title),
-                                        activeDetailForAudio.coverUrl,
-                                        targetProvId,
-                                        targetEpUrl
-                                    )
-                                } else {
-                                    Toast.makeText(
-                                        context,
-                                        "El episodio ${activeAudioAction.episodeNumber} aún no está disponible en ${chosenProvider.audioTypeLabel().lowercase()}.",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                        }
+                        val epUrl = activeDetailForAudio.episodes
+                            .firstOrNull { it.number == activeAudioAction.episodeNumber }?.url.orEmpty()
+                        pendingAudioAction = null
+                        onPlayEpisode(
+                            activeDetailForAudio.slug,
+                            activeAudioAction.episodeNumber,
+                            com.example.data.GlobalSearchMatcher.cleanDisplayTitle(activeDetailForAudio.title),
+                            activeDetailForAudio.coverUrl,
+                            AnimeProvider.ANIMEGRATIS.id,
+                            epUrl,
+                            chosenAudio
+                        )
                     }
                     is PendingAudioAction.DownloadSingle -> {
                         pendingAudioAction = null
                         enqueueSingleWithPermission(
                             activeAudioAction.episodeNumber,
                             activeAudioAction.episodeUrl,
-                            chosenProvider
+                            AnimeProvider.ANIMEGRATIS
                         )
                     }
                     is PendingAudioAction.DownloadBatch -> {
                         pendingAudioAction = null
-                        enqueueBatchWithPermission(activeAudioAction.episodes, chosenProvider)
+                        enqueueBatchWithPermission(activeAudioAction.episodes, AnimeProvider.ANIMEGRATIS)
                     }
                 }
             }
@@ -601,41 +574,28 @@ fun AnimeDetailScreen(
                         onPlayEpisode = { epNum ->
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val epItem = state.detail.episodes.firstOrNull { it.number == epNum }
-                            val alt = counterpartAudio
                             val cleanTitle = com.example.data.GlobalSearchMatcher.cleanDisplayTitle(state.detail.title)
-                            if (alt != null) {
-                                val onlyInAlt = epItem != null && epItem.provider != state.detail.provider
-                                val onlyInPrimary = !onlyInAlt &&
-                                    alt.detail != null &&
-                                    alt.detail.episodes.isNotEmpty() &&
-                                    alt.detail.episodes.none { it.number == epNum }
-                                when {
-                                    onlyInAlt && epItem != null -> onPlayEpisode(
-                                        alt.slug,
-                                        epNum,
-                                        cleanTitle,
-                                        state.detail.coverUrl,
-                                        epItem.provider.id,
-                                        epItem.url
-                                    )
-                                    onlyInPrimary -> onPlayEpisode(
-                                        state.detail.slug,
-                                        epNum,
-                                        cleanTitle,
-                                        state.detail.coverUrl,
-                                        state.detail.provider.id,
-                                        epItem?.url.orEmpty()
-                                    )
-                                    else -> pendingAudioAction = PendingAudioAction.Play(epNum)
-                                }
+                            val hasAnyDub = state.detail.hasDub || state.detail.hasCastellano
+                            val canAskAudio = (state.detail.hasBothAudio || hasAnyDub) && userPrefs.shouldAskAudio
+                            if (canAskAudio) {
+                                pendingAudioAction = PendingAudioAction.Play(epNum)
                             } else {
+                                val resolvedAudio = when {
+                                    userPrefs.isDubPreferred && state.detail.hasDub -> "dub"
+                                    userPrefs.isDubPreferred && state.detail.hasCastellano -> "castellano"
+                                    userPrefs.isSubPreferred -> "sub"
+                                    state.detail.hasDub && !state.detail.hasSub -> "dub"
+                                    state.detail.hasCastellano && !state.detail.hasSub -> "castellano"
+                                    else -> ""
+                                }
                                 onPlayEpisode(
                                     state.detail.slug,
                                     epNum,
                                     cleanTitle,
                                     state.detail.coverUrl,
-                                    state.detail.provider.id,
-                                    epItem?.url.orEmpty()
+                                    AnimeProvider.ANIMEGRATIS.id,
+                                    epItem?.url.orEmpty(),
+                                    resolvedAudio
                                 )
                             }
                         }
@@ -1306,23 +1266,30 @@ private fun DetailHeroHeader(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(bottom = 8.dp)
                 ) {
-                    if (hasBothAudio) {
+                    if (detail.hasDub && detail.hasCastellano) {
+                        StatusPill(
+                            text = "Latino",
+                            containerColor = MaterialTheme.colorScheme.secondary
+                        )
+                        StatusPill(
+                            text = "Castellano",
+                            containerColor = Color(0xFFD97706)
+                        )
+                    } else if (hasBothAudio || detail.hasBothAudio || detail.hasDub) {
                         StatusPill(
                             text = "Doblado",
                             containerColor = MaterialTheme.colorScheme.secondary
                         )
+                    } else if (detail.hasCastellano) {
+                        StatusPill(
+                            text = "Castellano",
+                            containerColor = Color(0xFFD97706)
+                        )
+                    }
+                    if (hasBothAudio || detail.hasBothAudio || detail.hasSub || (!detail.hasDub && !detail.hasCastellano)) {
                         StatusPill(
                             text = "Subtitulado",
                             containerColor = MaterialTheme.colorScheme.tertiary
-                        )
-                    } else {
-                        StatusPill(
-                            text = detail.provider.audioTypeLabel(),
-                            containerColor = if (detail.provider == AnimeProvider.LATANIME) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.tertiary
-                            }
                         )
                     }
                     if (detail.status.isNotBlank()) {
@@ -2912,72 +2879,49 @@ private sealed interface PendingAudioAction {
 private fun EpisodeAudioChoiceDialog(
     action: PendingAudioAction,
     primaryDetail: AnimeDetail,
-    counterpart: CounterpartAudioInfo,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSelectProvider: (AnimeProvider) -> Unit
+    onSelectAudio: (audioMode: String, rememberPreference: Boolean) -> Unit
 ) {
-    val dubInfo = if (primaryDetail.provider == AnimeProvider.LATANIME) {
-        Triple(primaryDetail.episodes, false, true)
+    var rememberPreference by remember { mutableStateOf(false) }
+    var showDubVariantStep by remember { mutableStateOf(false) }
+    val hasBothDubVariants = primaryDetail.hasDub && primaryDetail.hasCastellano
+
+    val (dialogTitle, dialogSubtitle) = if (showDubVariantStep) {
+        "Elegir doblaje" to "¿Prefieres Español Latino o Castellano?"
     } else {
-        Triple(counterpart.detail?.episodes.orEmpty(), counterpart.isLoadingDetail, counterpart.detail != null)
-    }
-    val subInfo = if (primaryDetail.provider == AnimeProvider.JKANIME) {
-        Triple(primaryDetail.episodes, false, true)
-    } else {
-        Triple(counterpart.detail?.episodes.orEmpty(), counterpart.isLoadingDetail, counterpart.detail != null)
+        when (action) {
+            is PendingAudioAction.Play ->
+                "Episodio ${action.episodeNumber}" to "¿Cómo prefieres verlo?"
+            is PendingAudioAction.DownloadSingle ->
+                "Descargar Episodio ${action.episodeNumber}" to "Elige el idioma de audio"
+            is PendingAudioAction.DownloadBatch ->
+                "Descarga en lote (${action.episodes.size} eps)" to "¿Qué audio prefieres?"
+        }
     }
 
-    val (dialogTitle, dialogSubtitle) = when (action) {
-        is PendingAudioAction.Play ->
-            "Episodio ${action.episodeNumber}" to "¿Cómo quieres ver este episodio?"
-        is PendingAudioAction.DownloadSingle ->
-            "Descargar Episodio ${action.episodeNumber}" to "Elige el idioma de descarga"
+    val dubAvailable = primaryDetail.hasDub || primaryDetail.hasCastellano
+    val dubStatusText = when {
+        hasBothDubVariants -> "Español Latino y Castellano · Toca para elegir"
+        primaryDetail.hasDub -> "Audio Español Latino · Disponible"
+        primaryDetail.hasCastellano -> "Audio Castellano · Disponible"
+        else -> "Priorizar servidores doblados si están disponibles"
+    }
+    val subStatusText = when (action) {
+        is PendingAudioAction.Play, is PendingAudioAction.DownloadSingle ->
+            "Japonés con subtítulos en español"
         is PendingAudioAction.DownloadBatch ->
-            "Descarga en lote (${action.episodes.size} eps)" to "¿Qué versión quieres descargar?"
-    }
-
-    val dubAvailable: Boolean
-    val dubStatusText: String
-    when (action) {
-        is PendingAudioAction.Play, is PendingAudioAction.DownloadSingle -> {
-            val epNum = if (action is PendingAudioAction.Play) action.episodeNumber else (action as PendingAudioAction.DownloadSingle).episodeNumber
-            val (eps, loading, loaded) = dubInfo
-            val exists = eps.any { it.number == epNum }
-            dubAvailable = !loaded || exists
-            dubStatusText = when {
-                exists -> "Audio Español Latino · Disponible"
-                loading -> "Audio Español Latino · Verificando…"
-                loaded -> "Aún no disponible en doblado"
-                else -> "Audio Español Latino"
-            }
-        }
-        is PendingAudioAction.DownloadBatch -> {
-            val (eps, loading, loaded) = dubInfo
-            val epNums = eps.map { it.number }.toSet()
-            val matchCount = action.episodes.count { it.number in epNums }
-            dubAvailable = !loaded || matchCount > 0
-            dubStatusText = when {
-                loaded && matchCount > 0 -> "Español Latino · $matchCount de ${action.episodes.size} eps disponibles"
-                loading -> "Español Latino · Verificando episodios…"
-                loaded -> "Sin episodios disponibles en doblado"
-                else -> "Audio Español Latino"
-            }
-        }
-    }
-
-    val subStatusText: String = when (action) {
-        is PendingAudioAction.Play, is PendingAudioAction.DownloadSingle -> {
-            val (_, loading, _) = subInfo
-            if (loading) "Japonés con subtítulos · Verificando…" else "Japonés con subtítulos en español"
-        }
-        is PendingAudioAction.DownloadBatch -> {
             "Japonés con subtítulos · ${action.episodes.size} eps"
-        }
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (showDubVariantStep) {
+                showDubVariantStep = false
+            } else {
+                onDismiss()
+            }
+        },
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(24.dp),
         title = {
@@ -2996,104 +2940,224 @@ private fun EpisodeAudioChoiceDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(
-                    onClick = { onSelectProvider(AnimeProvider.LATANIME) },
-                    enabled = !isBusy && dubAvailable,
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (dubAvailable) {
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (dubAvailable) {
-                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        }
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("audio_choice_dubbed")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                if (showDubVariantStep) {
+                    Surface(
+                        onClick = { onSelectAudio("dub", rememberPreference) },
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("audio_choice_latino")
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondary.copy(alpha = if (dubAvailable) 0.25f else 0.1f),
-                            shape = CircleShape,
-                            modifier = Modifier.size(40.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Translate,
-                                    contentDescription = null,
-                                    tint = if (dubAvailable) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f),
+                                shape = CircleShape,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Translate,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Español Latino",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Doblaje latinoamericano",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.audio_badge_dubbed),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (dubAvailable) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = dubStatusText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
-                }
 
-                Surface(
-                    onClick = { onSelectProvider(AnimeProvider.JKANIME) },
-                    enabled = !isBusy,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("audio_choice_subbed")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    Surface(
+                        onClick = { onSelectAudio("castellano", false) },
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFD97706).copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("audio_choice_castellano")
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
-                            shape = CircleShape,
-                            modifier = Modifier.size(40.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Subtitles,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
+                            Surface(
+                                color = Color(0xFFD97706).copy(alpha = 0.25f),
+                                shape = CircleShape,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Translate,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFFB74D),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Castellano",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Doblaje de España",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.audio_badge_subbed),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = subStatusText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    }
+                } else {
+                    Surface(
+                        onClick = {
+                            when {
+                                hasBothDubVariants -> showDubVariantStep = true
+                                primaryDetail.hasCastellano && !primaryDetail.hasDub ->
+                                    onSelectAudio("castellano", false)
+                                else -> onSelectAudio("dub", rememberPreference)
+                            }
+                        },
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (dubAvailable) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (dubAvailable) {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("audio_choice_dubbed")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = if (dubAvailable) 0.25f else 0.1f),
+                                shape = CircleShape,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Translate,
+                                        contentDescription = null,
+                                        tint = if (dubAvailable) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.audio_badge_dubbed),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = dubStatusText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
+                    }
+
+                    Surface(
+                        onClick = { onSelectAudio("sub", rememberPreference) },
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("audio_choice_subbed")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                shape = CircleShape,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Subtitles,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.audio_badge_subbed),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = subStatusText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !isBusy) { rememberPreference = !rememberPreference }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("audio_choice_remember"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = rememberPreference,
+                            onCheckedChange = { rememberPreference = it },
+                            enabled = !isBusy
+                        )
+                        Text(
+                            text = "Recordar mi preferencia de audio",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
@@ -3118,6 +3182,18 @@ private fun EpisodeAudioChoiceDialog(
                     }
                 }
             }
+        },
+        dismissButton = if (showDubVariantStep) {
+            {
+                TextButton(
+                    onClick = { showDubVariantStep = false },
+                    enabled = !isBusy
+                ) {
+                    Text("Volver")
+                }
+            }
+        } else {
+            null
         },
         confirmButton = {
             TextButton(

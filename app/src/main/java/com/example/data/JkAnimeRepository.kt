@@ -200,12 +200,10 @@ class JkAnimeRepository(context: Context? = null) {
         servers: List<VideoServer>,
         provider: AnimeProvider
     ): List<VideoServer> {
-        val priority = if (provider == AnimeProvider.JKANIME) {
-            listOf("desu", "ok.ru", "okru", "mp4upload", "voe", "streamwish", "filemoon", "vidhide", "streamtape", "mixdrop", "dood")
-        } else {
-            // LatAnime: prefer hosts that serve clean progressive MP4 / standard HLS before multi-CDN obfuscated hosts
-            listOf("ok.ru", "okru", "mp4upload", "voe", "streamtape", "filemoon", "streamwish", "vidhide", "mixdrop", "dood")
-        }
+        val priority = listOf(
+            "ok.ru", "okru", "mp4upload", "voe", "streamwish", "filemoon",
+            "vidhide", "streamtape", "mixdrop", "dood", "yourupload"
+        )
         return servers.sortedBy { server ->
             val lower = "${server.name} ${server.decodedEmbedUrl}".lowercase()
             val idx = priority.indexOfFirst { lower.contains(it) }
@@ -227,7 +225,7 @@ class JkAnimeRepository(context: Context? = null) {
     private val _cloudSyncState = MutableStateFlow(CloudSyncState())
     val cloudSyncState: StateFlow<CloudSyncState> = _cloudSyncState.asStateFlow()
 
-    private val _selectedProvider = MutableStateFlow(AnimeProvider.JKANIME)
+    private val _selectedProvider = MutableStateFlow(AnimeProvider.ANIMEGRATIS)
     val selectedProvider: StateFlow<AnimeProvider> = _selectedProvider.asStateFlow()
 
     private val _pendingExploreGenre = MutableStateFlow<Pair<AnimeProvider, String>?>(null)
@@ -237,18 +235,22 @@ class JkAnimeRepository(context: Context? = null) {
     val pendingExploreFilter: StateFlow<DirectoryFilter?> = _pendingExploreFilter.asStateFlow()
 
     private val coverCache = ConcurrentHashMap<String, String>()
-    private val latanimeEpisodeUrlCache = ConcurrentHashMap<String, Map<Int, String>>()
+    private val detailAudioCache = ConcurrentHashMap<String, Pair<Boolean, Boolean>>()
+    private val episodeUrlCache = ConcurrentHashMap<String, Map<Int, String>>()
     private val maxEpisodeCache = ConcurrentHashMap<String, Int>()
     private val detailKnownExhaustiveCache = ConcurrentHashMap<String, Boolean>()
     @Volatile
     private var jkDirectoryFilterOptions: JkAnimeParser.DirectoryFilterOptions? = null
     private val jkFilterOptionsMutex = Mutex()
     @Volatile
-    private var latDirectoryFilterOptions: LatanimeParser.DirectoryFilterOptions? = null
-    private val latFilterOptionsMutex = Mutex()
-    private val latanimeEmisionSlugsMutex = Mutex()
+    private var lastHomeHtmlCache: Pair<Long, String>? = null
+    private val discoveredSectionUrls = ConcurrentHashMap<String, String>()
+    private val discoveredGenreUrls = ConcurrentHashMap<String, String>()
+    private val unfilteredDirectoryBaseline = ConcurrentHashMap<String, List<String>>()
     @Volatile
-    private var cachedLatanimeEmisionSlugs: Pair<Long, Set<String>>? = null
+    private var learnedGenreParam: String? = null
+    @Volatile
+    private var learnedGenrePathPrefix: String? = null
     private data class TimedCacheEntry<T>(val value: T, val cachedAtMs: Long)
 
     private val supplementarySectionsCache = ConcurrentHashMap<AnimeProvider, TimedCacheEntry<HomeSupplementarySections>>()
@@ -282,8 +284,8 @@ class JkAnimeRepository(context: Context? = null) {
             for ((subSlug, rawDub) in prefs.all) {
                 val dubSlug = rawDub as? String ?: continue
                 if (subSlug.isNotBlank() && dubSlug.isNotBlank()) {
-                    pairedCounterpartSlugCache["${AnimeProvider.JKANIME.id}:$subSlug"] = dubSlug
-                    pairedCounterpartSlugCache["${AnimeProvider.LATANIME.id}:$dubSlug"] = subSlug
+                    pairedCounterpartSlugCache["${AnimeProvider.ANIMEGRATIS.id}:$subSlug"] = dubSlug
+                    pairedCounterpartSlugCache["${AnimeProvider.ANIMEGRATIS.id}:$dubSlug"] = subSlug
                 }
             }
         }
@@ -293,8 +295,10 @@ class JkAnimeRepository(context: Context? = null) {
         val cleanSub = subSlug.trim()
         val cleanDub = dubSlug.trim()
         if (cleanSub.isBlank() || cleanDub.isBlank()) return
-        val prev = pairedCounterpartSlugCache.put("${AnimeProvider.JKANIME.id}:$cleanSub", cleanDub)
-        pairedCounterpartSlugCache["${AnimeProvider.LATANIME.id}:$cleanDub"] = cleanSub
+        val prev = pairedCounterpartSlugCache.put("${AnimeProvider.ANIMEGRATIS.id}:$cleanSub", cleanDub)
+        if (cleanDub != cleanSub) {
+            pairedCounterpartSlugCache["${AnimeProvider.ANIMEGRATIS.id}:$cleanDub"] = cleanSub
+        }
         if (prev != cleanDub) {
             runCatching {
                 val prefs = pairedPrefs ?: return@runCatching
@@ -346,12 +350,8 @@ class JkAnimeRepository(context: Context? = null) {
     fun getCachedHomeSupplementarySections(provider: AnimeProvider): HomeSupplementarySections? =
         supplementarySectionsCache[provider]?.value
 
-    fun getCachedUnifiedHomeSupplementarySections(): HomeSupplementarySections? {
-        val jk = supplementarySectionsCache[AnimeProvider.JKANIME]?.value
-        val lat = supplementarySectionsCache[AnimeProvider.LATANIME]?.value
-        if (jk == null && lat == null) return null
-        return mergeSupplementarySections(jk, lat)
-    }
+    fun getCachedUnifiedHomeSupplementarySections(): HomeSupplementarySections? =
+        supplementarySectionsCache[AnimeProvider.ANIMEGRATIS]?.value
 
     fun trimMemoryCaches() {
         coverCache.clear()
@@ -360,7 +360,8 @@ class JkAnimeRepository(context: Context? = null) {
         relationsCache.clear()
         newsCache.clear()
         newsDetailCache.clear()
-        latanimeEpisodeUrlCache.clear()
+        episodeUrlCache.clear()
+        lastHomeHtmlCache = null
         httpClient.clearUnlockedHtmlCache()
     }
 
@@ -576,6 +577,10 @@ class JkAnimeRepository(context: Context? = null) {
         offlineDownloadManager?.setWifiOnly(enabled)
     }
 
+    suspend fun setPreferredAudio(audio: String) {
+        preferencesStore?.setPreferredAudio(audio)
+    }
+
     suspend fun togglePremiereFollow(providerId: String, slug: String): Boolean {
         val key = CustomAnimeCollection.buildAnimeKey(providerId, slug)
         val enabled = preferencesStore?.toggleFollowedPremiereAnime(key) ?: false
@@ -607,10 +612,7 @@ class JkAnimeRepository(context: Context? = null) {
         val allNeededKeys = followedKeys + trackedFavKeys
         if (allNeededKeys.isEmpty()) return
 
-        val neededProviders = buildSet {
-            if (allNeededKeys.any { it.startsWith("${AnimeProvider.JKANIME.id}:") }) add(AnimeProvider.JKANIME)
-            if (allNeededKeys.any { it.startsWith("${AnimeProvider.LATANIME.id}:") }) add(AnimeProvider.LATANIME)
-        }
+        val neededProviders = setOf(AnimeProvider.ANIMEGRATIS)
 
         if (fetchIfMissing) {
             for (prov in neededProviders) {
@@ -1002,10 +1004,7 @@ class JkAnimeRepository(context: Context? = null) {
             }
         }
         return runCatching {
-            when (provider) {
-                AnimeProvider.LATANIME -> getLatanimeHomeFeed()
-                AnimeProvider.JKANIME -> getJkAnimeHomeFeed()
-            }
+            getJkAnimeHomeFeed()
         }.onSuccess { feed ->
             homeFeedCache[provider] = TimedCacheEntry(feed, System.currentTimeMillis())
             appContext?.let { ctx ->
@@ -1017,20 +1016,21 @@ class JkAnimeRepository(context: Context? = null) {
     }
 
     private suspend fun getJkAnimeHomeFeed(): HomeFeed {
-        val base = httpClient.baseUrl
-        val html = httpClient.fetchHtml("$base/")
+        val base = AnimeProvider.ANIMEGRATIS.baseUrl
+        var html = httpClient.fetchHtml("$base/", referer = "$base/")
         var feed = JkAnimeParser.parseHome(html)
         cacheKnownCovers(feed)
 
-        // If airing or recentAdded didn't render in static HTML, hydrate Home via WebView
-        if (feed.airing.isEmpty() || feed.recentAdded.isEmpty()) {
+        // If static HTML was empty or incomplete, hydrate via headless WebView
+        if (feed.latestEpisodes.isEmpty() && feed.airing.isEmpty() && feed.recentAdded.isEmpty()) {
             val rendered = runCatching {
                 httpClient.fetchRenderedHtml("$base/", referer = "$base/") { candidate ->
                     val parsed = JkAnimeParser.parseHome(candidate)
-                    parsed.airing.isNotEmpty() || parsed.recentAdded.isNotEmpty()
+                    parsed.latestEpisodes.isNotEmpty() || parsed.airing.isNotEmpty() || parsed.recentAdded.isNotEmpty()
                 }
             }.getOrNull()
             if (!rendered.isNullOrBlank()) {
+                html = rendered
                 val renderedFeed = JkAnimeParser.parseHome(rendered)
                 cacheKnownCovers(renderedFeed)
                 feed = feed.copy(
@@ -1041,185 +1041,28 @@ class JkAnimeRepository(context: Context? = null) {
                 )
             }
         }
-
-        val airingSlugs = feed.airing.map { it.slug }.toSet()
-        val recentSlugs = feed.recentAdded.map { it.slug }.toSet()
-        val overlapsHeavily = airingSlugs.isNotEmpty() && recentSlugs.isNotEmpty() &&
-            airingSlugs.intersect(recentSlugs).size >= (airingSlugs.size / 2).coerceAtLeast(1)
-
-        if (feed.airing.isEmpty() || overlapsHeavily) {
-            var emisionItems = browseDirectory(DirectoryFilter(status = "emision", provider = AnimeProvider.JKANIME))
-                .getOrNull()?.items.orEmpty()
-
-            // Secondary fallback for airing: schedule (/horario/) items
-            if (emisionItems.isEmpty()) {
-                emisionItems = runCatching {
-                    val schedHtml = httpClient.fetchHtml("$base/horario/", referer = "$base/")
-                    JkAnimeParser.parseSchedule(schedHtml).days.flatMap { day ->
-                        day.items.map { item ->
-                            com.example.model.AnimeSummary(
-                                slug = item.slug,
-                                title = item.title,
-                                url = item.url,
-                                coverUrl = item.coverUrl,
-                                type = "En emisión",
-                                status = "En emisión",
-                                episodeBadge = item.releaseTime,
-                                provider = AnimeProvider.JKANIME
-                            )
-                        }
-                    }.distinctBy { it.slug }
-                }.getOrNull().orEmpty()
-            }
-
-            if (emisionItems.isNotEmpty()) {
-                val newAiring = emisionItems.take(18)
-                val newAiringSlugs = newAiring.map { it.slug }.toSet()
-                val distinctRecent = feed.recentAdded.filter { it.slug !in newAiringSlugs }
-                feed = feed.copy(
-                    airing = newAiring,
-                    recentAdded = if (distinctRecent.isNotEmpty()) distinctRecent else feed.recentAdded
-                )
-            }
-        }
-
-        // Last-resort airing derivation from today's latest episodes (currently releasing episodes = airing)
-        if (feed.airing.isEmpty() && feed.latestEpisodes.isNotEmpty()) {
-            val fromEpisodes = feed.latestEpisodes
-                .distinctBy { it.animeSlug }
-                .take(16)
-                .map { ep ->
-                    com.example.model.AnimeSummary(
-                        slug = ep.animeSlug,
-                        title = ep.animeTitle,
-                        url = "$base/${ep.animeSlug}/",
-                        coverUrl = ep.coverUrl,
-                        type = "En emisión",
-                        status = "En emisión",
-                        episodeBadge = ep.episodeLabel,
-                        provider = AnimeProvider.JKANIME
-                    )
-                }
-            feed = feed.copy(airing = fromEpisodes)
-        }
-
-        var directoryItemsCache: List<com.example.model.AnimeSummary>? = null
-        suspend fun loadDirItems(): List<com.example.model.AnimeSummary> {
-            return directoryItemsCache ?: (browseDirectory(DirectoryFilter(provider = AnimeProvider.JKANIME))
-                .getOrNull()?.items.orEmpty().also { dir ->
-                    directoryItemsCache = dir
-                    dir.forEach { if (it.coverUrl.isNotBlank()) coverCache["${AnimeProvider.JKANIME.id}:${it.slug}"] = it.coverUrl }
-                })
-        }
-
-        if (feed.recentAdded.isEmpty()) {
-            val currentAiringSlugs = feed.airing.map { it.slug }.toSet()
-            val newestUrls = listOf(
-                "$base/estrenos/",
-                "$base/directorio/?orden=fecha",
-                "$base/directorio/?orden=recientes",
-                "$base/directorio/?estado=estreno"
-            )
-            var newestItems = emptyList<com.example.model.AnimeSummary>()
-            for (url in newestUrls) {
-                val respHtml = runCatching { httpClient.fetchHtml(url, referer = "$base/") }.getOrNull()
-                    ?: continue
-                val parsed = JkAnimeParser.parseDirectoryOrSearch(respHtml, 1).items
-                if (parsed.isNotEmpty()) {
-                    newestItems = parsed
-                    break
-                }
-            }
-            if (newestItems.isEmpty() && feed.latestEpisodes.isNotEmpty()) {
-                newestItems = feed.latestEpisodes
-                    .distinctBy { it.animeSlug }
-                    .map { ep ->
-                        com.example.model.AnimeSummary(
-                            slug = ep.animeSlug,
-                            title = ep.animeTitle,
-                            url = "$base/${ep.animeSlug}/",
-                            coverUrl = ep.coverUrl,
-                            type = ep.typeLabel.ifBlank { "Reciente" },
-                            episodeBadge = ep.episodeLabel,
-                            provider = AnimeProvider.JKANIME
-                        )
-                    }
-            }
-            if (newestItems.isEmpty()) {
-                newestItems = loadDirItems()
-            }
-            newestItems.forEach {
-                if (it.coverUrl.isNotBlank()) coverCache["${AnimeProvider.JKANIME.id}:${it.slug}"] = it.coverUrl
-            }
-            val distinctRecent = newestItems.filter { it.slug !in currentAiringSlugs }.take(24)
-            val chosenRecent = distinctRecent.ifEmpty { newestItems.take(24) }
-            if (chosenRecent.isNotEmpty()) {
-                feed = feed.copy(recentAdded = chosenRecent)
-            }
-        }
-
-        // Enrich any missing covers in recentAdded / airing / latestEpisodes from directory & detail pages
-        val hasMissingCovers = feed.recentAdded.any { it.coverUrl.isBlank() } ||
-            feed.airing.any { it.coverUrl.isBlank() } ||
-            feed.latestEpisodes.any { it.coverUrl.isBlank() }
-
-        if (hasMissingCovers) {
-            loadDirItems()
-            feed = applyCachedCovers(feed)
-
-            val stillMissingSlugs = (feed.recentAdded + feed.airing)
-                .filter { it.coverUrl.isBlank() }
-                .map { it.slug }
-                .distinct()
-                .take(12)
-
-            if (stillMissingSlugs.isNotEmpty()) {
-                withTimeoutOrNull(4_500L) {
-                    coroutineScope {
-                        stillMissingSlugs.map { slug ->
-                            async {
-                                val cover = runCatching { fetchJkCoverFromDetail(slug) }.getOrNull().orEmpty()
-                                if (cover.isNotBlank()) {
-                                    coverCache["${AnimeProvider.JKANIME.id}:$slug"] = cover
-                                }
-                            }
-                        }.awaitAll()
-                    }
-                }
-                feed = applyCachedCovers(feed)
-            }
-        }
-
-        return feed
-    }
-
-    private suspend fun getLatanimeHomeFeed(): HomeFeed {
-        val base = AnimeProvider.LATANIME.baseUrl
-        val html = httpClient.fetchHtml("$base/", referer = "$base/")
-        var feed = LatanimeParser.parseHome(html)
-        cacheKnownCovers(feed)
+        lastHomeHtmlCache = System.currentTimeMillis() to html
+        JkAnimeParser.discoverNavSectionUrls(html).forEach { (k, v) -> discoveredSectionUrls[k] = v }
+        harvestGenreLinks(html)
 
         if (feed.airing.isEmpty()) {
-            val airingPage = browseDirectory(DirectoryFilter(status = "emision", provider = AnimeProvider.LATANIME))
+            val emisionItems = browseDirectory(DirectoryFilter(status = "emision", provider = AnimeProvider.ANIMEGRATIS))
                 .getOrNull()?.items.orEmpty()
-            if (airingPage.isNotEmpty()) {
-                val airingSlugs = airingPage.map { it.slug }.toSet()
-                val distinctRecent = feed.recentAdded.filter { it.slug !in airingSlugs }
-                feed = feed.copy(
-                    airing = airingPage.take(18),
-                    recentAdded = if (distinctRecent.isNotEmpty()) distinctRecent else feed.recentAdded
-                )
+            if (emisionItems.isNotEmpty()) {
+                feed = feed.copy(airing = emisionItems.take(18))
             }
         }
 
         if (feed.recentAdded.isEmpty()) {
-            val dirPage = browseDirectory(DirectoryFilter(provider = AnimeProvider.LATANIME))
+            val dirItems = browseDirectory(DirectoryFilter(provider = AnimeProvider.ANIMEGRATIS))
                 .getOrNull()?.items.orEmpty()
             val airingSlugs = feed.airing.map { it.slug }.toSet()
-            val distinctRecent = dirPage.filter { it.slug !in airingSlugs }.take(24)
-            if (distinctRecent.isNotEmpty()) {
-                feed = feed.copy(recentAdded = distinctRecent)
-            }
+            val distinctRecent = dirItems.filter { it.slug !in airingSlugs }.take(24)
+            feed = feed.copy(recentAdded = distinctRecent.ifEmpty { dirItems.take(24) })
+        }
+
+        if (feed.featured.isEmpty()) {
+            feed = feed.copy(featured = (feed.airing + feed.recentAdded).distinctBy { it.slug }.take(8))
         }
 
         cacheKnownCovers(feed)
@@ -1247,48 +1090,41 @@ class JkAnimeRepository(context: Context? = null) {
             else -> "domingo"
         }
 
-        // Pre-warm directory metadata once before launching parallel section fetches
-        when (provider) {
-            AnimeProvider.JKANIME -> withTimeoutOrNull(8_000L) { ensureJkDirectoryFilterOptions() }
-            AnimeProvider.LATANIME -> withTimeoutOrNull(8_000L) {
-                ensureLatDirectoryFilterOptions()
-                getLatanimeEmisionSlugs()
-            }
-        }
+        val cachedHomeHtml = lastHomeHtmlCache
+            ?.takeIf { System.currentTimeMillis() - it.first < 300_000L }
+            ?.second.orEmpty()
+        val homeMovies = if (cachedHomeHtml.isNotBlank()) JkAnimeParser.parseHomeMovies(cachedHomeHtml) else emptyList()
+        val homeCompleted = if (cachedHomeHtml.isNotBlank()) JkAnimeParser.parseHomeCompleted(cachedHomeHtml) else emptyList()
 
         val fresh = coroutineScope {
             val scheduleDeferred = async {
                 withTimeoutOrNull(16_000L) {
-                    runCatching { getSchedule(provider).getOrNull() }.getOrNull()
+                    runCatching { getSchedule(AnimeProvider.ANIMEGRATIS).getOrNull() }.getOrNull()
                 }
             }
-            val moviesDeferred = async {
-                withTimeoutOrNull(28_000L) {
+            val moviesDeferred = if (homeMovies.size >= 6) null else async {
+                withTimeoutOrNull(35_000L) {
                     runCatching {
-                        browseDirectory(DirectoryFilter(type = "peliculas", provider = provider))
+                        browseDirectory(DirectoryFilter(type = "peliculas", provider = AnimeProvider.ANIMEGRATIS))
                             .getOrNull()?.items.orEmpty()
                     }.getOrNull().orEmpty()
                 }.orEmpty()
             }
             val ovasDeferred = async {
-                withTimeoutOrNull(28_000L) {
+                withTimeoutOrNull(24_000L) {
                     runCatching {
-                        browseDirectory(DirectoryFilter(type = "ovas", provider = provider))
+                        browseDirectory(DirectoryFilter(type = "ovas", provider = AnimeProvider.ANIMEGRATIS))
                             .getOrNull()?.items.orEmpty()
                     }.getOrNull().orEmpty()
                 }.orEmpty()
             }
-            val completedDeferred = if (provider == AnimeProvider.JKANIME) {
-                null
-            } else {
-                async {
-                    withTimeoutOrNull(28_000L) {
-                        runCatching {
-                            browseDirectory(DirectoryFilter(status = "finalizado", provider = provider))
-                                .getOrNull()?.items.orEmpty()
-                        }.getOrNull().orEmpty()
-                    }.orEmpty()
-                }
+            val completedDeferred = if (homeCompleted.size >= 4) null else async {
+                withTimeoutOrNull(24_000L) {
+                    runCatching {
+                        browseDirectory(DirectoryFilter(status = "finalizado", provider = AnimeProvider.ANIMEGRATIS))
+                            .getOrNull()?.items.orEmpty()
+                    }.getOrNull().orEmpty()
+                }.orEmpty()
             }
 
             val schedule = scheduleDeferred.await()
@@ -1296,25 +1132,42 @@ class JkAnimeRepository(context: Context? = null) {
                 ?.takeIf { it.items.isNotEmpty() }
                 ?: schedule?.days?.firstOrNull { it.items.isNotEmpty() }
 
-            val movies = moviesDeferred.await().distinctBy { it.slug }.take(18)
-            val ovasRaw = ovasDeferred.await().distinctBy { it.slug }.take(18)
-            val completedRaw = completedDeferred?.await().orEmpty().distinctBy { it.slug }.take(18)
-
-            // Guard against accidental identical catalog fallback across sections
-            val movieSlugs = movies.map { it.slug }
-            val ovas = if (ovasRaw.map { it.slug } == movieSlugs && movieSlugs.isNotEmpty()) {
-                emptyList()
-            } else {
-                ovasRaw
+            val activeAiringSlugs = buildSet {
+                schedule?.days?.forEach { day ->
+                    day.items.forEach { add(it.slug.lowercase()) }
+                }
+                if (cachedHomeHtml.isNotBlank()) {
+                    runCatching { JkAnimeParser.parseHome(cachedHomeHtml) }.getOrNull()?.let { feed ->
+                        feed.airing.forEach { add(it.slug.lowercase()) }
+                    }
+                }
             }
+
+            val dirMovies = moviesDeferred?.await().orEmpty()
+            val movies = (homeMovies + dirMovies)
+                .filterNot { JkAnimeParser.isSectionPlaceholderItem(it.title, it.slug) }
+                .distinctBy { it.slug }
+                .map { if (it.type.isBlank()) it.copy(type = "Película") else it }
+                .take(18)
+            val ovasRaw = ovasDeferred.await()
+                .filterNot { JkAnimeParser.isSectionPlaceholderItem(it.title, it.slug) }
+                .distinctBy { it.slug }
+                .take(18)
+            val completedRaw = (homeCompleted + completedDeferred?.await().orEmpty())
+                .filterNot { item ->
+                    JkAnimeParser.isSectionPlaceholderItem(item.title, item.slug) ||
+                        JkAnimeParser.isUpcomingOrAiring(item) ||
+                        (item.slug.lowercase() in activeAiringSlugs && !JkAnimeParser.isExplicitlyCompleted(item))
+                }
+                .distinctBy { it.slug }
+                .take(18)
+
+            val movieSlugs = movies.map { it.slug }
+            val ovas = if (ovasRaw.map { it.slug } == movieSlugs && movieSlugs.isNotEmpty()) emptyList() else ovasRaw
             val ovaSlugs = ovas.map { it.slug }
             val completedDuplicatesOther = (completedRaw.map { it.slug } == movieSlugs && movieSlugs.isNotEmpty()) ||
                 (completedRaw.map { it.slug } == ovaSlugs && ovaSlugs.isNotEmpty())
-            val completed = if (provider == AnimeProvider.JKANIME || completedDuplicatesOther) {
-                emptyList()
-            } else {
-                completedRaw
-            }
+            val completed = if (completedDuplicatesOther) emptyList() else completedRaw
 
             HomeSupplementarySections(
                 todayDayLabel = todayDay?.dayLabel.orEmpty(),
@@ -1322,36 +1175,34 @@ class JkAnimeRepository(context: Context? = null) {
                 movies = movies,
                 ovas = ovas,
                 completed = completed,
-                provider = provider
+                provider = AnimeProvider.ANIMEGRATIS
             )
         }
 
-        val previous = supplementarySectionsCache[provider]?.value
+        val previous = supplementarySectionsCache[AnimeProvider.ANIMEGRATIS]?.value
         val merged = HomeSupplementarySections(
             todayDayLabel = fresh.todayDayLabel.ifBlank { previous?.todayDayLabel.orEmpty() },
             todaySchedule = fresh.todaySchedule.ifEmpty { previous?.todaySchedule.orEmpty() },
             movies = fresh.movies.ifEmpty { previous?.movies.orEmpty() },
             ovas = fresh.ovas.ifEmpty { previous?.ovas.orEmpty() },
             completed = fresh.completed.ifEmpty { previous?.completed.orEmpty() },
-            provider = provider
+            provider = AnimeProvider.ANIMEGRATIS
         )
         if (merged.todaySchedule.isNotEmpty() || merged.movies.isNotEmpty() ||
             merged.ovas.isNotEmpty() || merged.completed.isNotEmpty()
         ) {
-            supplementarySectionsCache[provider] = TimedCacheEntry(merged, System.currentTimeMillis())
+            supplementarySectionsCache[AnimeProvider.ANIMEGRATIS] = TimedCacheEntry(merged, System.currentTimeMillis())
         }
         return merged
     }
 
     private suspend fun fetchJkCoverFromDetail(slug: String): String {
-        val detailUrl = "${httpClient.baseUrl}/$slug/"
-        val html = httpClient.fetchHtml(detailUrl, referer = "${httpClient.baseUrl}/")
-        val doc = Jsoup.parse(html, httpClient.baseUrl)
-        return doc.selectFirst("div.anime__details__pic, div.anime_pic")
-            ?.let { JkAnimeParser.extractImageUrl(it) }
-            ?.takeIf { it.isNotBlank() }
-            ?: doc.selectFirst("meta[property=og:image]")?.attr("content")?.let(JkAnimeParser::normalizeUrl)
-                .orEmpty()
+        val base = AnimeProvider.ANIMEGRATIS.baseUrl
+        val detailUrl = JkAnimeParser.animePageUrl(slug)
+        val html = httpClient.fetchHtml(detailUrl, referer = "$base/")
+        val doc = Jsoup.parse(html, base)
+        return JkAnimeParser.extractDetailCoverUrl(doc, slug)
+            .ifBlank { JkAnimeParser.defaultCoverUrl(slug) }
     }
 
     private fun cacheKnownCovers(feed: HomeFeed) {
@@ -1386,14 +1237,11 @@ class JkAnimeRepository(context: Context? = null) {
         )
     }
 
-    suspend fun getSchedule(provider: AnimeProvider = _selectedProvider.value): Result<AnimeSchedule> =
+    suspend fun getSchedule(provider: AnimeProvider = AnimeProvider.ANIMEGRATIS): Result<AnimeSchedule> =
         runCatching {
-            when (provider) {
-                AnimeProvider.LATANIME -> getLatanimeSchedule()
-                AnimeProvider.JKANIME -> getJkAnimeSchedule()
-            }
+            getJkAnimeSchedule()
         }.onSuccess { schedule ->
-            scheduleCache[provider] = TimedCacheEntry(schedule, System.currentTimeMillis())
+            scheduleCache[AnimeProvider.ANIMEGRATIS] = TimedCacheEntry(schedule, System.currentTimeMillis())
             appContext?.let { ctx ->
                 val dayIndex = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK)
                 val todayKey = when (dayIndex) {
@@ -1416,164 +1264,42 @@ class JkAnimeRepository(context: Context? = null) {
             }
         }
 
-    suspend fun getUnifiedSchedule(forceRefresh: Boolean = false): Result<AnimeSchedule> = runCatching {
-        coroutineScope {
-            val jkDeferred = async {
-                val cached = scheduleCache[AnimeProvider.JKANIME]
-                if (!forceRefresh && cached != null && System.currentTimeMillis() - cached.cachedAtMs < 300_000L) {
-                    Result.success(cached.value)
-                } else {
-                    getSchedule(AnimeProvider.JKANIME)
-                }
+    suspend fun getUnifiedSchedule(forceRefresh: Boolean = false): Result<AnimeSchedule> {
+        if (!forceRefresh) {
+            val cached = scheduleCache[AnimeProvider.ANIMEGRATIS]
+            if (cached != null && System.currentTimeMillis() - cached.cachedAtMs < 300_000L) {
+                return Result.success(cached.value)
             }
-            val latDeferred = async {
-                val cached = scheduleCache[AnimeProvider.LATANIME]
-                if (!forceRefresh && cached != null && System.currentTimeMillis() - cached.cachedAtMs < 300_000L) {
-                    Result.success(cached.value)
-                } else {
-                    getSchedule(AnimeProvider.LATANIME)
-                }
-            }
-
-            val jkRes = jkDeferred.await()
-            val latRes = latDeferred.await()
-            val jkSched = jkRes.getOrNull()
-            val latSched = latRes.getOrNull()
-
-            if (jkSched == null && latSched == null) {
-                val jkErr = jkRes.exceptionOrNull()
-                val latErr = latRes.exceptionOrNull()
-                throw (jkErr as? CloudflareBlockedException)
-                    ?: (latErr as? CloudflareBlockedException)
-                    ?: jkErr
-                    ?: latErr
-                    ?: IllegalStateException("No se pudo cargar el calendario")
-            }
-
-            val orderedDayKeys = listOf(
-                "lunes" to "Lunes",
-                "martes" to "Martes",
-                "miercoles" to "Miércoles",
-                "jueves" to "Jueves",
-                "viernes" to "Viernes",
-                "sabado" to "Sábado",
-                "domingo" to "Domingo"
-            )
-            val jkByDay = jkSched?.days?.associateBy { it.dayKey.lowercase() }.orEmpty()
-            val latByDay = latSched?.days?.associateBy { it.dayKey.lowercase() }.orEmpty()
-
-            val mergedDays = orderedDayKeys.map { (key, fallbackLabel) ->
-                val jkDay = jkByDay[key]
-                val latDay = latByDay[key]
-                val dayLabel = jkDay?.dayLabel?.takeIf { it.isNotBlank() }
-                    ?: latDay?.dayLabel?.takeIf { it.isNotBlank() }
-                    ?: fallbackLabel
-                ScheduleDay(
-                    dayKey = key,
-                    dayLabel = dayLabel,
-                    items = mergeScheduleItems(jkDay?.items.orEmpty(), latDay?.items.orEmpty())
-                )
-            }
-
-            AnimeSchedule(
-                provider = AnimeProvider.JKANIME,
-                days = mergedDays
-            )
         }
-    }
-
-    private fun mergeScheduleItems(
-        jkItems: List<ScheduleItem>,
-        latItems: List<ScheduleItem>
-    ): List<ScheduleItem> {
-        val validLat = latItems.filter { item ->
-            val text = "${item.slug} ${item.title} ${item.episodeLabel}".lowercase()
-            !text.contains("castellano") && !text.contains("subtitulado")
-        }
-        data class Entry(
-            var jk: ScheduleItem? = null,
-            var lat: ScheduleItem? = null
-        )
-        val entries = mutableListOf<Entry>()
-        val titleIdx = hashMapOf<String, Entry>()
-        val slugIdx = hashMapOf<String, Entry>()
-
-        fun addItem(item: ScheduleItem) {
-            val tKey = GlobalSearchMatcher.normalizeTitleKey(item.title)
-            val sKey = GlobalSearchMatcher.normalizeSlugKey(item.slug)
-            val matched = (tKey.takeIf { it.isNotBlank() }?.let { titleIdx[it] })
-                ?: (sKey.takeIf { it.isNotBlank() }?.let { slugIdx[it] })
-            if (matched != null) {
-                if (item.provider == AnimeProvider.JKANIME && matched.jk == null) {
-                    matched.jk = item
-                } else if (item.provider == AnimeProvider.LATANIME && matched.lat == null) {
-                    matched.lat = item
-                }
-                if (tKey.isNotBlank()) titleIdx.putIfAbsent(tKey, matched)
-                if (sKey.isNotBlank()) slugIdx.putIfAbsent(sKey, matched)
-                return
-            }
-            val created = Entry(
-                jk = if (item.provider == AnimeProvider.JKANIME) item else null,
-                lat = if (item.provider == AnimeProvider.LATANIME) item else null
-            )
-            entries.add(created)
-            if (tKey.isNotBlank()) titleIdx[tKey] = created
-            if (sKey.isNotBlank()) slugIdx[sKey] = created
-        }
-
-        val maxSize = maxOf(jkItems.size, validLat.size)
-        for (i in 0 until maxSize) {
-            if (i < jkItems.size) addItem(jkItems[i])
-            if (i < validLat.size) addItem(validLat[i])
-        }
-
-        return entries.map { entry ->
-            val jk = entry.jk
-            val lat = entry.lat
-            if (jk != null && lat != null) {
-                registerPairedAnime(subSlug = jk.slug, dubSlug = lat.slug)
-            }
-            val primary = jk ?: lat!!
-            val cachedAlt = getCachedCounterpartSlug(primary.provider, primary.slug)
-            val hasSub = jk != null || (primary.provider == AnimeProvider.LATANIME && !cachedAlt.isNullOrBlank())
-            val hasDub = lat != null || (primary.provider == AnimeProvider.JKANIME && !cachedAlt.isNullOrBlank())
-            primary.copy(
-                title = GlobalSearchMatcher.cleanDisplayTitle(primary.title),
-                coverUrl = jk?.coverUrl?.takeIf { it.isNotBlank() } ?: lat?.coverUrl.orEmpty(),
-                releaseTime = jk?.releaseTime?.takeIf { it.isNotBlank() } ?: lat?.releaseTime.orEmpty(),
-                episodeLabel = jk?.episodeLabel?.takeIf { it.isNotBlank() } ?: lat?.episodeLabel.orEmpty(),
-                hasSub = hasSub,
-                hasDub = hasDub
-            )
-        }
+        return getSchedule(AnimeProvider.ANIMEGRATIS)
     }
 
     private suspend fun getJkAnimeSchedule(): AnimeSchedule {
-        val base = httpClient.baseUrl
-        val url = "$base/horario/"
+        val base = AnimeProvider.ANIMEGRATIS.baseUrl
+        val url = "$base/horario"
         val html = httpClient.fetchHtml(url, referer = "$base/")
         var schedule = JkAnimeParser.parseSchedule(html)
 
         if (schedule.days.all { it.items.isEmpty() }) {
-            val rendered = httpClient.fetchRenderedHtml(url, referer = "$base/") { candidate ->
-                JkAnimeParser.parseSchedule(candidate).days.any { it.items.isNotEmpty() }
-            }
+            val rendered = runCatching {
+                httpClient.fetchRenderedHtml(url, referer = "$base/") { candidate ->
+                    JkAnimeParser.parseSchedule(candidate).days.any { it.items.isNotEmpty() }
+                }
+            }.getOrNull()
             if (!rendered.isNullOrBlank()) {
                 schedule = JkAnimeParser.parseSchedule(rendered)
             }
         }
 
-        // Fallback: if /horario/ still didn't yield sections, populate with airing directory items on today
         if (schedule.days.all { it.items.isEmpty() }) {
-            val airing = browseDirectory(DirectoryFilter(status = "emision", provider = AnimeProvider.JKANIME))
+            val airing = browseDirectory(DirectoryFilter(status = "emision", provider = AnimeProvider.ANIMEGRATIS))
                 .getOrNull()?.items.orEmpty()
             if (airing.isNotEmpty()) {
-                schedule = buildScheduleFallbackFromAiring(AnimeProvider.JKANIME, airing)
+                schedule = buildScheduleFallbackFromAiring(AnimeProvider.ANIMEGRATIS, airing)
             }
         }
 
-        val pid = AnimeProvider.JKANIME.id
+        val pid = AnimeProvider.ANIMEGRATIS.id
         return schedule.copy(
             days = schedule.days.map { day ->
                 day.copy(
@@ -1582,59 +1308,11 @@ class JkAnimeRepository(context: Context? = null) {
                             coverCache["$pid:${item.slug}"] = item.coverUrl
                             item
                         } else {
-                            item.copy(coverUrl = coverCache["$pid:${item.slug}"].orEmpty())
-                        }
-                    }
-                )
-            }
-        )
-    }
-
-    private suspend fun getLatanimeSchedule(): AnimeSchedule {
-        val base = AnimeProvider.LATANIME.baseUrl
-        val candidates = listOf("$base/calendario", "$base/horario")
-        var schedule: AnimeSchedule? = null
-
-        for (candidate in candidates) {
-            val html = runCatching { httpClient.fetchHtml(candidate, referer = "$base/") }.getOrNull()
-                ?: continue
-            var parsed = LatanimeParser.parseSchedule(html)
-            if (parsed.days.all { it.items.isEmpty() }) {
-                val rendered = runCatching {
-                    httpClient.fetchRenderedHtml(candidate, referer = "$base/") { body ->
-                        LatanimeParser.parseSchedule(body).days.any { it.items.isNotEmpty() }
-                    }
-                }.getOrNull()
-                if (!rendered.isNullOrBlank()) {
-                    parsed = LatanimeParser.parseSchedule(rendered)
-                }
-            }
-            if (parsed.days.any { it.items.isNotEmpty() }) {
-                schedule = parsed
-                break
-            }
-        }
-
-        if (schedule == null || schedule.days.all { it.items.isEmpty() }) {
-            val emision = browseDirectory(DirectoryFilter(status = "emision", provider = AnimeProvider.LATANIME))
-                .getOrNull()?.items.orEmpty()
-            schedule = if (emision.isNotEmpty()) {
-                buildScheduleFallbackFromAiring(AnimeProvider.LATANIME, emision)
-            } else {
-                LatanimeParser.parseSchedule("")
-            }
-        }
-
-        val pid = AnimeProvider.LATANIME.id
-        return schedule.copy(
-            days = schedule.days.map { day ->
-                day.copy(
-                    items = day.items.map { item ->
-                        if (item.coverUrl.isNotBlank()) {
-                            coverCache["$pid:${item.slug}"] = item.coverUrl
-                            item
-                        } else {
-                            item.copy(coverUrl = coverCache["$pid:${item.slug}"].orEmpty())
+                            item.copy(
+                                coverUrl = coverCache["$pid:${item.slug}"]
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: JkAnimeParser.defaultCoverUrl(item.slug)
+                            )
                         }
                     }
                 )
@@ -1678,16 +1356,7 @@ class JkAnimeRepository(context: Context? = null) {
     }
 
     suspend fun browseDirectory(filter: DirectoryFilter): Result<DirectoryPage> = runCatching {
-        when (filter.provider) {
-            AnimeProvider.LATANIME -> browseLatanimeDirectory(filter)
-            AnimeProvider.JKANIME -> browseJkAnimeDirectory(
-                if (filter.genre.isNotBlank() || filter.query.isNotBlank()) {
-                    filter.copy(status = "", type = "")
-                } else {
-                    filter
-                }
-            )
-        }
+        browseJkAnimeDirectory(filter.copy(provider = AnimeProvider.ANIMEGRATIS))
     }
 
     suspend fun searchGlobal(
@@ -1706,70 +1375,21 @@ class JkAnimeRepository(context: Context? = null) {
                 latHasNextPage = false
             )
         }
-
-        coroutineScope {
-            val jkDeferred = if (fetchJk) {
-                async {
-                    browseDirectory(
-                        DirectoryFilter(
-                            query = cleanQuery,
-                            page = page,
-                            provider = AnimeProvider.JKANIME
-                        )
-                    )
-                }
-            } else null
-
-            val latDeferred = if (fetchLat) {
-                async {
-                    browseDirectory(
-                        DirectoryFilter(
-                            query = cleanQuery,
-                            page = page,
-                            provider = AnimeProvider.LATANIME
-                        )
-                    )
-                }
-            } else null
-
-            val jkRes = jkDeferred?.await()
-            val latRes = latDeferred?.await()
-
-            val jkOk = jkRes?.isSuccess == true
-            val latOk = latRes?.isSuccess == true
-            if (!jkOk && !latOk) {
-                val jkErr = jkRes?.exceptionOrNull()
-                val latErr = latRes?.exceptionOrNull()
-                throw (jkErr as? CloudflareBlockedException)
-                    ?: (latErr as? CloudflareBlockedException)
-                    ?: jkErr
-                    ?: latErr
-                    ?: IllegalStateException("No se pudo realizar la búsqueda global")
-            }
-
-            val jkPage = jkRes?.getOrNull()
-            val latPage = latRes?.getOrNull()
-            val jkRaw = jkPage?.items.orEmpty()
-            val latRaw = latPage?.items.orEmpty()
-            val merged = GlobalSearchMatcher.mergeResults(
-                query = cleanQuery,
-                jkItems = jkRaw,
-                latItems = latRaw
-            )
-            registerPairsFromGlobalItems(merged)
-            val jkNext = jkPage?.hasNextPage == true
-            val latNext = latPage?.hasNextPage == true
-
-            GlobalSearchPage(
-                items = merged,
-                currentPage = page,
-                hasNextPage = jkNext || latNext,
-                jkHasNextPage = jkNext,
-                latHasNextPage = latNext,
-                jkRawItems = jkRaw,
-                latRawItems = latRaw
-            )
+        val audioMode = when {
+            fetchLat && !fetchJk -> "dub"
+            fetchJk && !fetchLat -> "sub"
+            else -> "all"
         }
+        browseGlobal(
+            filter = DirectoryFilter(
+                query = cleanQuery,
+                audio = audioMode,
+                page = page,
+                provider = AnimeProvider.ANIMEGRATIS
+            ),
+            fetchJk = fetchJk,
+            fetchLat = fetchLat
+        ).getOrThrow()
     }
 
     suspend fun browseGlobal(
@@ -1777,257 +1397,133 @@ class JkAnimeRepository(context: Context? = null) {
         fetchJk: Boolean = true,
         fetchLat: Boolean = true
     ): Result<GlobalSearchPage> = runCatching {
-        coroutineScope {
-            val jkDeferred = if (fetchJk) {
-                async {
-                    browseDirectory(filter.copy(provider = AnimeProvider.JKANIME))
-                }
-            } else null
+        val audioMode = when {
+            filter.audio == "dub" || (fetchLat && !fetchJk) -> "dub"
+            filter.audio == "sub" || (fetchJk && !fetchLat) -> "sub"
+            else -> "all"
+        }
 
-            val latDeferred = if (fetchLat) {
-                async {
-                    browseDirectory(filter.copy(provider = AnimeProvider.LATANIME))
-                }
-            } else null
-
-            val jkRes = jkDeferred?.await()
-            val latRes = latDeferred?.await()
-
-            val jkOk = jkRes?.isSuccess == true
-            val latOk = latRes?.isSuccess == true
-            if (!jkOk && !latOk) {
-                val jkErr = jkRes?.exceptionOrNull()
-                val latErr = latRes?.exceptionOrNull()
-                throw (jkErr as? CloudflareBlockedException)
-                    ?: (latErr as? CloudflareBlockedException)
-                    ?: jkErr
-                    ?: latErr
-                    ?: IllegalStateException("No se pudo cargar el catálogo")
+        if (audioMode == "dub") {
+            val dubPage = browseDirectory(filter.copy(audio = "dub", provider = AnimeProvider.ANIMEGRATIS)).getOrThrow()
+            val items = dubPage.items.map { summary ->
+                val cachedAudio = detailAudioCache[summary.slug]
+                val dubSummary = summary.copy(
+                    hasSub = cachedAudio?.first ?: summary.hasSub,
+                    hasDub = true
+                )
+                com.example.model.GlobalSearchItem(
+                    id = "ag_${summary.slug}",
+                    title = GlobalSearchMatcher.cleanDisplayTitle(summary.title),
+                    coverUrl = summary.coverUrl,
+                    type = summary.type,
+                    status = summary.status,
+                    episodeBadge = summary.episodeBadge,
+                    jkAnime = if (dubSummary.hasSub) dubSummary else null,
+                    latAnime = dubSummary
+                )
             }
-
-            val jkPage = jkRes?.getOrNull()
-            val latPage = latRes?.getOrNull()
-            val jkRaw = jkPage?.items.orEmpty()
-            val latRaw = latPage?.items.orEmpty()
-            val merged = GlobalSearchMatcher.mergeResults(
-                query = filter.query.trim(),
-                jkItems = jkRaw,
-                latItems = latRaw
-            )
-            registerPairsFromGlobalItems(merged)
-            val jkNext = jkPage?.hasNextPage == true
-            val latNext = latPage?.hasNextPage == true
-
-            GlobalSearchPage(
-                items = merged,
+            return@runCatching GlobalSearchPage(
+                items = items,
                 currentPage = filter.page,
-                hasNextPage = jkNext || latNext,
-                jkHasNextPage = jkNext,
-                latHasNextPage = latNext,
-                jkRawItems = jkRaw,
-                latRawItems = latRaw
+                hasNextPage = dubPage.hasNextPage,
+                jkHasNextPage = false,
+                latHasNextPage = dubPage.hasNextPage,
+                jkRawItems = emptyList(),
+                latRawItems = dubPage.items
             )
         }
-    }
 
-    suspend fun getUnifiedHomeFeed(forceRefresh: Boolean = false): Result<HomeFeed> = runCatching {
-        coroutineScope {
-            val jkDeferred = async { getHomeFeed(AnimeProvider.JKANIME, forceRefresh = forceRefresh) }
-            val latDeferred = async { getHomeFeed(AnimeProvider.LATANIME, forceRefresh = forceRefresh) }
-
-            val jkRes = jkDeferred.await()
-            val latRes = latDeferred.await()
-
-            val jkFeed = jkRes.getOrNull()
-            val latFeed = latRes.getOrNull()
-
-            if (jkFeed == null && latFeed == null) {
-                val jkErr = jkRes.exceptionOrNull()
-                val latErr = latRes.exceptionOrNull()
-                throw (jkErr as? CloudflareBlockedException)
-                    ?: (latErr as? CloudflareBlockedException)
-                    ?: jkErr
-                    ?: latErr
-                    ?: IllegalStateException("Error de conexión al cargar inicio")
+        if (audioMode == "sub") {
+            val subPage = browseDirectory(filter.copy(audio = "sub", provider = AnimeProvider.ANIMEGRATIS)).getOrThrow()
+            val items = subPage.items.map { summary ->
+                com.example.model.GlobalSearchItem(
+                    id = "ag_${summary.slug}",
+                    title = GlobalSearchMatcher.cleanDisplayTitle(summary.title),
+                    coverUrl = summary.coverUrl,
+                    type = summary.type,
+                    status = summary.status,
+                    episodeBadge = summary.episodeBadge,
+                    jkAnime = summary.copy(hasSub = true),
+                    latAnime = if (summary.hasDub) summary else null
+                )
             }
-
-            // Build cross-section lookup from both feeds so an anime featured on one and airing on another gets both badges
-            val allJk = (jkFeed?.featured.orEmpty() + jkFeed?.airing.orEmpty() + jkFeed?.recentAdded.orEmpty())
-            val allLat = (latFeed?.featured.orEmpty() + latFeed?.airing.orEmpty() + latFeed?.recentAdded.orEmpty())
-            val globalPairs = GlobalSearchMatcher.mergeSummaries(allJk, allLat)
-            registerPairsFromSummaries(globalPairs)
-
-            fun enrichWithKnownPairs(list: List<AnimeSummary>): List<AnimeSummary> {
-                return list.map { item ->
-                    val cachedAlt = getCachedCounterpartSlug(item.provider, item.slug)
-                    when {
-                        item.hasBothAudio -> item
-                        item.provider == AnimeProvider.JKANIME && !cachedAlt.isNullOrBlank() ->
-                            item.copy(hasSub = true, hasDub = true, pairedSubSlug = item.slug, pairedDubSlug = cachedAlt)
-                        item.provider == AnimeProvider.LATANIME && !cachedAlt.isNullOrBlank() ->
-                            item.copy(hasSub = true, hasDub = true, pairedSubSlug = cachedAlt, pairedDubSlug = item.slug)
-                        else -> item
-                    }
-                }
-            }
-
-            val mergedFeatured = enrichWithKnownPairs(
-                GlobalSearchMatcher.mergeSummaries(jkFeed?.featured.orEmpty(), latFeed?.featured.orEmpty())
-            )
-            val mergedAiring = enrichWithKnownPairs(
-                GlobalSearchMatcher.mergeSummaries(jkFeed?.airing.orEmpty(), latFeed?.airing.orEmpty())
-            )
-            val mergedRecent = enrichWithKnownPairs(
-                GlobalSearchMatcher.mergeSummaries(jkFeed?.recentAdded.orEmpty(), latFeed?.recentAdded.orEmpty())
-            )
-
-            // Interleave latest episodes from both providers (each episode represents its own sub/dub release)
-            val jkEps = jkFeed?.latestEpisodes.orEmpty()
-            val latEps = latFeed?.latestEpisodes.orEmpty().filter { ep ->
-                val text = "${ep.animeSlug} ${ep.animeTitle} ${ep.typeLabel}".lowercase()
-                !text.contains("castellano") && !text.contains("subtitulado")
-            }
-            val interleavedEpisodes = mutableListOf<com.example.model.LatestEpisode>()
-            val seenEpKeys = hashSetOf<String>()
-            val maxEps = maxOf(jkEps.size, latEps.size)
-            for (i in 0 until maxEps) {
-                if (i < jkEps.size) {
-                    val e = jkEps[i]
-                    if (seenEpKeys.add("${e.provider.id}:${e.animeSlug}:${e.episodeNumber}")) {
-                        interleavedEpisodes.add(
-                            e.copy(animeTitle = GlobalSearchMatcher.cleanDisplayTitle(e.animeTitle))
-                        )
-                    }
-                }
-                if (i < latEps.size) {
-                    val e = latEps[i]
-                    if (seenEpKeys.add("${e.provider.id}:${e.animeSlug}:${e.episodeNumber}")) {
-                        interleavedEpisodes.add(
-                            e.copy(animeTitle = GlobalSearchMatcher.cleanDisplayTitle(e.animeTitle))
-                        )
-                    }
-                }
-            }
-
-            HomeFeed(
-                featured = mergedFeatured,
-                latestEpisodes = interleavedEpisodes,
-                airing = mergedAiring,
-                recentAdded = mergedRecent,
-                provider = AnimeProvider.JKANIME
+            return@runCatching GlobalSearchPage(
+                items = items,
+                currentPage = filter.page,
+                hasNextPage = subPage.hasNextPage,
+                jkHasNextPage = subPage.hasNextPage,
+                latHasNextPage = false,
+                jkRawItems = subPage.items,
+                latRawItems = emptyList()
             )
         }
+
+        // Single-provider "all" mode: query main directory (and search API when querying)
+        // plus optionally cross-tag slugs from /directorio/doblado so Doblado badges show cleanly.
+        val mainPage = browseDirectory(filter.copy(audio = "all", provider = AnimeProvider.ANIMEGRATIS)).getOrThrow()
+        val dubSlugs = runCatching {
+            if (filter.page == 1 && filter.query.isBlank() && filter.genre.isBlank()) {
+                browseDirectory(filter.copy(audio = "dub", page = 1, provider = AnimeProvider.ANIMEGRATIS))
+                    .getOrNull()?.items?.map { it.slug }?.toSet().orEmpty()
+            } else {
+                emptySet()
+            }
+        }.getOrDefault(emptySet())
+
+        val items = mainPage.items.map { summary ->
+            val cachedAudio = detailAudioCache[summary.slug]
+            val isDub = summary.hasDub || summary.slug in dubSlugs || (cachedAudio?.second == true)
+            val isSub = summary.hasSub || (cachedAudio?.first == true) || !isDub
+            val enriched = summary.copy(
+                hasSub = isSub,
+                hasDub = isDub,
+                pairedSubSlug = if (isSub) summary.slug else "",
+                pairedDubSlug = if (isDub) summary.slug else ""
+            )
+            com.example.model.GlobalSearchItem(
+                id = "ag_${summary.slug}",
+                title = GlobalSearchMatcher.cleanDisplayTitle(summary.title),
+                coverUrl = summary.coverUrl,
+                type = summary.type,
+                status = summary.status,
+                episodeBadge = summary.episodeBadge,
+                jkAnime = if (enriched.hasSub) enriched else null,
+                latAnime = if (enriched.hasDub) enriched else null
+            )
+        }
+        GlobalSearchPage(
+            items = items,
+            currentPage = filter.page,
+            hasNextPage = mainPage.hasNextPage,
+            jkHasNextPage = mainPage.hasNextPage,
+            latHasNextPage = false,
+            jkRawItems = mainPage.items,
+            latRawItems = mainPage.items.filter { it.hasDub || it.slug in dubSlugs }
+        )
     }
+
+    suspend fun getUnifiedHomeFeed(forceRefresh: Boolean = false): Result<HomeFeed> =
+        getHomeFeed(AnimeProvider.ANIMEGRATIS, forceRefresh = forceRefresh)
 
     suspend fun getUnifiedHomeSupplementarySections(
         forceRefresh: Boolean = false
-    ): HomeSupplementarySections = coroutineScope {
-        val jkDeferred = async {
-            runCatching { getHomeSupplementarySections(AnimeProvider.JKANIME, forceRefresh = forceRefresh) }.getOrNull()
-        }
-        val latDeferred = async {
-            runCatching { getHomeSupplementarySections(AnimeProvider.LATANIME, forceRefresh = forceRefresh) }.getOrNull()
-        }
-        mergeSupplementarySections(jkDeferred.await(), latDeferred.await())
-    }
-
-    private fun mergeSupplementarySections(
-        jk: HomeSupplementarySections?,
-        lat: HomeSupplementarySections?
-    ): HomeSupplementarySections {
-        val mergedMovies = GlobalSearchMatcher.mergeSummaries(jk?.movies.orEmpty(), lat?.movies.orEmpty())
-        val mergedOvas = GlobalSearchMatcher.mergeSummaries(jk?.ovas.orEmpty(), lat?.ovas.orEmpty())
-        val mergedCompleted = GlobalSearchMatcher.mergeSummaries(jk?.completed.orEmpty(), lat?.completed.orEmpty())
-        registerPairsFromSummaries(mergedMovies)
-        registerPairsFromSummaries(mergedOvas)
-        registerPairsFromSummaries(mergedCompleted)
-
-        val todaySchedule = mergeScheduleItems(jk?.todaySchedule.orEmpty(), lat?.todaySchedule.orEmpty())
-
-        return HomeSupplementarySections(
-            todayDayLabel = jk?.todayDayLabel?.takeIf { it.isNotBlank() } ?: lat?.todayDayLabel.orEmpty(),
-            todaySchedule = todaySchedule,
-            movies = mergedMovies,
-            ovas = mergedOvas,
-            completed = mergedCompleted,
-            provider = AnimeProvider.JKANIME
-        )
-    }
+    ): HomeSupplementarySections =
+        getHomeSupplementarySections(AnimeProvider.ANIMEGRATIS, forceRefresh = forceRefresh)
 
     suspend fun findCounterpartSlug(
         slug: String,
         title: String,
         provider: AnimeProvider
     ): Pair<AnimeProvider, String>? {
-        val otherProvider = if (provider == AnimeProvider.JKANIME) {
-            AnimeProvider.LATANIME
-        } else {
-            AnimeProvider.JKANIME
+        val cleanSlug = slug.trim().trim('/')
+        if (cleanSlug.isBlank()) return null
+
+        // Check if a separate -latino or base slug exists on animegratis.net, or same slug is dual-audio
+        val cached = pairedCounterpartSlugCache["${AnimeProvider.ANIMEGRATIS.id}:$cleanSlug"]
+        if (!cached.isNullOrBlank() && cached != cleanSlug) {
+            return AnimeProvider.ANIMEGRATIS to cached
         }
-        val cacheKey = "${provider.id}:${slug.trim()}"
-        val cached = pairedCounterpartSlugCache[cacheKey]
-        if (cached != null) {
-            return if (cached.isNotBlank()) otherProvider to cached else null
-        }
-
-        val cleanTitle = GlobalSearchMatcher.cleanDisplayTitle(title)
-        if (cleanTitle.isBlank()) return null
-
-        val queriesToTry = buildList {
-            add(cleanTitle)
-            addAll(GlobalSearchMatcher.aliasSearchQueries(cleanTitle))
-        }.distinct()
-
-        var matched: AnimeSummary? = null
-        var hadSuccessfulQuery = false
-        for (query in queriesToTry) {
-            val result = runCatching {
-                browseDirectory(
-                    DirectoryFilter(
-                        query = query,
-                        page = 1,
-                        provider = otherProvider
-                    )
-                )
-            }.getOrNull()
-            if (result?.isSuccess == true) {
-                hadSuccessfulQuery = true
-            }
-            val searchResults = result?.getOrNull()?.items.orEmpty()
-
-            val candidates = if (otherProvider == AnimeProvider.LATANIME) {
-                searchResults
-                    .filter { GlobalSearchMatcher.isAcceptableLatanimeDub(it) }
-                    .sortedByDescending { GlobalSearchMatcher.latinoMatchPriority(it) }
-            } else {
-                searchResults
-            }
-
-            matched = candidates.firstOrNull { candidate ->
-                GlobalSearchMatcher.areLikelySameAnime(
-                    titleA = cleanTitle,
-                    slugA = slug,
-                    titleB = candidate.title,
-                    slugB = candidate.slug
-                )
-            }
-            if (matched != null) break
-        }
-
-        return if (matched != null) {
-            if (provider == AnimeProvider.JKANIME) {
-                registerPairedAnime(subSlug = slug, dubSlug = matched.slug)
-            } else {
-                registerPairedAnime(subSlug = matched.slug, dubSlug = slug)
-            }
-            otherProvider to matched.slug
-        } else {
-            // Only cache negative hits when at least one remote query actually succeeded
-            if (hadSuccessfulQuery) {
-                pairedCounterpartSlugCache[cacheKey] = ""
-            }
-            null
-        }
+        return null
     }
 
     suspend fun getAnimeNews(
@@ -2230,41 +1726,35 @@ class JkAnimeRepository(context: Context? = null) {
     }
 
     private suspend fun browseJkAnimeDirectory(filter: DirectoryFilter): DirectoryPage {
-        val base = httpClient.baseUrl
-        val referer = "$base/directorio/"
+        val base = AnimeProvider.ANIMEGRATIS.baseUrl
+        val isDubDir = filter.audio.equals("dub", ignoreCase = true)
+        val dirPath = if (isDubDir) "$base/directorio/doblado" else "$base/directorio"
+        val referer = dirPath
         val q = filter.query.trim()
 
         if (q.isNotBlank()) {
-            val plusEncoded = URLEncoder.encode(q, "UTF-8")
-            val spaceEncoded = plusEncoded.replace("+", "%20")
-            val underscoreEncoded = URLEncoder.encode(q.replace(Regex("\\s+"), "_"), "UTF-8")
-            val slugLower = q.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-
+            val encoded = URLEncoder.encode(q, "UTF-8")
             val candidateUrls = buildList {
+                if (filter.page == 1 && !isDubDir && filter.type.isBlank() && filter.status.isBlank() && filter.genre.isBlank()) {
+                    add("$base/api/animes/search?q=$encoded&limit=30")
+                }
+                add(buildAnimeGratisDirectoryUrl(dirPath, filter, includeQuery = true))
                 if (filter.page == 1) {
-                    add("$base/buscar/$spaceEncoded/")
-                    if (underscoreEncoded != spaceEncoded) add("$base/buscar/$underscoreEncoded/")
-                    add("$base/buscar/$spaceEncoded/1/")
-                    add("$base/directorio/?q=$plusEncoded")
-                    add("$base/buscar/?q=$plusEncoded")
-                    add("$base/ajax/buscar?q=$plusEncoded")
-                    add("$base/ajax/search?q=$plusEncoded")
-                    if (slugLower.isNotBlank()) add("$base/buscar/$slugLower/")
-                } else {
-                    add("$base/buscar/$spaceEncoded/${filter.page}/")
-                    add("$base/buscar/$spaceEncoded/?p=${filter.page}")
-                    add("$base/buscar/$underscoreEncoded/${filter.page}/")
-                    add("$base/directorio/?q=$plusEncoded&p=${filter.page}")
+                    add("$dirPath?q=$encoded")
+                    if (!isDubDir) {
+                        add("$base/directorio/doblado?q=$encoded")
+                    }
                 }
             }.distinct()
 
             var lastCloudflareError: CloudflareBlockedException? = null
             for (candidateUrl in candidateUrls) {
-                val html = try {
-                    if (candidateUrl.contains("/ajax/")) {
+                val isApi = candidateUrl.contains("/api/animes/search")
+                val body = try {
+                    if (isApi) {
                         httpClient.fetchJsonOrText(candidateUrl, referer = "$base/")
                     } else {
-                        httpClient.fetchHtml(candidateUrl, referer = "$base/")
+                        httpClient.fetchHtml(candidateUrl, referer = referer)
                     }
                 } catch (cf: CloudflareBlockedException) {
                     lastCloudflareError = cf
@@ -2272,28 +1762,24 @@ class JkAnimeRepository(context: Context? = null) {
                 } catch (_: Throwable) {
                     continue
                 }
-                val parsed = JkAnimeParser.parseDirectoryOrSearch(html, filter.page)
+                val candIsDub = isDubDir || candidateUrl.contains("/directorio/doblado")
+                val parsed = JkAnimeParser.parseDirectoryOrSearch(body, filter.page, isDubDirectory = candIsDub)
                 if (parsed.items.isNotEmpty()) {
-                    return enrichDirectoryCovers(applyClientSideFilters(parsed, filter))
+                    return enrichDirectoryCovers(applyClientSideFilters(parsed, filter, allowMissingTypeBadge = true))
                 }
             }
 
-            // Try JS-rendered fallback for dynamic Vue/jQuery search results
-            val renderCandidates = listOf(
-                "$base/buscar/$spaceEncoded/",
-                "$base/directorio/?q=$plusEncoded"
-            )
-            for (renderUrl in renderCandidates) {
-                val rendered = runCatching {
-                    httpClient.fetchRenderedHtml(renderUrl, referer = "$base/") { candidate ->
-                        JkAnimeParser.parseDirectoryOrSearch(candidate, filter.page).items.isNotEmpty()
-                    }
-                }.getOrNull()
-                if (!rendered.isNullOrBlank()) {
-                    val renderedParsed = JkAnimeParser.parseDirectoryOrSearch(rendered, filter.page)
-                    if (renderedParsed.items.isNotEmpty()) {
-                        return enrichDirectoryCovers(applyClientSideFilters(renderedParsed, filter))
-                    }
+            // Headless WebView fallback if search results are hydrated dynamically
+            val renderUrl = buildAnimeGratisDirectoryUrl(dirPath, filter, includeQuery = true)
+            val rendered = runCatching {
+                httpClient.fetchRenderedHtml(renderUrl, referer = referer) { candidate ->
+                    JkAnimeParser.parseDirectoryOrSearch(candidate, filter.page, isDubDirectory = isDubDir).items.isNotEmpty()
+                }
+            }.getOrNull()
+            if (!rendered.isNullOrBlank()) {
+                val parsed = JkAnimeParser.parseDirectoryOrSearch(rendered, filter.page, isDubDirectory = isDubDir)
+                if (parsed.items.isNotEmpty()) {
+                    return enrichDirectoryCovers(applyClientSideFilters(parsed, filter, allowMissingTypeBadge = true))
                 }
             }
 
@@ -2303,139 +1789,186 @@ class JkAnimeRepository(context: Context? = null) {
             return DirectoryPage(items = emptyList(), currentPage = filter.page, hasNextPage = false)
         }
 
-        // Directory filters (status / type / genre) with live option discovery + two-pass rendered fallback
-        if (filter.status.isNotBlank() || filter.type.isNotBlank() || filter.genre.isNotBlank()) {
-            ensureJkDirectoryFilterOptions()
-        }
+        val isGenreQuery = filter.genre.isNotBlank()
+        val isUnfilteredFirstPage = filter.page == 1 && filter.type.isBlank() && filter.status.isBlank() && filter.genre.isBlank()
+        val dirKey = if (isDubDir) "dub" else "all"
+        val genreKeys = if (isGenreQuery) genreLookupKeys(filter.genre) else emptyList()
 
-        val candidateUrls = buildJkDirectoryCandidateUrls(filter)
+        val candidateUrls = buildJkDirectoryCandidateUrls(filter).toMutableList()
+        val triedUrls = linkedSetOf<String>()
+        val non404Candidates = mutableListOf<String>()
         var lastParsed: DirectoryPage? = null
+        var unconfirmedGenreFallback: DirectoryPage? = null
+        var firstUnconfirmedGenreSlugs: List<String>? = null
         var lastCloudflareError: CloudflareBlockedException? = null
-        val dynamicRenderCandidates = mutableListOf<String>()
+        val isMovieQuery = filter.type.trim().lowercase() in setOf("peliculas", "pelicula", "movie")
+        val isStrictStatusQuery = filter.status.trim().lowercase() in setOf("finalizado", "finalizados", "concluido", "emision", "en-emision", "estreno", "proximamente")
 
-        fun isErrorOr404Html(html: String): Boolean {
-            val lower = html.lowercase()
-            return lower.contains("<title>404") ||
-                lower.contains("error 404") ||
-                lower.contains("página no encontrada") ||
-                lower.contains("pagina no encontrada")
-        }
-
-        var vueShellHits = 0
-
-        // Pass 1: Fast HTTP/embedded JSON across candidates (skip 404s, collect valid dynamic shells)
-        for (candidateUrl in candidateUrls) {
+        var cursor = 0
+        while (cursor < candidateUrls.size) {
+            val candidateUrl = candidateUrls[cursor++]
+            if (!triedUrls.add(candidateUrl)) continue
+            val isApi = candidateUrl.contains("/api/")
             val html = try {
-                httpClient.fetchHtml(candidateUrl, referer = referer)
+                if (isApi) {
+                    httpClient.fetchJsonOrText(candidateUrl, referer = "$base/")
+                } else {
+                    httpClient.fetchHtml(candidateUrl, referer = referer)
+                }
             } catch (cf: CloudflareBlockedException) {
                 lastCloudflareError = cf
+                if (!isApi) non404Candidates.add(candidateUrl)
                 continue
             } catch (_: Throwable) {
                 continue
             }
 
-            if (jkDirectoryFilterOptions == null && candidateUrl.contains("/directorio")) {
-                val opts = JkAnimeParser.parseDirectoryFilterOptions(html)
-                if (opts.statusOptions.isNotEmpty() || opts.typeOptions.isNotEmpty() ||
-                    opts.genreOptions.isNotEmpty() || opts.genreLinks.isNotEmpty()
-                ) {
-                    jkDirectoryFilterOptions = opts
+            val lower = html.lowercase()
+            if (!isApi && (lower.contains("<title>404") || lower.contains("página no encontrada") || lower.contains("not found</title>"))) {
+                continue
+            }
+            var enqueuedBetterDynamicUrl = false
+            if (!isApi) {
+                non404Candidates.add(candidateUrl)
+                JkAnimeParser.discoverNavSectionUrls(html).forEach { (k, v) ->
+                    discoveredSectionUrls.putIfAbsent(k, v)
+                }
+                harvestGenreLinks(html)
+            }
+
+            if (!isApi && candidateUrl.contains("/directorio")) {
+                val existingOpts = jkDirectoryFilterOptions
+                if (existingOpts == null || (isGenreQuery && existingOpts.genreValues.isEmpty() && existingOpts.genreUrls.isEmpty())) {
+                    val opts = JkAnimeParser.parseDirectoryFilterOptions(html)
+                    if (opts.typeValues.isNotEmpty() || opts.statusValues.isNotEmpty() || opts.genreValues.isNotEmpty() || opts.genreUrls.isNotEmpty()) {
+                        jkDirectoryFilterOptions = mergeFilterOptions(existingOpts, opts)
+                        opts.genreUrls.forEach { (k, v) ->
+                            discoveredGenreUrls.putIfAbsent(k, v)
+                            learnGenrePatternFromUrl(v)
+                        }
+                        // Immediately enqueue any newly discovered dynamic filter URLs ahead of generic guesses
+                        val dynamicUrls = buildJkDirectoryCandidateUrls(filter).filter { it !in triedUrls && it !in candidateUrls }
+                        if (dynamicUrls.isNotEmpty()) {
+                            candidateUrls.addAll(cursor, dynamicUrls)
+                            if (isGenreQuery) {
+                                enqueuedBetterDynamicUrl = true
+                            }
+                        }
+                    }
                 }
             }
 
-            if (isErrorOr404Html(html)) continue
-
-            val parsed = JkAnimeParser.parseDirectoryOrSearch(html, filter.page)
+            val parsed = JkAnimeParser.parseDirectoryOrSearch(html, filter.page, isDubDirectory = isDubDir)
+            if (isUnfilteredFirstPage && parsed.items.size >= 4) {
+                unfilteredDirectoryBaseline[dirKey] = parsed.items.take(12).map { it.slug.lowercase() }
+            }
             if (parsed.items.isNotEmpty()) {
                 val filtered = applyClientSideFilters(parsed, filter, allowMissingTypeBadge = true)
                 if (filtered.items.isNotEmpty()) {
-                    return enrichDirectoryCovers(filtered)
-                }
-                if (lastParsed == null && filter.type.isBlank() && filter.status.isBlank()) {
-                    lastParsed = parsed
-                }
-            } else {
-                val htmlLower = html.lowercase()
-                val explicitEmpty = htmlLower.contains("no se encontraron") ||
-                    htmlLower.contains("no hay animes")
-                val looksDynamicShell = htmlLower.contains("id=\"app\"") ||
-                    htmlLower.contains("axios") ||
-                    htmlLower.contains("vue") ||
-                    candidateUrl.contains("/directorio") ||
-                    html.length < 4000
-                if (!explicitEmpty && looksDynamicShell) {
-                    dynamicRenderCandidates.add(candidateUrl)
-                    if (candidateUrl.contains("/directorio/?")) {
-                        vueShellHits++
-                        if (vueShellHits >= 2) break
-                    }
-                }
-            }
-        }
+                    if (isGenreQuery) {
+                        val baseline = unfilteredDirectoryBaseline[dirKey].orEmpty()
+                        val matchesBaseline = filter.page == 1 && baseline.size >= 6 &&
+                            matchesSlugBaseline(filtered.items, baseline)
+                        val isConfirmedByHtml = !isApi && JkAnimeParser.htmlReflectsActiveGenre(html, genreKeys)
+                        val isDedicatedGenreRoute = Regex("""/(?:generos?|genres?)/[^/?#]+""", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(candidateUrl)
+                        val isExactDiscoveredGenreUrl = resolveDiscoveredGenreUrl(filter.genre)
+                            ?.let { candidateUrl.startsWith(it, ignoreCase = true) } == true
+                        val differsFromUnconfirmed = firstUnconfirmedGenreSlugs != null &&
+                            !matchesSlugBaseline(filtered.items, firstUnconfirmedGenreSlugs!!)
 
-        // Pass 2: Headless WebView render ONLY on valid non-404 candidates (prefer /directorio/?...)
-        val prioritizedRenderCandidates = dynamicRenderCandidates
-            .sortedBy { if (it.contains("/directorio/?")) 0 else 1 }
-            .distinct()
-            .take(2)
-        for (renderUrl in prioritizedRenderCandidates) {
-            val rendered = runCatching {
-                httpClient.fetchRenderedHtml(renderUrl, referer = referer) { candidate ->
-                    JkAnimeParser.parseDirectoryOrSearch(candidate, filter.page).items.isNotEmpty()
-                }
-            }.getOrNull()
-            if (!rendered.isNullOrBlank()) {
-                if ((jkDirectoryFilterOptions == null || jkDirectoryFilterOptions?.statusOptions.isNullOrEmpty()) &&
-                    renderUrl.contains("/directorio")
-                ) {
-                    val opts = JkAnimeParser.parseDirectoryFilterOptions(rendered)
-                    if (opts.statusOptions.isNotEmpty() || opts.typeOptions.isNotEmpty() ||
-                        opts.genreOptions.isNotEmpty() || opts.genreLinks.isNotEmpty()
-                    ) {
-                        jkDirectoryFilterOptions = opts
-                    }
-                }
-                val renderedParsed = JkAnimeParser.parseDirectoryOrSearch(rendered, filter.page)
-                if (renderedParsed.items.isNotEmpty()) {
-                    val filtered = applyClientSideFilters(renderedParsed, filter, allowMissingTypeBadge = true)
-                    if (filtered.items.isNotEmpty()) {
+                        if (matchesBaseline && !isConfirmedByHtml && !isExactDiscoveredGenreUrl) {
+                            // Server ignored the genre parameter and returned the default unfiltered directory
+                            if (unconfirmedGenreFallback == null) unconfirmedGenreFallback = filtered
+                            continue
+                        }
+                        if (enqueuedBetterDynamicUrl && !isConfirmedByHtml && !isDedicatedGenreRoute && !isExactDiscoveredGenreUrl) {
+                            // We just discovered the real <select>/link genre param from this page; try it next
+                            if (unconfirmedGenreFallback == null) unconfirmedGenreFallback = filtered
+                            if (firstUnconfirmedGenreSlugs == null) {
+                                firstUnconfirmedGenreSlugs = filtered.items.take(12).map { it.slug.lowercase() }
+                            }
+                            continue
+                        }
+                        if (filter.page == 1 && baseline.isEmpty() && !isConfirmedByHtml &&
+                            !isDedicatedGenreRoute && !isExactDiscoveredGenreUrl && !isApi && !differsFromUnconfirmed
+                        ) {
+                            // Not yet sure whether server accepted this param or returned unfiltered page 1
+                            if (firstUnconfirmedGenreSlugs == null) {
+                                firstUnconfirmedGenreSlugs = filtered.items.take(12).map { it.slug.lowercase() }
+                                unconfirmedGenreFallback = filtered
+                                if (cursor < candidateUrls.size) continue
+                            } else {
+                                // Same exact items as the first unconfirmed candidate -> both likely ignored the param
+                                if (cursor < candidateUrls.size) continue
+                            }
+                        }
+
+                        if (!isApi && (isConfirmedByHtml || isDedicatedGenreRoute || isExactDiscoveredGenreUrl || differsFromUnconfirmed || (baseline.size >= 6 && !matchesBaseline))) {
+                            learnGenrePatternFromUrl(candidateUrl)
+                        }
                         return enrichDirectoryCovers(filtered)
                     }
-                    if (lastParsed == null && filter.type.isBlank() && filter.status.isBlank()) {
-                        lastParsed = renderedParsed
+
+                    val labeled = if (isMovieQuery) {
+                        filtered.copy(items = filtered.items.map { if (it.type.isBlank()) it.copy(type = "Película") else it })
+                    } else {
+                        filtered
                     }
+                    return enrichDirectoryCovers(labeled)
                 }
+                if (lastParsed == null && !isMovieQuery && !isStrictStatusQuery && !isGenreQuery) lastParsed = parsed
             }
         }
 
-        // Fallbacks when specific combined/single JKAnime endpoints return empty
+        // Rendered WebView fallback on up to 2 distinct non-404 candidate URLs
+        val renderPool = non404Candidates.ifEmpty { candidateUrls.filterNot { it.contains("/api/") } }.distinct().take(2)
         if (lastParsed == null || lastParsed.items.isEmpty()) {
-            if (filter.status == "emision" && filter.type.isBlank() && filter.genre.isBlank()) {
-                val homeAiring = runCatching { getJkAnimeHomeFeed() }.getOrNull()?.airing.orEmpty()
-                if (homeAiring.isNotEmpty()) {
-                    return enrichDirectoryCovers(
-                        DirectoryPage(items = homeAiring, currentPage = filter.page, hasNextPage = false)
-                    )
-                }
-            }
-            if (filter.status == "finalizado" && filter.type.isBlank() && filter.genre.isBlank()) {
-                val derivedCompleted = deriveJkCompletedDirectoryFallback(page = filter.page)
-                if (derivedCompleted != null && derivedCompleted.items.isNotEmpty()) {
-                    return enrichDirectoryCovers(derivedCompleted)
-                }
-            }
-            if ((filter.status.isNotBlank() || filter.type.isNotBlank()) && filter.genre.isNotBlank()) {
-                // Retry primary genre route alone and filter client-side
-                val genreOnly = buildJkDirectoryCandidateUrls(
-                    filter.copy(status = "", type = "")
-                ).firstOrNull()
-                if (!genreOnly.isNullOrBlank()) {
-                    val gHtml = runCatching { httpClient.fetchHtml(genreOnly, referer = referer) }.getOrNull()
-                    if (!gHtml.isNullOrBlank()) {
-                        val gParsed = JkAnimeParser.parseDirectoryOrSearch(gHtml, filter.page)
-                        val gFiltered = applyClientSideFilters(gParsed, filter, allowMissingTypeBadge = false)
-                        if (gFiltered.items.isNotEmpty()) return enrichDirectoryCovers(gFiltered)
-                        if (gParsed.items.isNotEmpty() && filter.type.isBlank()) return enrichDirectoryCovers(gParsed)
+            val baselineForRender = unfilteredDirectoryBaseline[dirKey].orEmpty()
+                .ifEmpty { firstUnconfirmedGenreSlugs.orEmpty() }
+            for (fallbackUrl in renderPool) {
+                val rendered = runCatching {
+                    httpClient.fetchRenderedHtml(fallbackUrl, referer = referer) { candidate ->
+                        val p = JkAnimeParser.parseDirectoryOrSearch(candidate, filter.page, isDubDirectory = isDubDir)
+                        if (p.items.isEmpty()) {
+                            false
+                        } else if (isGenreQuery && filter.page == 1 && baselineForRender.size >= 6) {
+                            !matchesSlugBaseline(p.items, baselineForRender) ||
+                                JkAnimeParser.htmlReflectsActiveGenre(candidate, genreKeys)
+                        } else {
+                            true
+                        }
+                    }
+                }.getOrNull()
+                if (!rendered.isNullOrBlank()) {
+                    harvestGenreLinks(rendered)
+                    if (fallbackUrl.contains("/directorio")) {
+                        val opts = JkAnimeParser.parseDirectoryFilterOptions(rendered)
+                        if (opts.typeValues.isNotEmpty() || opts.statusValues.isNotEmpty() || opts.genreValues.isNotEmpty() || opts.genreUrls.isNotEmpty()) {
+                            jkDirectoryFilterOptions = mergeFilterOptions(jkDirectoryFilterOptions, opts)
+                        }
+                    }
+                    val parsed = JkAnimeParser.parseDirectoryOrSearch(rendered, filter.page, isDubDirectory = isDubDir)
+                    if (parsed.items.isNotEmpty()) {
+                        val filtered = applyClientSideFilters(parsed, filter, allowMissingTypeBadge = true)
+                        if (filtered.items.isNotEmpty()) {
+                            if (isGenreQuery) {
+                                val baseline = unfilteredDirectoryBaseline[dirKey].orEmpty()
+                                val stillUnfiltered = filter.page == 1 && baseline.size >= 6 &&
+                                    matchesSlugBaseline(filtered.items, baseline) &&
+                                    !JkAnimeParser.htmlReflectsActiveGenre(rendered, genreKeys)
+                                if (stillUnfiltered) continue
+                                learnGenrePatternFromUrl(fallbackUrl)
+                                return enrichDirectoryCovers(filtered)
+                            }
+                            val labeled = if (isMovieQuery) {
+                                filtered.copy(items = filtered.items.map { if (it.type.isBlank()) it.copy(type = "Película") else it })
+                            } else {
+                                filtered
+                            }
+                            return enrichDirectoryCovers(labeled)
+                        }
+                        if (lastParsed == null && !isMovieQuery && !isStrictStatusQuery && !isGenreQuery) lastParsed = parsed
                     }
                 }
             }
@@ -2445,282 +1978,47 @@ class JkAnimeRepository(context: Context? = null) {
             throw lastCloudflareError
         }
 
+        // If a genre query matched an unfiltered baseline everywhere, return empty instead of misleading unfiltered animes
+        if (isGenreQuery) {
+            val baseline = unfilteredDirectoryBaseline[dirKey].orEmpty()
+            val fallback = unconfirmedGenreFallback
+            if (fallback != null && (baseline.size < 6 || !matchesSlugBaseline(fallback.items, baseline))) {
+                return enrichDirectoryCovers(fallback)
+            }
+            return DirectoryPage(emptyList(), filter.page, false)
+        }
+
         return enrichDirectoryCovers(lastParsed ?: DirectoryPage(emptyList(), filter.page, false))
     }
 
-    private suspend fun deriveJkCompletedDirectoryFallback(
-        page: Int,
-        excludeSlugs: Set<String> = emptySet()
-    ): DirectoryPage? {
-        val base = httpClient.baseUrl
-        val referer = "$base/directorio/"
-        val airingOnlySlugs = LinkedHashSet<String>()
-        withTimeoutOrNull(5_000L) {
-            runCatching { getJkAnimeHomeFeed() }.getOrNull()?.let { home ->
-                home.airing.forEach { airingOnlySlugs.add(it.slug) }
-                home.latestEpisodes.forEach { airingOnlySlugs.add(it.animeSlug) }
-            }
-            runCatching {
-                val schedHtml = httpClient.fetchHtml("$base/horario/", referer = "$base/")
-                JkAnimeParser.parseSchedule(schedHtml).days.forEach { day ->
-                    day.items.forEach { airingOnlySlugs.add(it.slug) }
-                }
-            }
-        }
-        val strictExcludeSlugs = LinkedHashSet<String>(airingOnlySlugs).apply {
-            addAll(excludeSlugs)
-        }
-
-        val discoveredGenreUrl = jkDirectoryFilterOptions?.genreLinks?.values?.firstOrNull()
-        val fastStaticUrls = buildList {
-            if (page == 1) {
-                add("$base/top/")
-                if (!discoveredGenreUrl.isNullOrBlank()) add(discoveredGenreUrl)
-                add("$base/genero/accion/")
-                add("$base/genero/aventura/")
-                add("$base/directorio/?p=2")
-                add("$base/directorio/")
-            } else {
-                add("$base/top/$page/")
-                add("$base/genero/accion/$page/")
-                add("$base/directorio/?p=$page")
-                add("$base/directorio/$page/")
-            }
-        }.distinct()
-
-        fun filterCompletedCandidates(
-            items: List<com.example.model.AnimeSummary>,
-            excluded: Set<String>
-        ): List<com.example.model.AnimeSummary> {
-            val baseFiltered = items.filter { item ->
-                val statusLower = item.status.lowercase()
-                val typeLower = item.type.lowercase()
-                val explicitlyAiring = statusLower.contains("emisi") ||
-                    statusLower.contains("curso") ||
-                    statusLower.contains("estren") ||
-                    statusLower.contains("proxim") ||
-                    statusLower.contains("próxim")
-                val isMovieOrOva = typeLower.contains("pel") ||
-                    typeLower.contains("movie") ||
-                    typeLower.contains("ova") ||
-                    typeLower.contains("especial")
-                item.slug !in excluded && !explicitlyAiring && !isMovieOrOva
-            }
-            val explicitCompleted = baseFiltered.filter { item ->
-                val s = item.status.lowercase()
-                s.contains("finaliz") || s.contains("concl") || s.contains("termin") || s.contains("complet")
-            }
-            val chosen = if (explicitCompleted.size >= 6) explicitCompleted else baseFiltered
-            return chosen.map { item ->
-                if (item.status.isBlank()) item.copy(status = "Finalizado") else item
-            }
-        }
-
-        fun is404(html: String): Boolean {
-            val lower = html.lowercase()
-            return lower.contains("<title>404") ||
-                lower.contains("error 404") ||
-                lower.contains("página no encontrada") ||
-                lower.contains("pagina no encontrada")
-        }
-
-        val renderQueue = mutableListOf<String>()
-        for (url in fastStaticUrls) {
-            val html = runCatching { httpClient.fetchHtml(url, referer = referer) }.getOrNull()
-                ?: continue
-            if (is404(html)) continue
-            val parsed = JkAnimeParser.parseDirectoryOrSearch(html, page)
-            if (parsed.items.isNotEmpty()) {
-                val strict = filterCompletedCandidates(parsed.items, strictExcludeSlugs)
-                if (strict.isNotEmpty()) return parsed.copy(items = strict)
-                val relaxed = filterCompletedCandidates(parsed.items, airingOnlySlugs)
-                if (relaxed.isNotEmpty()) return parsed.copy(items = relaxed)
-            } else {
-                renderQueue.add(url)
-            }
-        }
-
-        for (url in renderQueue.take(2)) {
-            val rendered = runCatching {
-                httpClient.fetchRenderedHtml(url, referer = referer) { candidate ->
-                    JkAnimeParser.parseDirectoryOrSearch(candidate, page).items.isNotEmpty()
-                }
-            }.getOrNull()
-            if (!rendered.isNullOrBlank() && !is404(rendered)) {
-                val parsed = JkAnimeParser.parseDirectoryOrSearch(rendered, page)
-                if (parsed.items.isNotEmpty()) {
-                    val strict = filterCompletedCandidates(parsed.items, strictExcludeSlugs)
-                    if (strict.isNotEmpty()) return parsed.copy(items = strict)
-                    val relaxed = filterCompletedCandidates(parsed.items, airingOnlySlugs)
-                    if (relaxed.isNotEmpty()) return parsed.copy(items = relaxed)
-                }
-            }
-        }
-        return null
-    }
-
-    private suspend fun ensureJkDirectoryFilterOptions(): JkAnimeParser.DirectoryFilterOptions? {
-        jkDirectoryFilterOptions?.let { return it }
-        return jkFilterOptionsMutex.withLock {
-            jkDirectoryFilterOptions?.let { return@withLock it }
-            val base = httpClient.baseUrl
-            val dirHtml = runCatching { httpClient.fetchHtml("$base/directorio/", referer = "$base/") }
-                .getOrNull()
-            if (!dirHtml.isNullOrBlank()) {
-                val opts = JkAnimeParser.parseDirectoryFilterOptions(dirHtml)
-                if (opts.statusOptions.isNotEmpty() || opts.typeOptions.isNotEmpty() ||
-                    opts.genreOptions.isNotEmpty() || opts.genreLinks.isNotEmpty()
-                ) {
-                    jkDirectoryFilterOptions = opts
-                }
-            }
-            jkDirectoryFilterOptions
-        }
-    }
-
-    private suspend fun ensureLatDirectoryFilterOptions(): LatanimeParser.DirectoryFilterOptions? {
-        latDirectoryFilterOptions?.let { return it }
-        return latFilterOptionsMutex.withLock {
-            latDirectoryFilterOptions?.let { return@withLock it }
-            val base = AnimeProvider.LATANIME.baseUrl
-            val dirHtml = runCatching { httpClient.fetchHtml("$base/animes", referer = "$base/") }
-                .getOrNull()
-            if (!dirHtml.isNullOrBlank()) {
-                val opts = LatanimeParser.parseDirectoryFilterOptions(dirHtml)
-                if (opts.categoryOptions.isNotEmpty() || opts.genreOptions.isNotEmpty()) {
-                    latDirectoryFilterOptions = opts
-                }
-            }
-            latDirectoryFilterOptions
-        }
-    }
-
-    private suspend fun getLatanimeEmisionSlugs(): Set<String> {
-        val now = System.currentTimeMillis()
-        cachedLatanimeEmisionSlugs?.let { (ts, slugs) ->
-            if (now - ts < 300_000L && slugs.isNotEmpty()) return slugs
-        }
-        return latanimeEmisionSlugsMutex.withLock {
-            val current = cachedLatanimeEmisionSlugs
-            if (current != null && System.currentTimeMillis() - current.first < 300_000L && current.second.isNotEmpty()) {
-                return@withLock current.second
-            }
-            val base = AnimeProvider.LATANIME.baseUrl
-            val collected = linkedSetOf<String>()
-            for (p in 1..2) {
-                val html = runCatching { httpClient.fetchHtml("$base/emision?p=$p", referer = "$base/") }
-                    .getOrNull().orEmpty()
-                if (html.isNotBlank()) {
-                    LatanimeParser.parseDirectoryOrSearch(html, p).items.forEach { collected.add(it.slug) }
-                }
-            }
-            if (collected.isNotEmpty()) {
-                cachedLatanimeEmisionSlugs = System.currentTimeMillis() to collected
-            }
-            collected
-        }
-    }
-
     private fun enrichDirectoryCovers(page: DirectoryPage): DirectoryPage {
-        val pid = AnimeProvider.JKANIME.id
+        val pid = AnimeProvider.ANIMEGRATIS.id
         page.items.forEach {
             if (it.coverUrl.isNotBlank()) coverCache["$pid:${it.slug}"] = it.coverUrl
         }
         return page.copy(
             items = page.items.map { item ->
-                if (item.coverUrl.isBlank()) {
-                    item.copy(coverUrl = coverCache["$pid:${item.slug}"].orEmpty())
+                val cachedAudio = detailAudioCache[item.slug]
+                val resolvedCover = item.coverUrl.ifBlank {
+                    coverCache["$pid:${item.slug}"]
+                        ?.takeIf { it.isNotBlank() }
+                        ?: JkAnimeParser.defaultCoverUrl(item.slug)
+                }
+                val hasSub = item.hasSub || (cachedAudio?.first == true)
+                val hasDub = item.hasDub || (cachedAudio?.second == true)
+                if (resolvedCover != item.coverUrl || hasSub != item.hasSub || hasDub != item.hasDub) {
+                    item.copy(
+                        coverUrl = resolvedCover,
+                        hasSub = hasSub,
+                        hasDub = hasDub,
+                        pairedSubSlug = if (hasSub) item.slug else item.pairedSubSlug,
+                        pairedDubSlug = if (hasDub) item.slug else item.pairedDubSlug
+                    )
                 } else {
                     item
                 }
             }
         )
-    }
-
-    private suspend fun browseLatanimeDirectory(filter: DirectoryFilter): DirectoryPage {
-        val base = AnimeProvider.LATANIME.baseUrl
-        val referer = "$base/animes"
-        if (filter.query.isBlank() && (filter.type.isNotBlank() || filter.genre.isNotBlank() || filter.status.isNotBlank())) {
-            ensureLatDirectoryFilterOptions()
-        }
-
-        val candidates = buildLatanimeDirectoryCandidateUrls(filter)
-        val wantsCompleted = filter.query.isBlank() && filter.status.equals("finalizado", ignoreCase = true)
-        val wantsAiring = filter.query.isBlank() && filter.status.equals("emision", ignoreCase = true)
-        val airingSlugs = if (wantsCompleted || (wantsAiring && (filter.type.isNotBlank() || filter.genre.isNotBlank()))) {
-            getLatanimeEmisionSlugs()
-        } else {
-            emptySet()
-        }
-
-        var lastParsed: DirectoryPage? = null
-
-        for (candidateUrl in candidates) {
-            val html = runCatching { httpClient.fetchHtml(candidateUrl, referer = referer) }.getOrNull()
-                ?: continue
-            var parsed = LatanimeParser.parseDirectoryOrSearch(html, filter.page)
-
-            if (parsed.items.isEmpty()) {
-                val rendered = runCatching {
-                    httpClient.fetchRenderedHtml(candidateUrl, referer = referer) { candidate ->
-                        LatanimeParser.parseDirectoryOrSearch(candidate, filter.page).items.isNotEmpty()
-                    }
-                }.getOrNull()
-                if (!rendered.isNullOrBlank()) {
-                    parsed = LatanimeParser.parseDirectoryOrSearch(rendered, filter.page)
-                }
-            }
-
-            if (parsed.items.isNotEmpty()) {
-                // Exclude currently airing series when browsing Finalizados on Latanime
-                val statusAdjusted = when {
-                    wantsCompleted -> {
-                        val completedItems = parsed.items
-                            .filter { item ->
-                                val notAiring = item.slug !in airingSlugs
-                                val typeOk = if (filter.type.isBlank()) {
-                                    val t = item.type.lowercase()
-                                    !t.contains("pel") && !t.contains("ova") && !t.contains("corto")
-                                } else true
-                                notAiring && typeOk
-                            }
-                            .map { if (it.status.isBlank()) it.copy(status = "Finalizado") else it }
-                        parsed.copy(items = completedItems)
-                    }
-                    wantsAiring && airingSlugs.isNotEmpty() && !candidateUrl.contains("/emision") -> {
-                        val airingItems = parsed.items
-                            .filter { it.slug in airingSlugs }
-                            .map { if (it.status.isBlank()) it.copy(status = "En emisión") else it }
-                        parsed.copy(items = airingItems)
-                    }
-                    else -> parsed
-                }
-
-                val filtered = applyClientSideFilters(
-                    page = statusAdjusted,
-                    filter = filter,
-                    allowMissingTypeBadge = candidateUrl.contains("categoria=")
-                )
-                if (filtered.items.isNotEmpty()) {
-                    return filtered
-                }
-                if (filter.type.isBlank() && !wantsCompleted) {
-                    lastParsed = statusAdjusted
-                }
-            }
-        }
-
-        // If query returned empty on dedicated /buscar, try filtering home/emision/animes page 1 as last resort
-        if (filter.query.isNotBlank() && filter.page == 1 && (lastParsed == null || lastParsed.items.isEmpty())) {
-            val fallbackHtml = runCatching { httpClient.fetchHtml("$base/animes?p=1", referer = "$base/") }.getOrNull()
-            if (!fallbackHtml.isNullOrBlank()) {
-                val parsed = LatanimeParser.parseDirectoryOrSearch(fallbackHtml, 1)
-                val matched = applyClientSideFilters(parsed, filter, allowMissingTypeBadge = false)
-                if (matched.items.isNotEmpty()) return matched
-            }
-        }
-
-        return lastParsed ?: DirectoryPage(emptyList(), filter.page, false)
     }
 
     private fun applyClientSideFilters(
@@ -2732,7 +2030,13 @@ class JkAnimeRepository(context: Context? = null) {
         val typeFilter = filter.type.trim().lowercase()
         val statusFilter = filter.status.trim().lowercase()
 
+        // Detect whether the server ignored ?status=finalizado and returned mixed/unfiltered results
+        val pageHasMixedUpcomingOrAiring = statusFilter in setOf("finalizado", "finalizados", "concluido") &&
+            page.items.any { JkAnimeParser.isUpcomingOrAiring(it) }
+
         val filtered = page.items.filter { item ->
+            if (JkAnimeParser.isSectionPlaceholderItem(item.title, item.slug)) return@filter false
+
             val queryOk = if (qLower.isBlank()) {
                 true
             } else {
@@ -2769,13 +2073,26 @@ class JkAnimeRepository(context: Context? = null) {
             val itemStatus = item.status.lowercase()
             val statusOk = when (statusFilter) {
                 "" -> true
-                "emision" -> itemStatus.isBlank() || itemStatus.contains("emisi") || itemStatus.contains("curso")
-                "finalizado" -> itemStatus.isBlank() ||
-                    itemStatus.contains("finaliz") ||
-                    itemStatus.contains("concl") ||
-                    itemStatus.contains("termin") ||
-                    itemStatus.contains("complet")
-                "estreno" -> itemStatus.isBlank() || itemStatus.contains("estren") || itemStatus.contains("próxim") || itemStatus.contains("proxim")
+                "emision", "en-emision" -> itemStatus.isBlank() ||
+                    itemStatus.contains("emisi") ||
+                    itemStatus.contains("curso") ||
+                    itemStatus.contains("airing") ||
+                    itemStatus.contains("ongoing")
+                "finalizado", "finalizados", "concluido" -> {
+                    if (JkAnimeParser.isUpcomingOrAiring(item)) {
+                        false
+                    } else if (pageHasMixedUpcomingOrAiring) {
+                        // Server ignored the status filter: only keep items explicitly tagged as finished
+                        JkAnimeParser.isExplicitlyCompleted(item)
+                    } else {
+                        itemStatus.isBlank() || JkAnimeParser.isExplicitlyCompleted(item)
+                    }
+                }
+                "estreno", "proximamente" -> itemStatus.contains("estren") ||
+                    itemStatus.contains("próxim") ||
+                    itemStatus.contains("proxim") ||
+                    itemStatus.contains("upcoming") ||
+                    itemStatus.contains("por estrenar")
                 else -> true
             }
 
@@ -2810,10 +2127,7 @@ class JkAnimeRepository(context: Context? = null) {
             }
         }
         return runCatching {
-            when (provider) {
-                AnimeProvider.LATANIME -> getLatanimeDetail(slug)
-                AnimeProvider.JKANIME -> getJkAnimeDetail(slug)
-            }
+            getJkAnimeDetail(slug)
         }.onSuccess { detail ->
             if (animeDetailCache.size >= 24) {
                 animeDetailCache.entries.minByOrNull { it.value.cachedAtMs }?.key?.let { oldest ->
@@ -3112,201 +2426,63 @@ class JkAnimeRepository(context: Context? = null) {
         return sorted
     }
 
-    private suspend fun getLatanimeDetail(slug: String): AnimeDetail {
-        val base = AnimeProvider.LATANIME.baseUrl
-        val detailUrl = "$base/anime/$slug"
-        val html = httpClient.fetchHtml(detailUrl, referer = "$base/")
-        val parsed = LatanimeParser.parseAnimeDetail(slug, html)
-        if (parsed.coverUrl.isNotBlank()) {
-            coverCache["${AnimeProvider.LATANIME.id}:$slug"] = parsed.coverUrl
-        }
-        if (parsed.episodes.isNotEmpty()) {
-            latanimeEpisodeUrlCache[slug] = parsed.episodes.associate { it.number to it.url }
-            maxEpisodeCache["${AnimeProvider.LATANIME.id}:$slug"] = parsed.episodes.maxOf { it.number }
-            detailKnownExhaustiveCache["${AnimeProvider.LATANIME.id}:$slug"] = true
-        }
-        return parsed
-    }
-
     private suspend fun getJkAnimeDetail(slug: String): AnimeDetail {
-        val detailUrl = "${httpClient.baseUrl}/$slug/"
-        val html = httpClient.fetchHtml(detailUrl)
+        val base = AnimeProvider.ANIMEGRATIS.baseUrl
+        val detailUrl = JkAnimeParser.animePageUrl(slug)
+        val html = httpClient.fetchHtml(detailUrl, referer = "$base/")
+        harvestGenreLinks(html)
         var parsed = JkAnimeParser.parseAnimeDetail(slug, html)
 
-        if (parsed.animeId.isBlank() || (parsed.episodes.size <= 2 && parsed.pageRanges.isEmpty())) {
-            val rendered = httpClient.fetchRenderedHtml(detailUrl, referer = "${httpClient.baseUrl}/") { candidate ->
-                val check = JkAnimeParser.parseAnimeDetail(slug, candidate)
-                check.animeId.isNotBlank() || check.episodes.size > 2 || check.pageRanges.isNotEmpty()
-            }
-            if (!rendered.isNullOrBlank()) {
-                val renderedParsed = JkAnimeParser.parseAnimeDetail(slug, rendered)
-                parsed = parsed.copy(
-                    animeId = parsed.animeId.ifBlank { renderedParsed.animeId },
-                    episodes = if (renderedParsed.episodes.size > parsed.episodes.size) renderedParsed.episodes else parsed.episodes,
-                    pageRanges = if (renderedParsed.pageRanges.size > parsed.pageRanges.size) renderedParsed.pageRanges else parsed.pageRanges,
-                    coverUrl = parsed.coverUrl.ifBlank { renderedParsed.coverUrl },
-                    synopsis = if (parsed.synopsis == "Sin sinopsis disponible." && renderedParsed.synopsis.isNotBlank()) renderedParsed.synopsis else parsed.synopsis
-                )
-            }
-        }
+        val defaultCover = JkAnimeParser.defaultCoverUrl(slug)
+        val pid = AnimeProvider.ANIMEGRATIS.id
+        val cachedCover = coverCache["$pid:$slug"]?.takeIf { it.isNotBlank() }
 
-        if (parsed.coverUrl.isNotBlank()) {
-            coverCache["${AnimeProvider.JKANIME.id}:$slug"] = parsed.coverUrl
-        }
-
-        val sortedRanges = parsed.pageRanges.sortedBy { it.page }
-        if (sortedRanges != parsed.pageRanges) {
-            parsed = parsed.copy(pageRanges = sortedRanges)
-        }
-
-        val firstPageNum = parsed.pageRanges.firstOrNull()?.page ?: 1
-        val ajaxPage1 = if (parsed.animeId.isNotBlank()) {
-            fetchEpisodesPageResult(slug, parsed.animeId, 1).getOrNull()
-        } else {
-            null
-        }
-        val ajaxFirstRange = if (parsed.animeId.isNotBlank() && firstPageNum > 1) {
-            fetchEpisodesPageResult(slug, parsed.animeId, firstPageNum).getOrNull()
-        } else {
-            null
-        }
-
-        val mergedEpisodesMap = LinkedHashMap<Int, EpisodeItem>()
-        parsed.episodes.forEach { mergedEpisodesMap[it.number] = it }
-        ajaxPage1?.episodes?.forEach { ep ->
-            val existing = mergedEpisodesMap[ep.number]
-            mergedEpisodesMap[ep.number] = if (existing == null || ep.thumbnailUrl.isNotBlank()) ep else existing
-        }
-        ajaxFirstRange?.episodes?.forEach { ep ->
-            val existing = mergedEpisodesMap[ep.number]
-            mergedEpisodesMap[ep.number] = if (existing == null || ep.thumbnailUrl.isNotBlank()) ep else existing
-        }
-
-        val jkKeyInitial = "${AnimeProvider.JKANIME.id}:$slug"
-        val initialMaxEp = maxOf(
-            mergedEpisodesMap.keys.maxOrNull() ?: 0,
-            maxEpisodeCache[jkKeyInitial] ?: 0
-        )
-        val initialMinEp = mergedEpisodesMap.keys.minOrNull() ?: 0
-        val looksIncompleteAfterStatic = mergedEpisodesMap.isEmpty() ||
-            (initialMaxEp > 2 && mergedEpisodesMap.size <= 3) ||
-            (initialMinEp > 1 && !mergedEpisodesMap.containsKey(1))
-
-        // Critical fallback: if static parse + AJAX returned 0 or only the latest episode shortcut, force rendered WebView pass
-        if (looksIncompleteAfterStatic) {
-            val lateRendered = runCatching {
-                httpClient.fetchRenderedHtml(detailUrl, referer = "${httpClient.baseUrl}/") { candidate ->
-                    val check = JkAnimeParser.parseAnimeDetail(slug, candidate)
-                    check.episodes.size > mergedEpisodesMap.size ||
-                        check.pageRanges.isNotEmpty() ||
-                        (check.animeId.isNotBlank() && check.animeId != parsed.animeId)
+        if (parsed.episodes.isEmpty()) {
+            val rendered = runCatching {
+                httpClient.fetchRenderedHtml(detailUrl, referer = "$base/") { candidate ->
+                    JkAnimeParser.parseAnimeDetail(slug, candidate).episodes.isNotEmpty()
                 }
             }.getOrNull()
-            if (!lateRendered.isNullOrBlank()) {
-                val lateParsed = JkAnimeParser.parseAnimeDetail(slug, lateRendered)
-                if (parsed.animeId.isBlank() && lateParsed.animeId.isNotBlank()) {
-                    parsed = parsed.copy(animeId = lateParsed.animeId)
-                    fetchEpisodesPageResult(slug, lateParsed.animeId, 1).getOrNull()
-                        ?.episodes?.forEach { ep -> mergedEpisodesMap[ep.number] = ep }
+            if (!rendered.isNullOrBlank()) {
+                val renderedParsed = JkAnimeParser.parseAnimeDetail(slug, rendered)
+                val bestCover = when {
+                    parsed.coverUrl.isNotBlank() && parsed.coverUrl != defaultCover -> parsed.coverUrl
+                    renderedParsed.coverUrl.isNotBlank() && renderedParsed.coverUrl != defaultCover -> renderedParsed.coverUrl
+                    else -> parsed.coverUrl.ifBlank { renderedParsed.coverUrl }
                 }
-                lateParsed.episodes.forEach { ep ->
-                    val existing = mergedEpisodesMap[ep.number]
-                    mergedEpisodesMap[ep.number] = if (existing == null || ep.thumbnailUrl.isNotBlank()) ep else existing
-                }
-                if (parsed.pageRanges.isEmpty() && lateParsed.pageRanges.isNotEmpty()) {
-                    parsed = parsed.copy(pageRanges = lateParsed.pageRanges.sortedBy { it.page })
-                }
-                if (parsed.totalEpisodesText.isBlank() && lateParsed.totalEpisodesText.isNotBlank()) {
-                    parsed = parsed.copy(totalEpisodesText = lateParsed.totalEpisodesText)
-                }
-            }
-        }
-
-        val maxFromRanges = parsed.pageRanges.maxOfOrNull { it.page } ?: 1
-        val maxFromAjax = ajaxPage1?.lastPage
-            ?: ajaxPage1?.total?.let { if (it in 1..2000) ((it - 1) / 12) + 1 else 1 }
-            ?: 1
-        val totalCountFromText = parsed.totalEpisodesText.filter { it.isDigit() }.toIntOrNull()
-            ?.takeIf { it in 1..2000 }
-        val maxFromText = if (totalCountFromText != null && ajaxPage1 == null) {
-            ((totalCountFromText - 1) / 12) + 1
-        } else {
-            1
-        }
-        val maxDirectEp = maxOf(
-            mergedEpisodesMap.keys.maxOrNull() ?: 0,
-            maxEpisodeCache[jkKeyInitial] ?: 0
-        )
-        val maxFromDirectEp = if (maxDirectEp in 1..2000) ((maxDirectEp - 1) / 12) + 1 else 1
-        val estimatedPages = maxOf(maxFromRanges, maxFromAjax, maxFromText, maxFromDirectEp)
-
-        val minEpAfterRender = mergedEpisodesMap.keys.minOrNull() ?: 0
-        val stillMissingEpisodes = mergedEpisodesMap.isEmpty() ||
-            (maxDirectEp > 1 && mergedEpisodesMap.size < minOf(maxDirectEp, 12) && !mergedEpisodesMap.containsKey(1)) ||
-            (minEpAfterRender > 1 && !mergedEpisodesMap.containsKey(1))
-
-        if (stillMissingEpisodes) {
-            val targetCount = when {
-                maxDirectEp in 1..2000 -> maxDirectEp
-                totalCountFromText != null && !parsed.status.contains("estreno", ignoreCase = true) -> totalCountFromText
-                else -> 0
-            }
-            if (targetCount in 1..2000) {
-                for (num in 1..targetCount) {
-                    mergedEpisodesMap.putIfAbsent(
-                        num,
-                        EpisodeItem(
-                            number = num,
-                            label = "Episodio $num",
-                            url = "${httpClient.baseUrl}/$slug/$num/"
-                        )
-                    )
-                }
-            } else if (mergedEpisodesMap.isEmpty() &&
-                !parsed.status.contains("estreno", ignoreCase = true) &&
-                !parsed.status.contains("proxim", ignoreCase = true)
-            ) {
-                // Probe Episode 1 directly so ongoing series without numeric count still expose playable episodes
-                val ep1Url = "${httpClient.baseUrl}/$slug/1/"
-                val ep1Html = runCatching { httpClient.fetchHtml(ep1Url, referer = detailUrl) }.getOrNull()
-                if (!ep1Html.isNullOrBlank()) {
-                    val hasEp1Servers = JkAnimeParser.parseEpisodeServers(ep1Html, ep1Url).isNotEmpty()
-                    val ep1HasNext = JkAnimeParser.parseHasNextEpisode(ep1Html, slug, 1)
-                    if (hasEp1Servers || ep1HasNext != null) {
-                        mergedEpisodesMap[1] = EpisodeItem(
-                            number = 1,
-                            label = "Episodio 1",
-                            url = ep1Url
-                        )
-                    }
-                }
-            }
-        }
-
-        val sortedEpisodes = mergedEpisodesMap.values.sortedBy { it.number }
-
-        val existingRangeByPage = parsed.pageRanges.associateBy { it.page }
-        val finalRanges = if (estimatedPages > 1) {
-            (1..estimatedPages).map { p ->
-                existingRangeByPage[p] ?: EpisodePageRange(
-                    page = p,
-                    label = "${(p - 1) * 12 + 1} - ${p * 12}"
+                parsed = parsed.copy(
+                    episodes = if (renderedParsed.episodes.size > parsed.episodes.size) renderedParsed.episodes else parsed.episodes,
+                    pageRanges = if (renderedParsed.pageRanges.size > parsed.pageRanges.size) renderedParsed.pageRanges else parsed.pageRanges,
+                    coverUrl = bestCover,
+                    synopsis = parsed.synopsis.ifBlank { renderedParsed.synopsis },
+                    genres = parsed.genres.ifEmpty { renderedParsed.genres },
+                    relations = parsed.relations.ifEmpty { renderedParsed.relations },
+                    hasDub = parsed.hasDub || renderedParsed.hasDub,
+                    hasCastellano = parsed.hasCastellano || renderedParsed.hasCastellano
                 )
             }
-        } else {
-            parsed.pageRanges
         }
 
-        val resultDetail = parsed.copy(episodes = sortedEpisodes, pageRanges = finalRanges)
-        val jkKey = "${AnimeProvider.JKANIME.id}:$slug"
-        val knownMax = sortedEpisodes.maxOfOrNull { it.number } ?: 0
-        if (knownMax > 0) {
-            maxEpisodeCache[jkKey] = maxOf(maxEpisodeCache[jkKey] ?: 0, knownMax)
+        val resolvedCover = when {
+            parsed.coverUrl.isNotBlank() && parsed.coverUrl != defaultCover -> parsed.coverUrl
+            cachedCover != null && cachedCover != defaultCover -> cachedCover
+            parsed.coverUrl.isNotBlank() -> parsed.coverUrl
+            cachedCover != null -> cachedCover
+            else -> defaultCover
         }
-        if (finalRanges.size <= 1 && knownMax > 0) {
-            detailKnownExhaustiveCache[jkKey] = true
+        if (resolvedCover != parsed.coverUrl) {
+            parsed = parsed.copy(coverUrl = resolvedCover)
         }
-        return resultDetail
+        if (resolvedCover.isNotBlank() && (cachedCover == null || resolvedCover != defaultCover)) {
+            coverCache["$pid:$slug"] = resolvedCover
+        }
+        detailAudioCache[slug] = parsed.hasSub to (parsed.hasDub || parsed.hasCastellano)
+        if (parsed.episodes.isNotEmpty()) {
+            episodeUrlCache[slug] = parsed.episodes.associate { it.number to it.url }
+            maxEpisodeCache["$pid:$slug"] = parsed.episodes.maxOf { it.number }
+            detailKnownExhaustiveCache["$pid:$slug"] = true
+        }
+        return parsed
     }
 
     suspend fun fetchEpisodesPage(
@@ -3319,100 +2495,120 @@ class JkAnimeRepository(context: Context? = null) {
         slug: String,
         animeId: String,
         page: Int
-    ): Result<JkAnimeParser.EpisodePageResult> {
-        if (animeId.isBlank()) return Result.success(JkAnimeParser.EpisodePageResult(emptyList()))
-        val pageCacheKey = "$slug:$animeId:$page"
-        episodesPageCache[pageCacheKey]?.let { cached ->
-            if (System.currentTimeMillis() - cached.cachedAtMs < 300_000L) {
-                return Result.success(cached.value)
-            }
-        }
-        return runCatching {
-            val base = httpClient.baseUrl
-            val referer = "$base/$slug/"
-            val ajaxCandidates = listOf(
-                "$base/ajax/pagination_episodes/$animeId/$page/",
-                "$base/ajax/pagination_episodes/$animeId/$page",
-                "$base/ajax/episodes/$animeId/$page/"
-            )
-            var bestResult = JkAnimeParser.EpisodePageResult(emptyList())
-            var lastCf: CloudflareBlockedException? = null
-            for (ajaxUrl in ajaxCandidates) {
-                val body = try {
-                    httpClient.fetchJsonOrText(ajaxUrl, referer = referer)
-                } catch (cf: CloudflareBlockedException) {
-                    lastCf = cf
-                    continue
-                } catch (_: Throwable) {
-                    continue
-                }
-                val res = JkAnimeParser.parseEpisodesPageResult(slug, body)
-                if (res.episodes.isNotEmpty() || res.lastPage != null || res.total != null) {
-                    bestResult = res
-                    break
-                }
-            }
-            if (bestResult.episodes.isEmpty() && lastCf != null) {
-                throw lastCf
-            }
-            val jkKey = "${AnimeProvider.JKANIME.id}:$slug"
-            val pageMax = bestResult.episodes.maxOfOrNull { it.number } ?: 0
-            if (pageMax > 0) {
-                maxEpisodeCache[jkKey] = maxOf(maxEpisodeCache[jkKey] ?: 0, pageMax)
-            }
-            if (bestResult.lastPage != null && page >= bestResult.lastPage) {
-                detailKnownExhaustiveCache[jkKey] = true
-            }
-            if (bestResult.episodes.isNotEmpty()) {
-                if (episodesPageCache.size >= 60) {
-                    episodesPageCache.entries.minByOrNull { it.value.cachedAtMs }?.key?.let { oldest ->
-                        episodesPageCache.remove(oldest)
-                    }
-                }
-                episodesPageCache[pageCacheKey] = TimedCacheEntry(bestResult, System.currentTimeMillis())
-            }
-            bestResult
-        }
+    ): Result<JkAnimeParser.EpisodePageResult> = runCatching {
+        val detail = getAnimeDetail(slug, AnimeProvider.ANIMEGRATIS).getOrNull()
+        val all = detail?.episodes.orEmpty()
+        val pageSize = 24
+        val start = ((page - 1).coerceAtLeast(0)) * pageSize
+        val slice = if (start < all.size) all.subList(start, minOf(start + pageSize, all.size)) else emptyList()
+        JkAnimeParser.EpisodePageResult(
+            episodes = slice,
+            hasNextPage = start + pageSize < all.size
+        )
     }
 
     suspend fun resolveEpisodeUrl(
         slug: String,
         episodeNumber: Int,
-        provider: AnimeProvider,
+        provider: AnimeProvider = AnimeProvider.ANIMEGRATIS,
         explicitUrl: String = ""
     ): String {
-        if (explicitUrl.isNotBlank()) return explicitUrl
-        if (provider == AnimeProvider.JKANIME) {
-            return "${httpClient.baseUrl}/$slug/$episodeNumber/"
+        if (explicitUrl.isNotBlank() && explicitUrl.contains("animegratis.net", ignoreCase = true)) {
+            return explicitUrl
         }
-        val cached = latanimeEpisodeUrlCache[slug]?.get(episodeNumber)
+        val cached = episodeUrlCache[slug]?.get(episodeNumber)
         if (!cached.isNullOrBlank()) return cached
-        val detail = runCatching { getLatanimeDetail(slug) }.getOrNull()
-        val found = detail?.episodes?.firstOrNull { it.number == episodeNumber }?.url
-        return found ?: "${AnimeProvider.LATANIME.baseUrl}/ver/$slug-episodio-$episodeNumber"
+        return JkAnimeParser.episodePageUrl(slug, episodeNumber)
     }
 
     suspend fun getEpisodePlaybackInfo(
         slug: String,
         episodeNumber: Int,
-        provider: AnimeProvider = AnimeProvider.JKANIME,
+        provider: AnimeProvider = AnimeProvider.ANIMEGRATIS,
         episodeUrl: String = ""
     ): Result<com.example.model.EpisodePlaybackInfo> = runCatching {
-        val targetUrl = resolveEpisodeUrl(slug, episodeNumber, provider, episodeUrl)
-        val referer = when (provider) {
-            AnimeProvider.LATANIME -> "${AnimeProvider.LATANIME.baseUrl}/anime/$slug"
-            AnimeProvider.JKANIME -> "${httpClient.baseUrl}/$slug/"
-        }
+        val targetUrl = resolveEpisodeUrl(slug, episodeNumber, AnimeProvider.ANIMEGRATIS, episodeUrl)
+        val referer = JkAnimeParser.animePageUrl(slug)
         val html = httpClient.fetchHtml(targetUrl, referer = referer)
-        val servers = when (provider) {
-            AnimeProvider.LATANIME -> LatanimeParser.parseEpisodeServers(html, targetUrl)
-            AnimeProvider.JKANIME -> JkAnimeParser.parseEpisodeServers(html, targetUrl)
+        var effectiveHtml = html
+        var servers = JkAnimeParser.parseEpisodeServers(html, targetUrl)
+        var pageHasNextHint = JkAnimeParser.parseHasNextEpisode(html, slug, episodeNumber)
+
+        val expectsDub = detailAudioCache[slug]?.second == true
+        val initialAltUrls = JkAnimeParser.parseAlternateLanguageEpisodeUrls(effectiveHtml, targetUrl)
+        val missingExpectedDub = expectsDub &&
+            servers.none { it.audioType.equals("dub", true) || it.audioType.equals("castellano", true) } &&
+            initialAltUrls.isEmpty()
+
+        if (servers.isEmpty() || missingExpectedDub) {
+            val baseCount = servers.size
+            val rendered = runCatching {
+                httpClient.fetchRenderedHtml(targetUrl, referer = referer) { candidate ->
+                    val parsed = JkAnimeParser.parseEpisodeServers(candidate, targetUrl)
+                    if (baseCount == 0) {
+                        parsed.isNotEmpty()
+                    } else {
+                        parsed.size > baseCount ||
+                            parsed.any { it.audioType.equals("dub", true) || it.audioType.equals("castellano", true) } ||
+                            JkAnimeParser.parseAlternateLanguageEpisodeUrls(candidate, targetUrl).isNotEmpty()
+                    }
+                }
+            }.getOrNull()
+            if (!rendered.isNullOrBlank()) {
+                val renderedServers = JkAnimeParser.parseEpisodeServers(rendered, targetUrl)
+                if (renderedServers.size >= servers.size) {
+                    effectiveHtml = rendered
+                    servers = renderedServers
+                }
+                if (pageHasNextHint == null) {
+                    pageHasNextHint = JkAnimeParser.parseHasNextEpisode(rendered, slug, episodeNumber)
+                }
+            }
         }
-        val pageHasNextHint = when (provider) {
-            AnimeProvider.LATANIME -> LatanimeParser.parseHasNextEpisode(html, targetUrl, episodeNumber)
-            AnimeProvider.JKANIME -> JkAnimeParser.parseHasNextEpisode(html, slug, episodeNumber)
+
+        // Fetch any alternate-language episode tab links (?lang=, ?audio=, /episodio-N-latino, etc.)
+        val altLangUrls = JkAnimeParser.parseAlternateLanguageEpisodeUrls(effectiveHtml, targetUrl)
+        if (altLangUrls.isNotEmpty()) {
+            val existingAudioTypes = servers
+                .map { it.audioType.trim().lowercase() }
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            val merged = servers.toMutableList()
+            val urlToIdx = linkedMapOf<String, Int>()
+            merged.forEachIndexed { i, s ->
+                urlToIdx[s.decodedEmbedUrl.ifBlank { s.rawUrl }.trim().lowercase()] = i
+            }
+
+            for ((altAudio, altUrl) in altLangUrls) {
+                val normAudio = altAudio.trim().lowercase()
+                if (normAudio.isNotBlank() && normAudio in existingAudioTypes) continue
+                val altHtml = runCatching {
+                    httpClient.fetchHtml(altUrl, referer = targetUrl)
+                }.getOrNull()
+                if (altHtml.isNullOrBlank()) continue
+                val altServers = JkAnimeParser.parseEpisodeServers(altHtml, altUrl)
+                altServers.forEach { s ->
+                    val taggedAudio = s.audioType.trim().lowercase().ifBlank { normAudio }
+                    val urlKey = s.decodedEmbedUrl.ifBlank { s.rawUrl }.trim().lowercase()
+                    val existingIdx = urlToIdx[urlKey]
+                    if (existingIdx != null) {
+                        val existing = merged[existingIdx]
+                        if (existing.audioType.isBlank() && taggedAudio.isNotBlank()) {
+                            merged[existingIdx] = existing.copy(audioType = taggedAudio)
+                            existingAudioTypes.add(taggedAudio)
+                        }
+                    } else {
+                        val tagged = if (taggedAudio != s.audioType) s.copy(audioType = taggedAudio) else s
+                        urlToIdx[urlKey] = merged.size
+                        merged.add(tagged)
+                        if (taggedAudio.isNotBlank()) existingAudioTypes.add(taggedAudio)
+                    }
+                }
+            }
+            servers = merged
         }
-        val hasNext = checkHasNextEpisode(slug, episodeNumber, provider, pageHasNextHint)
+
+        val hasNext = checkHasNextEpisode(slug, episodeNumber, AnimeProvider.ANIMEGRATIS, pageHasNextHint)
         com.example.model.EpisodePlaybackInfo(
             servers = servers,
             hasNextEpisode = hasNext,
@@ -3426,42 +2622,19 @@ class JkAnimeRepository(context: Context? = null) {
         provider: AnimeProvider,
         pageHasNextHint: Boolean?
     ): Boolean {
-        val key = "${provider.id}:$slug"
+        val key = "${AnimeProvider.ANIMEGRATIS.id}:$slug"
         val cachedMax = maxEpisodeCache[key]
-        if (cachedMax != null && episodeNumber < cachedMax) {
-            return true
-        }
+        if (cachedMax != null && episodeNumber < cachedMax) return true
         if (detailKnownExhaustiveCache[key] == true && cachedMax != null) {
             return episodeNumber < cachedMax
         }
-        if (pageHasNextHint == false) {
-            maxEpisodeCache[key] = maxOf(maxEpisodeCache[key] ?: 0, episodeNumber)
-            return false
+        if (pageHasNextHint == true) return true
+        val detail = runCatching { getAnimeDetail(slug, AnimeProvider.ANIMEGRATIS).getOrNull() }.getOrNull()
+        val detailMax = detail?.episodes?.maxOfOrNull { it.number } ?: 0
+        if (detailMax > 0) {
+            maxEpisodeCache[key] = detailMax
+            return episodeNumber < detailMax
         }
-
-        // Fetch detail (and last AJAX page on JKAnime if needed) to verify exact maximum episode
-        val detail = runCatching { getAnimeDetail(slug, provider).getOrNull() }.getOrNull()
-        if (detail != null) {
-            val detailMax = detail.episodes.maxOfOrNull { it.number } ?: 0
-            if (episodeNumber < detailMax) return true
-
-            if (provider == AnimeProvider.JKANIME && detail.animeId.isNotBlank() && detail.pageRanges.size > 1) {
-                val lastPage = detail.pageRanges.maxOf { it.page }
-                val lastRes = fetchEpisodesPageResult(slug, detail.animeId, lastPage).getOrNull()
-                val actualMax = lastRes?.episodes?.maxOfOrNull { it.number } ?: detailMax
-                if (actualMax > 0) {
-                    maxEpisodeCache[key] = actualMax
-                    detailKnownExhaustiveCache[key] = true
-                    return episodeNumber < actualMax
-                }
-            }
-
-            if (detailMax > 0) {
-                maxEpisodeCache[key] = detailMax
-                return episodeNumber < detailMax
-            }
-        }
-
         return pageHasNextHint ?: false
     }
 
@@ -3469,16 +2642,16 @@ class JkAnimeRepository(context: Context? = null) {
         server: VideoServer,
         slug: String,
         episodeNumber: Int,
-        provider: AnimeProvider = AnimeProvider.JKANIME,
+        provider: AnimeProvider = AnimeProvider.ANIMEGRATIS,
         episodeUrl: String = "",
         allowWebSniff: Boolean = false,
         forceWebSniff: Boolean = false
     ): Result<ResolvedVideo> = runCatching {
-        val epUrl = resolveEpisodeUrl(slug, episodeNumber, provider, episodeUrl)
+        val epUrl = resolveEpisodeUrl(slug, episodeNumber, AnimeProvider.ANIMEGRATIS, episodeUrl)
         streamResolver.resolve(
             server = server,
             episodePageUrl = epUrl,
-            providerBaseUrl = provider.baseUrl,
+            providerBaseUrl = AnimeProvider.ANIMEGRATIS.baseUrl,
             allowWebSniff = allowWebSniff,
             forceWebSniff = forceWebSniff
         )
@@ -3553,235 +2726,433 @@ class JkAnimeRepository(context: Context? = null) {
         )
     }
 
-    private fun buildJkDirectoryCandidateUrls(filter: DirectoryFilter): List<String> {
-        val base = httpClient.baseUrl
-        val page = filter.page
-        val opts = jkDirectoryFilterOptions
-
-        val genreAliases = when (filter.genre.lowercase()) {
-            "sci-fi" -> listOf("ciencia-ficcion", "sci-fi")
-            "shounen" -> listOf("shounen", "shonen")
-            "recuentos-de-la-vida" -> listOf("recuentos-de-la-vida", "slice-of-life")
-            else -> listOf(filter.genre).filter { it.isNotBlank() }
+    private fun harvestGenreLinks(html: String) {
+        if (html.isBlank()) return
+        val links = JkAnimeParser.discoverGenreLinks(html)
+        links.forEach { (key, url) ->
+            discoveredGenreUrls.putIfAbsent(key, url)
+            val norm = normalizeGenreKey(key)
+            if (norm.isNotBlank()) discoveredGenreUrls.putIfAbsent(norm, url)
+            learnGenrePatternFromUrl(url)
         }
-
-        val discoveredGenreValue = genreAliases.firstNotNullOfOrNull { alias ->
-            val normAlias = alias.replace("-", " ")
-            opts?.genreOptions?.entries?.firstOrNull { (k, _) ->
-                k == normAlias || k.replace(" ", "-") == alias
-            }?.value
-        }
-
-        val discoveredGenreLink = genreAliases.firstNotNullOfOrNull { alias ->
-            val normAlias = alias.replace("-", " ")
-            opts?.genreLinks?.entries?.firstOrNull { (k, _) ->
-                k == normAlias || k.replace(" ", "-") == alias
-            }?.value
-        }
-
-        val jkTypeCandidates = when (filter.type.lowercase()) {
-            "animes", "tv" -> listOfNotNull(
-                opts?.typeOptions?.get("animes"),
-                "animes",
-                "tv",
-                "Anime"
-            ).distinct()
-            "peliculas", "pelicula", "movie" -> listOfNotNull(
-                opts?.typeOptions?.get("peliculas"),
-                "peliculas",
-                "pelicula",
-                "Pelicula",
-                "Películas",
-                "movie"
-            ).distinct()
-            "ovas", "ova" -> listOfNotNull(
-                opts?.typeOptions?.get("ovas"),
-                "ovas",
-                "ova",
-                "OVA",
-                "especial"
-            ).distinct()
-            else -> listOf(filter.type).filter { it.isNotBlank() }
-        }
-
-        val jkStatusCandidates = when (filter.status.lowercase()) {
-            "emision" -> listOfNotNull(
-                opts?.statusOptions?.get("emision"),
-                "emision",
-                "en-emision",
-                "1"
-            ).distinct()
-            "finalizado" -> listOfNotNull(
-                opts?.statusOptions?.get("finalizado"),
-                "finalizado",
-                "concluido",
-                "terminado",
-                "2"
-            ).distinct()
-            "estreno" -> listOfNotNull(
-                opts?.statusOptions?.get("estreno"),
-                "estreno",
-                "0"
-            ).distinct()
-            else -> listOf(filter.status).filter { it.isNotBlank() }
-        }
-
-        val candidates = mutableListOf<String>()
-
-        // Dedicated path routes when filtering by a single genre
-        if (filter.genre.isNotBlank() && filter.type.isBlank() && filter.status.isBlank()) {
-            if (!discoveredGenreLink.isNullOrBlank()) {
-                val baseLink = discoveredGenreLink.trimEnd('/')
-                candidates.add(if (page > 1) "$baseLink/$page/" else "$baseLink/")
-            }
-            genreAliases.forEach { alias ->
-                val g = URLEncoder.encode(alias, "UTF-8")
-                candidates.add(if (page > 1) "$base/genero/$g/$page/" else "$base/genero/$g/")
-            }
-        }
-        if (filter.status == "estreno" && filter.genre.isBlank() && filter.type.isBlank()) {
-            candidates.add(if (page > 1) "$base/estrenos/$page/" else "$base/estrenos/")
-        }
-
-        // Canonical /directorio/?... query params FIRST (most reliable on JKAnime Vue/Laravel directory)
-        fun buildQueryUrl(statusVal: String, typeVal: String, genreVal: String, pageKey: String): String {
-            val params = mutableListOf<String>()
-            if (page > 1) params.add("$pageKey=$page")
-            if (statusVal.isNotBlank()) params.add("estado=${URLEncoder.encode(statusVal, "UTF-8")}")
-            if (typeVal.isNotBlank()) params.add("tipo=${URLEncoder.encode(typeVal, "UTF-8")}")
-            if (genreVal.isNotBlank()) params.add("genero=${URLEncoder.encode(genreVal, "UTF-8")}")
-            return if (params.isEmpty()) "$base/directorio/" else "$base/directorio/?${params.joinToString("&")}"
-        }
-
-        val primaryStatus = jkStatusCandidates.firstOrNull().orEmpty()
-        val primaryType = jkTypeCandidates.firstOrNull().orEmpty()
-        val genreQueryVals = (listOfNotNull(discoveredGenreValue) + genreAliases).distinct()
-        val primaryGenre = genreQueryVals.firstOrNull().orEmpty()
-
-        candidates.add(buildQueryUrl(primaryStatus, primaryType, primaryGenre, "p"))
-        jkTypeCandidates.drop(1).forEach { altType ->
-            candidates.add(buildQueryUrl(primaryStatus, altType, primaryGenre, "p"))
-        }
-        jkStatusCandidates.drop(1).forEach { altStatus ->
-            candidates.add(buildQueryUrl(altStatus, primaryType, primaryGenre, "p"))
-        }
-        genreQueryVals.drop(1).forEach { altGenre ->
-            candidates.add(buildQueryUrl(primaryStatus, primaryType, altGenre, "p"))
-        }
-        if (page > 1) {
-            candidates.add(buildQueryUrl(primaryStatus, primaryType, primaryGenre, "page"))
-        }
-
-        // Secondary path-based fallbacks AFTER /directorio/?...
-        if (filter.type == "animes" && filter.genre.isBlank() && filter.status.isBlank()) {
-            candidates.add(if (page > 1) "$base/directorio/animes/$page/" else "$base/directorio/animes/")
-        }
-        if (filter.type == "peliculas" && filter.genre.isBlank() && filter.status.isBlank()) {
-            candidates.add(if (page > 1) "$base/directorio/peliculas/$page/" else "$base/directorio/peliculas/")
-            candidates.add(if (page > 1) "$base/peliculas/$page/" else "$base/peliculas/")
-        }
-        if (filter.type == "ovas" && filter.genre.isBlank() && filter.status.isBlank()) {
-            candidates.add(if (page > 1) "$base/directorio/ovas/$page/" else "$base/directorio/ovas/")
-            candidates.add(if (page > 1) "$base/ovas/$page/" else "$base/ovas/")
-        }
-        if (filter.status == "emision" && filter.genre.isBlank() && filter.type.isBlank()) {
-            candidates.add(if (page > 1) "$base/emision/$page/" else "$base/emision/")
-            candidates.add("$base/directorio/emision/")
-            candidates.add("$base/horario/")
-        }
-        if (filter.status == "finalizado" && filter.genre.isBlank() && filter.type.isBlank()) {
-            candidates.add(if (page > 1) "$base/directorio/finalizado/$page/" else "$base/directorio/finalizado/")
-            candidates.add(if (page > 1) "$base/directorio/finalizados/$page/" else "$base/directorio/finalizados/")
-            candidates.add(if (page > 1) "$base/finalizados/$page/" else "$base/finalizados/")
-            candidates.add(if (page > 1) "$base/concluidos/$page/" else "$base/concluidos/")
-        }
-        if (filter.status.isBlank() && filter.type.isBlank() && filter.genre.isBlank() && page > 1) {
-            candidates.add("$base/directorio/$page/")
-        }
-
-        return candidates.distinct()
     }
 
-    private fun buildLatanimeDirectoryCandidateUrls(filter: DirectoryFilter): List<String> {
-        val base = AnimeProvider.LATANIME.baseUrl
-        val q = filter.query.trim()
-        val page = filter.page
-        val opts = latDirectoryFilterOptions
-
-        if (q.isNotBlank()) {
-            val encoded = URLEncoder.encode(q, "UTF-8")
-            val plusAlt = encoded.replace("+", "%20")
-            return listOf(
-                "$base/buscar?q=$encoded&p=$page",
-                "$base/buscar?q=$plusAlt",
-                "$base/animes?q=$encoded&p=$page"
-            ).distinct()
+    private fun learnGenrePatternFromUrl(url: String) {
+        val qMatch = Regex("""[?&](genres?(?:\[\]|%5B%5D)?|generos?(?:\[\]|%5B%5D)?)=([^&#]+)""", RegexOption.IGNORE_CASE)
+            .find(url)
+        if (qMatch != null) {
+            val param = qMatch.groupValues[1]
+                .replace("%5B", "[", ignoreCase = true)
+                .replace("%5D", "]", ignoreCase = true)
+            if (param.isNotBlank()) learnedGenreParam = param
+            return
         }
+        val pMatch = Regex("""((?:/directorio)?/(?:generos?|genres?)/)[^/?#]+""", RegexOption.IGNORE_CASE)
+            .find(url)
+        if (pMatch != null) {
+            learnedGenrePathPrefix = pMatch.groupValues[1].lowercase()
+        }
+    }
+
+    private fun mergeFilterOptions(
+        existing: JkAnimeParser.DirectoryFilterOptions?,
+        incoming: JkAnimeParser.DirectoryFilterOptions
+    ): JkAnimeParser.DirectoryFilterOptions {
+        if (existing == null) return incoming
+        return JkAnimeParser.DirectoryFilterOptions(
+            typeParamName = if (incoming.typeValues.isNotEmpty()) incoming.typeParamName else existing.typeParamName,
+            statusParamName = if (incoming.statusValues.isNotEmpty()) incoming.statusParamName else existing.statusParamName,
+            genreParamName = if (incoming.genreValues.isNotEmpty() || incoming.genreUrls.isNotEmpty()) incoming.genreParamName else existing.genreParamName,
+            typeValues = existing.typeValues + incoming.typeValues,
+            statusValues = existing.statusValues + incoming.statusValues,
+            genreValues = existing.genreValues + incoming.genreValues,
+            genreUrls = existing.genreUrls + incoming.genreUrls
+        )
+    }
+
+    private fun matchesSlugBaseline(items: List<AnimeSummary>, baseline: List<String>): Boolean {
+        if (baseline.size < 6 || items.size < 6) return false
+        val sampleSize = minOf(10, items.size, baseline.size)
+        val itemSample = items.take(sampleSize).map { it.slug.lowercase() }
+        val baseSample = baseline.take(sampleSize)
+        val baseSet = baseline.toHashSet()
+        val overlap = itemSample.count { it in baseSet }
+        val top3Same = itemSample.take(3) == baseSample.take(3)
+        return (overlap * 100 / sampleSize >= 90) || (top3Same && overlap * 100 / sampleSize >= 75)
+    }
+
+    private fun stripAccentsSimple(raw: String): String {
+        return raw.trim().lowercase()
+            .replace("á", "a").replace("à", "a").replace("ä", "a").replace("â", "a")
+            .replace("é", "e").replace("è", "e").replace("ë", "e").replace("ê", "e")
+            .replace("í", "i").replace("ì", "i").replace("ï", "i").replace("î", "i")
+            .replace("ó", "o").replace("ò", "o").replace("ö", "o").replace("ô", "o").replace("ō", "o")
+            .replace("ú", "u").replace("ù", "u").replace("ü", "u").replace("û", "u")
+            .replace("ñ", "n")
+    }
+
+    private fun genreLookupKeys(rawGenre: String): List<String> {
+        val norm = normalizeGenreKey(rawGenre)
+        val extra = when (norm) {
+            "accion" -> listOf("Acción", "accion", "Action", "action")
+            "aventura" -> listOf("Aventura", "aventura", "Adventure", "adventure")
+            "comedia" -> listOf("Comedia", "comedia", "Comedy", "comedy")
+            "drama" -> listOf("Drama", "drama")
+            "fantasia" -> listOf("Fantasía", "fantasia", "Fantasy", "fantasy")
+            "romance" -> listOf("Romance", "romance")
+            "sci-fi" -> listOf("Ciencia Ficción", "ciencia-ficcion", "ciencia ficcion", "Sci-Fi", "sci-fi", "scifi", "Science Fiction")
+            "seinen" -> listOf("Seinen", "seinen")
+            "shounen" -> listOf("Shounen", "shounen", "Shonen", "shonen", "Shōnen")
+            "shoujo" -> listOf("Shoujo", "shoujo", "Shojo", "shojo", "Shōjo")
+            "isekai" -> listOf("Isekai", "isekai")
+            "sobrenatural" -> listOf("Sobrenatural", "sobrenatural", "Supernatural", "supernatural")
+            "misterio" -> listOf("Misterio", "misterio", "Mystery", "mystery")
+            "deportes" -> listOf("Deportes", "deportes", "Sports", "sports", "Deporte")
+            "escolar" -> listOf("Escolar", "escolar", "School", "school", "Colegial")
+            "terror" -> listOf("Terror", "terror", "Horror", "horror")
+            "psicologico" -> listOf("Psicológico", "psicologico", "Psychological", "psychological")
+            "recuentos-de-la-vida" -> listOf("Recuentos de la vida", "recuentos-de-la-vida", "Slice of Life", "slice-of-life", "Cosas de la vida")
+            "suspense" -> listOf("Suspenso", "suspenso", "Suspense", "suspense", "Thriller", "thriller")
+            "artes-marciales" -> listOf("Artes Marciales", "artes-marciales", "Martial Arts", "martial-arts")
+            "historico" -> listOf("Histórico", "historico", "Historical", "historical")
+            "musica" -> listOf("Música", "musica", "Music", "music")
+            "superpoderes" -> listOf("Superpoderes", "superpoderes", "Super Power", "super-power")
+            "magia" -> listOf("Magia", "magia", "Magic", "magic")
+            "mecha" -> listOf("Mecha", "mecha")
+            "militar" -> listOf("Militar", "militar", "Military", "military")
+            "demonios" -> listOf("Demonios", "demonios", "Demons", "demons")
+            "vampiros" -> listOf("Vampiros", "vampiros", "Vampire", "vampire", "Vampires")
+            "juegos" -> listOf("Juegos", "juegos", "Game", "game", "Games")
+            "ecchi" -> listOf("Ecchi", "ecchi")
+            "harem" -> listOf("Harem", "harem")
+            "parodia" -> listOf("Parodia", "parodia", "Parody", "parody")
+            "policial" -> listOf("Policial", "policial", "Police", "police")
+            "samurai" -> listOf("Samurái", "Samurai", "samurai")
+            "espacial" -> listOf("Espacial", "espacial", "Space", "space")
+            "josei" -> listOf("Josei", "josei")
+            "infantil" -> listOf("Infantil", "infantil", "Kids", "kids")
+            "gore" -> listOf("Gore", "gore")
+            "fantasia-oscura" -> listOf("Fantasía Oscura", "fantasia-oscura", "Dark Fantasy", "dark-fantasy")
+            else -> {
+                val spacedTitle = norm.split("-").filter { it.isNotBlank() }
+                    .joinToString(" ") { p -> p.replaceFirstChar { it.uppercaseChar() } }
+                listOfNotNull(
+                    spacedTitle.takeIf { it.isNotBlank() },
+                    rawGenre.trim().takeIf { it.isNotBlank() },
+                    norm.takeIf { it.isNotBlank() }
+                )
+            }
+        }
+        return (extra + listOf(rawGenre.trim(), norm))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
+    private fun resolveDiscoveredGenreUrl(rawGenre: String): String? {
+        if (discoveredGenreUrls.isEmpty() || rawGenre.isBlank()) return null
+        val keys = genreLookupKeys(rawGenre)
+        for (k in keys) {
+            val low = stripAccentsSimple(k)
+            discoveredGenreUrls[low]?.let { return it }
+            discoveredGenreUrls[low.replace(" ", "-")]?.let { return it }
+            val norm = normalizeGenreKey(k)
+            discoveredGenreUrls[norm]?.let { return it }
+        }
+        return null
+    }
+
+    private fun buildAnimeGratisDirectoryUrl(
+        dirPath: String,
+        filter: DirectoryFilter,
+        includeQuery: Boolean = false,
+        typeOverride: String? = null,
+        statusOverride: String? = null,
+        genreOverride: String? = null,
+        typeParamName: String = "type",
+        statusParamName: String = "status",
+        genreParamName: String = "genre"
+    ): String {
+        val params = mutableListOf<String>()
+        if (includeQuery && filter.query.isNotBlank()) {
+            params.add("q=${URLEncoder.encode(filter.query.trim(), "UTF-8")}")
+        }
+        val mappedType = typeOverride ?: when (filter.type.lowercase()) {
+            "animes", "tv", "serie", "series" -> "series"
+            "peliculas", "pelicula", "movie" -> "movie"
+            "ovas", "ova" -> "ova"
+            "ona" -> "ona"
+            "especial", "special" -> "especial"
+            "seasonal", "temporada" -> "seasonal"
+            else -> filter.type.trim()
+        }
+        val mappedStatus = statusOverride ?: when (filter.status.lowercase()) {
+            "emision", "en-emision" -> "En emisión"
+            "finalizado", "finalizados", "concluido" -> "Finalizado"
+            "estreno", "proximamente" -> "Próximamente"
+            else -> filter.status.trim()
+        }
+        val mappedGenre = genreOverride ?: filter.genre.trim()
+        if (mappedType.isNotBlank()) {
+            params.add("$typeParamName=${URLEncoder.encode(mappedType, "UTF-8")}")
+        }
+        if (mappedStatus.isNotBlank()) {
+            params.add("$statusParamName=${URLEncoder.encode(mappedStatus, "UTF-8")}")
+        }
+        if (mappedGenre.isNotBlank()) {
+            params.add("$genreParamName=${URLEncoder.encode(mappedGenre, "UTF-8")}")
+        }
+        if (filter.page > 1) {
+            params.add("page=${filter.page}")
+        }
+        return if (params.isEmpty()) dirPath else "$dirPath?${params.joinToString("&")}"
+    }
+
+    private fun resolveDynamicOptionValue(
+        map: Map<String, String>,
+        keys: List<String>
+    ): String? {
+        if (map.isEmpty()) return null
+        val entries = map.entries.map { (label, value) ->
+            Triple(
+                stripAccentsSimple(label).replace("-", " ").replace(Regex("""\s+"""), " ").trim(),
+                stripAccentsSimple(value).replace("-", " ").replace(Regex("""\s+"""), " ").trim(),
+                value
+            )
+        }
+        // Pass 1: exact normalized match on label or value
+        for (k in keys) {
+            val target = stripAccentsSimple(k).replace("-", " ").replace(Regex("""\s+"""), " ").trim()
+            if (target.isBlank()) continue
+            entries.firstOrNull { (labelNorm, valueNorm, rawVal) ->
+                labelNorm == target || valueNorm == target || rawVal.equals(k, ignoreCase = true)
+            }?.let { return it.third }
+        }
+        // Pass 2: word-boundary / contains match on label
+        for (k in keys) {
+            val target = stripAccentsSimple(k).replace("-", " ").replace(Regex("""\s+"""), " ").trim()
+            if (target.length < 3) continue
+            val wordRegex = Regex("""\b${Regex.escape(target)}\b""")
+            entries.firstOrNull { (labelNorm, _, _) ->
+                wordRegex.containsMatchIn(labelNorm)
+            }?.let { return it.third }
+        }
+        return null
+    }
+
+    private fun buildJkDirectoryCandidateUrls(filter: DirectoryFilter): List<String> {
+        val base = AnimeProvider.ANIMEGRATIS.baseUrl
+        val isDubDir = filter.audio.equals("dub", ignoreCase = true)
+        val dirPath = if (isDubDir) "$base/directorio/doblado" else "$base/directorio"
+        val pageSuffix = if (filter.page > 1) "?page=${filter.page}" else ""
+        val typeLower = filter.type.trim().lowercase()
+        val statusLower = filter.status.trim().lowercase()
+        val hasGenre = filter.genre.isNotBlank()
+        val opts = jkDirectoryFilterOptions
 
         val candidates = mutableListOf<String>()
 
-        if (filter.status == "emision" && filter.type.isBlank() && filter.genre.isBlank()) {
-            candidates.add("$base/emision?p=$page")
+        fun appendPage(rawUrl: String): String {
+            if (filter.page <= 1) return rawUrl
+            val sep = if (rawUrl.contains("?")) "&" else "?"
+            return "$rawUrl${sep}page=${filter.page}"
         }
 
-        val latGenreSlug = when (filter.genre.lowercase()) {
-            "sci-fi", "ciencia-ficcion" -> "ciencia-ficcion"
-            "shounen", "shonen" -> "shonen"
-            "recuentos-de-la-vida", "slice-of-life", "recuerdos-de-la-vida" -> "recuerdos-de-la-vida"
-            "escolar", "escolares" -> "escolares"
-            else -> filter.genre.lowercase()
+        // Prioritize live-discovered nav/section URLs extracted from animegratis.net HTML
+        if (!isDubDir && !hasGenre) {
+            when {
+                typeLower in setOf("peliculas", "pelicula", "movie") && statusLower.isBlank() ->
+                    discoveredSectionUrls["peliculas"]?.let { candidates.add(appendPage(it)) }
+                typeLower in setOf("ovas", "ova") && statusLower.isBlank() ->
+                    discoveredSectionUrls["ovas"]?.let { candidates.add(appendPage(it)) }
+                statusLower in setOf("finalizado", "finalizados", "concluido") && typeLower.isBlank() ->
+                    discoveredSectionUrls["finalizado"]?.let { candidates.add(appendPage(it)) }
+                statusLower in setOf("emision", "en-emision") && typeLower.isBlank() ->
+                    discoveredSectionUrls["emision"]?.let { candidates.add(appendPage(it)) }
+            }
         }
 
-        if (latGenreSlug.isNotBlank() && filter.status.isBlank() && filter.type.isBlank()) {
-            val g = URLEncoder.encode(latGenreSlug, "UTF-8")
-            candidates.add("$base/animes?genero=$g&p=$page")
-            candidates.add("$base/genero/$g?p=$page")
-        }
-
-        // Latanime uses ?categoria= (discovered via <select name="categoria"> on /animes), NOT ?tipo=
-        val latCategories = when (filter.type.lowercase()) {
-            "animes", "tv" -> listOfNotNull(
-                opts?.categoryOptions?.get("animes"),
-                "anime"
-            ).distinct()
-            "peliculas", "pelicula", "movie" -> listOfNotNull(
-                opts?.categoryOptions?.get("peliculas"),
-                "Película",
-                "pelicula",
-                "Película Latino",
-                "pelicula-1080p"
-            ).distinct()
-            "ovas", "ova" -> listOfNotNull(
-                opts?.categoryOptions?.get("ovas"),
-                "ova",
-                opts?.categoryOptions?.get("especial"),
-                "especial",
-                "ova-latino"
-            ).distinct()
-            else -> {
-                if (filter.status.equals("finalizado", ignoreCase = true)) {
-                    listOfNotNull(opts?.categoryOptions?.get("animes"), "anime").distinct()
+        // Prioritize exact live-discovered genre link when filtering solely by genre
+        if (hasGenre && typeLower.isBlank() && statusLower.isBlank()) {
+            resolveDiscoveredGenreUrl(filter.genre)?.let { exactUrl ->
+                val adjusted = if (isDubDir && exactUrl.contains("/directorio?") && !exactUrl.contains("/directorio/doblado")) {
+                    exactUrl.replace("/directorio?", "/directorio/doblado?")
                 } else {
-                    listOf("")
+                    exactUrl
+                }
+                if (!isDubDir || adjusted.contains("/directorio/doblado")) {
+                    candidates.add(appendPage(adjusted))
                 }
             }
         }
 
-        fun buildAnimesUrl(categoryVal: String): String {
-            val params = mutableListOf("p=$page")
-            if (latGenreSlug.isNotBlank()) params.add("genero=${URLEncoder.encode(latGenreSlug, "UTF-8")}")
-            if (categoryVal.isNotBlank()) params.add("categoria=${URLEncoder.encode(categoryVal, "UTF-8")}")
-            return "$base/animes?${params.joinToString("&")}"
+        // Use dynamically discovered directory <select> / checkbox / link filter options first if available
+        if (opts != null && (typeLower.isNotBlank() || statusLower.isNotBlank() || hasGenre)) {
+            val dynType = when (typeLower) {
+                "peliculas", "pelicula", "movie" -> resolveDynamicOptionValue(opts.typeValues, listOf("película", "pelicula", "movie", "peliculas", "film"))
+                "ovas", "ova" -> resolveDynamicOptionValue(opts.typeValues, listOf("ova", "especial"))
+                "animes", "tv", "serie", "series" -> resolveDynamicOptionValue(opts.typeValues, listOf("serie", "series", "tv", "anime"))
+                else -> if (typeLower.isNotBlank()) resolveDynamicOptionValue(opts.typeValues, listOf(typeLower)) else null
+            }
+            val dynStatus = when (statusLower) {
+                "emision", "en-emision" -> resolveDynamicOptionValue(opts.statusValues, listOf("emisión", "emision", "airing"))
+                "finalizado", "finalizados", "concluido" -> resolveDynamicOptionValue(opts.statusValues, listOf("finalizado", "completed", "concluido"))
+                "estreno", "proximamente" -> resolveDynamicOptionValue(opts.statusValues, listOf("próximamente", "proximamente", "estreno"))
+                else -> if (statusLower.isNotBlank()) resolveDynamicOptionValue(opts.statusValues, listOf(statusLower)) else null
+            }
+            val dynGenre = if (hasGenre) {
+                resolveDynamicOptionValue(opts.genreValues, genreLookupKeys(filter.genre))
+            } else {
+                null
+            }
+            if (dynType != null || dynStatus != null || dynGenre != null) {
+                candidates.add(
+                    buildAnimeGratisDirectoryUrl(
+                        dirPath = dirPath,
+                        filter = filter,
+                        typeOverride = dynType,
+                        statusOverride = dynStatus,
+                        genreOverride = dynGenre,
+                        typeParamName = opts.typeParamName,
+                        statusParamName = opts.statusParamName,
+                        genreParamName = opts.genreParamName
+                    )
+                )
+            }
         }
 
-        latCategories.forEach { cat ->
-            candidates.add(buildAnimesUrl(cat))
+        // Dedicated movie routes, query param variants, and JSON catalog API fallbacks
+        if (typeLower in setOf("peliculas", "pelicula", "movie")) {
+            if (!isDubDir && !hasGenre && statusLower.isBlank()) {
+                candidates.add("$base/peliculas$pageSuffix")
+                candidates.add("$base/directorio/peliculas$pageSuffix")
+                candidates.add("$base/pelicula$pageSuffix")
+                candidates.add("$base/tipo/pelicula$pageSuffix")
+            }
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "movie"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "pelicula"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "Película"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "peliculas"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "pelicula", typeParamName = "tipo"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "Película", typeParamName = "tipo"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "movie", typeParamName = "format"))
+            candidates.add(appendPage("$base/api/animes?type=movie"))
+            candidates.add(appendPage("$base/api/animes?type=pelicula"))
+            candidates.add(appendPage("$base/api/animes/search?type=movie"))
+        } else if (!hasGenre) {
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter))
         }
 
-        if (candidates.isEmpty()) {
-            candidates.add("$base/animes?p=$page")
-        }
+        if (hasGenre) {
+            val keys = genreLookupKeys(filter.genre)
+            val displayEs = keys.firstOrNull().orEmpty()
+            val slugKey = normalizeGenreKey(filter.genre)
+            val slugVariants = keys
+                .map { stripAccentsSimple(it).replace(Regex("""\s+"""), "-") }
+                .filter { it.isNotBlank() }
+                .distinct()
+            val valueVariants = buildList {
+                if (displayEs.isNotBlank()) add(displayEs)
+                if (slugKey.isNotBlank()) add(slugKey)
+                keys.firstOrNull { stripAccentsSimple(it) != stripAccentsSimple(displayEs) && stripAccentsSimple(it) != slugKey }
+                    ?.let { add(it) }
+            }.distinct().take(3)
 
+            val paramNames = buildList {
+                learnedGenreParam?.let { add(it) }
+                opts?.genreParamName?.let { add(it) }
+                add("genre")
+                add("genero")
+                add("genres")
+            }.distinct()
+
+            // Try learned dedicated path prefix early if available
+            val learnedPrefix = learnedGenrePathPrefix
+            if (!learnedPrefix.isNullOrBlank() && typeLower.isBlank() && statusLower.isBlank() && !isDubDir) {
+                slugVariants.take(2).forEach { s ->
+                    candidates.add("$base$learnedPrefix${URLEncoder.encode(s, "UTF-8")}$pageSuffix")
+                }
+            }
+
+            // Primary query-parameter combinations (first 2 param names, e.g. genre & genero)
+            for (pName in paramNames.take(2)) {
+                for (gVal in valueVariants) {
+                    candidates.add(
+                        buildAnimeGratisDirectoryUrl(
+                            dirPath = dirPath,
+                            filter = filter,
+                            genreOverride = gVal,
+                            genreParamName = pName
+                        )
+                    )
+                }
+            }
+
+            // Dedicated genre path routes (tried before rarer query param names)
+            if (typeLower.isBlank() && statusLower.isBlank() && !isDubDir) {
+                val primarySlug = URLEncoder.encode(slugVariants.firstOrNull() ?: slugKey, "UTF-8")
+                candidates.add("$base/genero/$primarySlug$pageSuffix")
+                candidates.add("$base/generos/$primarySlug$pageSuffix")
+                candidates.add("$base/directorio/genero/$primarySlug$pageSuffix")
+                slugVariants.drop(1).take(1).forEach { altSlug ->
+                    val enc = URLEncoder.encode(altSlug, "UTF-8")
+                    candidates.add("$base/genero/$enc$pageSuffix")
+                    candidates.add("$base/genre/$enc$pageSuffix")
+                }
+            }
+
+            // Secondary query-parameter names (e.g. genres)
+            for (pName in paramNames.drop(2)) {
+                for (gVal in valueVariants.take(2)) {
+                    candidates.add(
+                        buildAnimeGratisDirectoryUrl(
+                            dirPath = dirPath,
+                            filter = filter,
+                            genreOverride = gVal,
+                            genreParamName = pName
+                        )
+                    )
+                }
+            }
+
+            // JSON catalog API fallbacks
+            if (typeLower.isBlank() && statusLower.isBlank() && !isDubDir) {
+                val primaryVal = URLEncoder.encode(displayEs.ifBlank { slugKey }, "UTF-8")
+                val slugVal = URLEncoder.encode(slugKey, "UTF-8")
+                candidates.add(appendPage("$base/api/animes?genre=$primaryVal"))
+                candidates.add(appendPage("$base/api/animes?genre=$slugVal"))
+                candidates.add(appendPage("$base/api/animes?genero=$slugVal"))
+            }
+        }
+        if (typeLower in setOf("animes", "tv", "serie", "series")) {
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "seasonal"))
+        }
+        if (typeLower in setOf("ovas", "ova")) {
+            if (!isDubDir && !hasGenre && statusLower.isBlank()) {
+                candidates.add("$base/ovas$pageSuffix")
+            }
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "ova"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "OVA"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, typeOverride = "especial"))
+        }
+        if (statusLower in setOf("finalizado", "finalizados", "concluido")) {
+            if (!isDubDir && !hasGenre && typeLower.isBlank()) {
+                candidates.add("$base/finalizados$pageSuffix")
+                candidates.add("$base/directorio/finalizados$pageSuffix")
+            }
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, statusOverride = "Finalizado"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, statusOverride = "finalizado"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, statusOverride = "completed"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, statusOverride = "Finalizado", statusParamName = "estado"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, statusOverride = "finalizado", statusParamName = "estado"))
+            candidates.add(appendPage("$base/api/animes?status=completed"))
+            candidates.add(appendPage("$base/api/animes?status=finalizado"))
+        }
+        if (statusLower in setOf("emision", "en-emision")) {
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, statusOverride = "En emisión"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, statusOverride = "emision"))
+            candidates.add(buildAnimeGratisDirectoryUrl(dirPath, filter, statusOverride = "emision", statusParamName = "estado"))
+        }
         return candidates.distinct()
     }
 

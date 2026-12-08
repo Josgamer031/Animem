@@ -29,7 +29,7 @@ data class CloudFavoriteDoc(
     val type: String = "",
     val status: String = "",
     val totalEpisodesText: String = "",
-    val providerId: String = AnimeProvider.JKANIME.id,
+    val providerId: String = AnimeProvider.ANIMEGRATIS.id,
     val profileId: String = "default",
     val watchStatus: String = WatchStatus.WATCHING.name,
     val addedAtMillis: Long = 0L,
@@ -47,7 +47,7 @@ data class CloudFavoriteDoc(
             type = type,
             status = status,
             totalEpisodesText = totalEpisodesText,
-            providerId = providerId.ifBlank { AnimeProvider.JKANIME.id },
+            providerId = providerId.ifBlank { AnimeProvider.ANIMEGRATIS.id },
             profileId = profileId.ifBlank { "default" },
             addedAtMillis = addedAtMillis,
             watchStatus = parsedStatus
@@ -67,7 +67,7 @@ data class CloudHistoryDoc(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val updatedAtMillis: Long = 0L,
-    val providerId: String = AnimeProvider.JKANIME.id,
+    val providerId: String = AnimeProvider.ANIMEGRATIS.id,
     val episodeUrl: String = "",
     val profileId: String = "default",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -83,7 +83,7 @@ data class CloudHistoryDoc(
             positionMs = positionMs.coerceAtLeast(0L),
             durationMs = durationMs.coerceAtLeast(0L),
             updatedAtMillis = updatedAtMillis.coerceAtLeast(0L),
-            providerId = providerId.ifBlank { AnimeProvider.JKANIME.id },
+            providerId = providerId.ifBlank { AnimeProvider.ANIMEGRATIS.id },
             episodeUrl = episodeUrl,
             profileId = profileId.ifBlank { "default" }
         )
@@ -100,7 +100,7 @@ data class CloudProfileDoc(
     val avatarKey: String = "kitsune",
     val pinHash: String = "",
     val customAvatarData: String = "",
-    val preferredProviderId: String = AnimeProvider.JKANIME.id,
+    val preferredProviderId: String = AnimeProvider.ANIMEGRATIS.id,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -121,11 +121,7 @@ data class CloudProfileDoc(
             id = resolvedId.take(64),
             name = name.trim().take(24),
             avatarKey = avatarKey.trim().ifBlank { "kitsune" }.take(32),
-            preferredProviderId = if (preferredProviderId == AnimeProvider.LATANIME.id) {
-                AnimeProvider.LATANIME.id
-            } else {
-                AnimeProvider.JKANIME.id
-            },
+            preferredProviderId = AnimeProvider.ANIMEGRATIS.id,
             createdAtMillis = safeCreated,
             updatedAtMillis = safeUpdated,
             pinHash = safePinHash,
@@ -515,11 +511,7 @@ class CloudSyncRepository(context: Context) {
         profile: UserProfile,
         exists: Boolean
     ) {
-        val validProvider = if (profile.preferredProviderId == AnimeProvider.LATANIME.id) {
-            AnimeProvider.LATANIME.id
-        } else {
-            AnimeProvider.JKANIME.id
-        }
+        val validProvider = AnimeProvider.ANIMEGRATIS.id
         val cleanName = profile.name.trim().ifBlank { "Perfil" }.take(24)
         val cleanAvatar = profile.avatarKey.trim().ifBlank { "kitsune" }.take(32)
         val cleanPinHash = profile.pinHash.trim().take(128)
@@ -566,11 +558,7 @@ class CloudSyncRepository(context: Context) {
         favorite: FavoriteAnime,
         exists: Boolean
     ) {
-        val validProvider = if (favorite.providerId == AnimeProvider.LATANIME.id) {
-            AnimeProvider.LATANIME.id
-        } else {
-            AnimeProvider.JKANIME.id
-        }
+        val validProvider = AnimeProvider.ANIMEGRATIS.id
         val ref = favoritesCol(userId).document(docId)
         if (!exists) {
             val createMap = hashMapOf<String, Any>(
@@ -614,11 +602,7 @@ class CloudSyncRepository(context: Context) {
         entry: WatchHistoryEntry,
         exists: Boolean
     ) {
-        val validProvider = if (entry.providerId == AnimeProvider.LATANIME.id) {
-            AnimeProvider.LATANIME.id
-        } else {
-            AnimeProvider.JKANIME.id
-        }
+        val validProvider = AnimeProvider.ANIMEGRATIS.id
         val ref = historyCol(userId).document(docId)
         if (!exists) {
             val createMap = hashMapOf<String, Any>(

@@ -18,27 +18,18 @@ enum class AnimeProvider(
     val baseUrl: String,
     val badgeText: String
 ) {
-    JKANIME(
-        id = "jkanime",
-        displayName = "JKAnime",
-        shortLabel = "Sub Español",
-        baseUrl = "https://jkanime.net",
-        badgeText = "JKAnime"
-    ),
-    LATANIME(
-        id = "latanime",
-        displayName = "Latanime",
-        shortLabel = "Español Latino",
-        baseUrl = "https://latanime.org",
-        badgeText = "Latino"
+    ANIMEGRATIS(
+        id = "animegratis",
+        displayName = "AnimeGratis",
+        shortLabel = "AnimeGratis",
+        baseUrl = "https://animegratis.net",
+        badgeText = "AnimeGratis"
     );
 
-    fun audioTypeLabel(): String =
-        if (this == LATANIME) "Doblado" else "Subtitulado"
+    fun audioTypeLabel(): String = "Sub / Dob"
 
     companion object {
-        fun fromId(id: String?): AnimeProvider =
-            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: JKANIME
+        fun fromId(id: String?): AnimeProvider = ANIMEGRATIS
     }
 }
 
@@ -51,11 +42,11 @@ data class AnimeSummary(
     val status: String = "",
     val episodeBadge: String = "",
     val synopsisSnippet: String = "",
-    val provider: AnimeProvider = AnimeProvider.JKANIME,
-    val hasSub: Boolean = provider == AnimeProvider.JKANIME,
-    val hasDub: Boolean = provider == AnimeProvider.LATANIME,
-    val pairedSubSlug: String = if (provider == AnimeProvider.JKANIME) slug else "",
-    val pairedDubSlug: String = if (provider == AnimeProvider.LATANIME) slug else ""
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS,
+    val hasSub: Boolean = true,
+    val hasDub: Boolean = false,
+    val pairedSubSlug: String = slug,
+    val pairedDubSlug: String = ""
 ) {
     val hasBothAudio: Boolean get() = hasSub && hasDub
     fun audioLabel(): String = when {
@@ -73,7 +64,9 @@ data class LatestEpisode(
     val episodeUrl: String,
     val coverUrl: String,
     val typeLabel: String = "",
-    val provider: AnimeProvider = AnimeProvider.JKANIME
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS,
+    val hasSub: Boolean = true,
+    val hasDub: Boolean = false
 )
 
 data class HomeFeed(
@@ -81,7 +74,7 @@ data class HomeFeed(
     val latestEpisodes: List<LatestEpisode> = emptyList(),
     val airing: List<AnimeSummary> = emptyList(),
     val recentAdded: List<AnimeSummary> = emptyList(),
-    val provider: AnimeProvider = AnimeProvider.JKANIME
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS
 )
 
 data class HomeSupplementarySections(
@@ -90,7 +83,7 @@ data class HomeSupplementarySections(
     val movies: List<AnimeSummary> = emptyList(),
     val ovas: List<AnimeSummary> = emptyList(),
     val completed: List<AnimeSummary> = emptyList(),
-    val provider: AnimeProvider = AnimeProvider.JKANIME
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS
 )
 
 data class EpisodeItem(
@@ -98,7 +91,7 @@ data class EpisodeItem(
     val label: String,
     val url: String,
     val thumbnailUrl: String = "",
-    val provider: AnimeProvider = AnimeProvider.JKANIME
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS
 )
 
 data class EpisodePageRange(
@@ -114,7 +107,7 @@ data class AnimeRelation(
     val chronologyOrder: Int = 0,
     val yearHint: Int? = null,
     val isCurrent: Boolean = false,
-    val provider: AnimeProvider = AnimeProvider.JKANIME
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS
 )
 
 data class AnimeDetail(
@@ -132,14 +125,20 @@ data class AnimeDetail(
     val episodes: List<EpisodeItem> = emptyList(),
     val pageRanges: List<EpisodePageRange> = emptyList(),
     val relations: List<AnimeRelation> = emptyList(),
-    val provider: AnimeProvider = AnimeProvider.JKANIME
-)
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS,
+    val hasSub: Boolean = true,
+    val hasDub: Boolean = false,
+    val hasCastellano: Boolean = false
+) {
+    val hasBothAudio: Boolean get() = hasSub && (hasDub || hasCastellano)
+}
 
 data class VideoServer(
     val name: String,
     val rawUrl: String,
     val decodedEmbedUrl: String,
-    val isInternalJkPlayer: Boolean = false
+    val isInternalJkPlayer: Boolean = false,
+    val audioType: String = "" // "", "sub", "dub", "castellano"
 )
 
 data class EpisodePlaybackInfo(
@@ -170,8 +169,9 @@ data class DirectoryFilter(
     val status: String = "",
     val type: String = "",
     val genre: String = "",
+    val audio: String = "all", // "all", "sub", "dub"
     val page: Int = 1,
-    val provider: AnimeProvider = AnimeProvider.JKANIME
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS
 )
 
 @Serializable
@@ -183,7 +183,7 @@ data class WatchHistoryEntry(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val updatedAtMillis: Long = System.currentTimeMillis(),
-    val providerId: String = AnimeProvider.JKANIME.id,
+    val providerId: String = AnimeProvider.ANIMEGRATIS.id,
     val episodeUrl: String = "",
     val profileId: String = "default",
     val genres: List<String> = emptyList()
@@ -194,7 +194,7 @@ data class UserProfile(
     val id: String,
     val name: String,
     val avatarKey: String = "kitsune",
-    val preferredProviderId: String = AnimeProvider.JKANIME.id,
+    val preferredProviderId: String = AnimeProvider.ANIMEGRATIS.id,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = createdAtMillis,
     val customAvatarPath: String = "",
@@ -221,9 +221,9 @@ data class ScheduleItem(
     val coverUrl: String = "",
     val releaseTime: String = "",
     val episodeLabel: String = "",
-    val provider: AnimeProvider = AnimeProvider.JKANIME,
-    val hasSub: Boolean = provider == AnimeProvider.JKANIME,
-    val hasDub: Boolean = provider == AnimeProvider.LATANIME
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS,
+    val hasSub: Boolean = true,
+    val hasDub: Boolean = false
 )
 
 data class ScheduleDay(
@@ -233,7 +233,7 @@ data class ScheduleDay(
 )
 
 data class AnimeSchedule(
-    val provider: AnimeProvider,
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS,
     val days: List<ScheduleDay> = emptyList()
 )
 
@@ -253,7 +253,7 @@ data class FavoriteAnime(
     val type: String = "",
     val status: String = "",
     val totalEpisodesText: String = "",
-    val providerId: String = AnimeProvider.JKANIME.id,
+    val providerId: String = AnimeProvider.ANIMEGRATIS.id,
     val profileId: String = "default",
     val addedAtMillis: Long = System.currentTimeMillis(),
     val watchStatus: WatchStatus = WatchStatus.WATCHING,
@@ -394,8 +394,14 @@ fun computeProfileWatchStats(
     }
 
     val totalMs = distinctEpisodes.sumOf(::entryWatchedMs)
-    val jkCount = distinctEpisodes.count { it.providerId == AnimeProvider.JKANIME.id }
-    val latCount = distinctEpisodes.count { it.providerId == AnimeProvider.LATANIME.id }
+    val latCount = distinctEpisodes.count { entry ->
+        entry.providerId.equals("latanime", ignoreCase = true) ||
+            entry.animeSlug.contains("latino", ignoreCase = true) ||
+            entry.animeSlug.contains("doblado", ignoreCase = true) ||
+            entry.episodeUrl.contains("doblado", ignoreCase = true) ||
+            entry.episodeUrl.contains("latino", ignoreCase = true)
+    }
+    val jkCount = (distinctEpisodes.size - latCount).coerceAtLeast(0)
     val completedCount = favorites.count { it.watchStatus == WatchStatus.COMPLETED }
 
     // Aggregate top favorite genres weighted by watched episodes in the selected period
@@ -739,13 +745,13 @@ sealed interface LaunchDeepLink {
         val episodeNumber: Int,
         val animeTitle: String = "",
         val coverUrl: String = "",
-        val providerId: String = AnimeProvider.JKANIME.id,
+        val providerId: String = AnimeProvider.ANIMEGRATIS.id,
         val episodeUrl: String = ""
     ) : LaunchDeepLink
 
     data class OpenAnimeDetail(
         val slug: String,
-        val providerId: String = AnimeProvider.JKANIME.id
+        val providerId: String = AnimeProvider.ANIMEGRATIS.id
     ) : LaunchDeepLink
 
     data class OpenTab(
@@ -797,7 +803,7 @@ data class OfflineEpisodeDownload(
     val coverUrl: String = "",
     val episodeNumber: Int,
     val episodeUrl: String = "",
-    val providerId: String = AnimeProvider.JKANIME.id,
+    val providerId: String = AnimeProvider.ANIMEGRATIS.id,
     val streamUrl: String = "",
     val isHls: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
@@ -853,8 +859,13 @@ data class UserPreferences(
     val seenCommunityPostReplies: Map<String, Int> = emptyMap(),
     val recentSearchesByProfile: Map<String, List<String>> = emptyMap(),
     val appWallpaperUri: String = "",
-    val appWallpaperDimAlpha: Float = 0.62f
+    val appWallpaperDimAlpha: Float = 0.62f,
+    val preferredAudio: String = "ask" // "ask", "sub", "dub"
 ) {
+    val isDubPreferred: Boolean get() = preferredAudio.equals("dub", ignoreCase = true)
+    val isSubPreferred: Boolean get() = preferredAudio.equals("sub", ignoreCase = true)
+    val shouldAskAudio: Boolean get() = !isDubPreferred && !isSubPreferred
+
     fun recentSearchesForProfile(profileId: String): List<String> {
         val cleanId = profileId.trim().ifBlank { "default" }
         recentSearchesByProfile[cleanId]?.let { return it }
@@ -896,7 +907,7 @@ data class CommunityPost(
     val spoiler: Boolean = false,
     val animeSlug: String = "",
     val animeTitle: String = "",
-    val providerId: String = AnimeProvider.JKANIME.id,
+    val providerId: String = AnimeProvider.ANIMEGRATIS.id,
     val likesCount: Int = 0,
     val likedUserIds: List<String> = emptyList(),
     val repliesCount: Int = 0,
@@ -1023,7 +1034,7 @@ data class AnimeShort(
     val animeSlug: String = "",
     val animeTitle: String = "",
     val coverUrl: String = "",
-    val providerId: String = AnimeProvider.JKANIME.id,
+    val providerId: String = AnimeProvider.ANIMEGRATIS.id,
     val episodeNumber: Int = 1,
     val episodeUrl: String = "",
     val startPositionMs: Long = 0L,
@@ -1058,7 +1069,12 @@ data class AnimeShort(
     fun providerEnum(): AnimeProvider = AnimeProvider.fromId(providerId)
 
     fun audioLabel(): String =
-        if (providerId.equals(AnimeProvider.LATANIME.id, ignoreCase = true)) {
+        if (providerId.equals("latanime", ignoreCase = true) ||
+            animeSlug.contains("latino", ignoreCase = true) ||
+            animeSlug.contains("doblado", ignoreCase = true) ||
+            episodeUrl.contains("latino", ignoreCase = true) ||
+            episodeUrl.contains("doblado", ignoreCase = true)
+        ) {
             "Doblado Latino"
         } else {
             "Subtitulado"

@@ -147,7 +147,7 @@ class CommunityRepository(context: Context) {
         spoiler: Boolean = false,
         animeSlug: String = "",
         animeTitle: String = "",
-        providerId: String = AnimeProvider.JKANIME.id,
+        providerId: String = AnimeProvider.ANIMEGRATIS.id,
         authorNameOverride: String = ""
     ): Result<Unit> {
         val cleanContent = content.trim()

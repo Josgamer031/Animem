@@ -154,8 +154,8 @@ object GlobalSearchMatcher {
      * - Accepts "latino", "doblado", "dub", or "audio espanol" markers (not just the literal word "latino").
      */
     fun isLatinoDubEntry(summary: AnimeSummary): Boolean {
-        if (summary.provider != AnimeProvider.LATANIME) return false
         if (isCastellanoEntry(summary) || isExplicitSubbedLatanimeEntry(summary)) return false
+        if (summary.hasDub) return true
         val text = stripAccents("${summary.slug} ${summary.title} ${summary.type} ${summary.status}".lowercase())
         return "latino" in text ||
             "doblado" in text ||
@@ -163,11 +163,10 @@ object GlobalSearchMatcher {
     }
 
     /**
-     * Broader check for Latanime entries that are not Castellano and not explicitly marked Subtitulado.
+     * Broader check for entries that are not Castellano and not explicitly marked Subtitulado-only.
      */
     fun isAcceptableLatanimeDub(summary: AnimeSummary): Boolean {
-        if (summary.provider != AnimeProvider.LATANIME) return false
-        return !isCastellanoEntry(summary) && !isExplicitSubbedLatanimeEntry(summary)
+        return !isCastellanoEntry(summary) && (summary.hasDub || !isExplicitSubbedLatanimeEntry(summary))
     }
 
     fun latinoMatchPriority(summary: AnimeSummary): Int {
@@ -348,7 +347,7 @@ object GlobalSearchMatcher {
             }
             .sortedByDescending(::latinoMatchPriority)
 
-        fun addEntry(summary: AnimeSummary) {
+        fun addEntry(summary: AnimeSummary, isDubBucket: Boolean) {
             val tKey = normalizeTitleKey(summary.title)
             val sKey = normalizeSlugKey(summary.slug)
             val cKey = compactKey(tKey)
@@ -357,12 +356,13 @@ object GlobalSearchMatcher {
                 ?: (sKey.takeIf { it.isNotBlank() }?.let { slugIndex[it] })
                 ?: (cKey.takeIf { it.length >= 4 }?.let { compactIndex[it] })
 
-            val matched = exact ?: findFuzzyMatch(summary, entries)
+            val matched = exact ?: findFuzzyMatch(summary, isDubBucket, entries)
 
             if (matched != null) {
-                if (summary.provider == AnimeProvider.JKANIME && matched.jkAnime == null) {
+                if (!isDubBucket && matched.jkAnime == null) {
                     matched.jkAnime = summary
-                } else if (summary.provider == AnimeProvider.LATANIME && matched.latAnime == null) {
+                }
+                if ((isDubBucket || summary.hasDub) && matched.latAnime == null) {
                     matched.latAnime = summary
                 }
                 if (tKey.isNotBlank()) titleIndex.putIfAbsent(tKey, matched)
@@ -372,8 +372,8 @@ object GlobalSearchMatcher {
             }
 
             val created = MutableMergeEntry(
-                jkAnime = if (summary.provider == AnimeProvider.JKANIME) summary else null,
-                latAnime = if (summary.provider == AnimeProvider.LATANIME) summary else null,
+                jkAnime = if (!isDubBucket || summary.hasSub) summary else null,
+                latAnime = if (isDubBucket || summary.hasDub) summary else null,
                 order = entries.size
             )
             entries.add(created)
@@ -386,12 +386,12 @@ object GlobalSearchMatcher {
         if (isBrowseAll) {
             val maxSize = maxOf(jkItems.size, filteredLatItems.size)
             for (i in 0 until maxSize) {
-                if (i < jkItems.size) addEntry(jkItems[i])
-                if (i < filteredLatItems.size) addEntry(filteredLatItems[i])
+                if (i < jkItems.size) addEntry(jkItems[i], isDubBucket = false)
+                if (i < filteredLatItems.size) addEntry(filteredLatItems[i], isDubBucket = true)
             }
         } else {
-            jkItems.forEach(::addEntry)
-            filteredLatItems.forEach(::addEntry)
+            jkItems.forEach { addEntry(it, isDubBucket = false) }
+            filteredLatItems.forEach { addEntry(it, isDubBucket = true) }
         }
 
         val qNorm = normalizeTitleKey(query)
@@ -446,7 +446,7 @@ object GlobalSearchMatcher {
             latItems.filter { !isCastellanoEntry(it) }
         }).sortedByDescending(::latinoMatchPriority)
 
-        fun addEntry(summary: AnimeSummary) {
+        fun addEntry(summary: AnimeSummary, isDubBucket: Boolean) {
             val tKey = normalizeTitleKey(summary.title)
             val sKey = normalizeSlugKey(summary.slug)
             val cKey = compactKey(tKey)
@@ -455,12 +455,13 @@ object GlobalSearchMatcher {
                 ?: (sKey.takeIf { it.isNotBlank() }?.let { slugIndex[it] })
                 ?: (cKey.takeIf { it.length >= 4 }?.let { compactIndex[it] })
 
-            val matched = exact ?: findFuzzyMatch(summary, entries)
+            val matched = exact ?: findFuzzyMatch(summary, isDubBucket, entries)
 
             if (matched != null) {
-                if (summary.provider == AnimeProvider.JKANIME && matched.jkAnime == null) {
+                if (!isDubBucket && matched.jkAnime == null) {
                     matched.jkAnime = summary
-                } else if (summary.provider == AnimeProvider.LATANIME && matched.latAnime == null) {
+                }
+                if ((isDubBucket || summary.hasDub) && matched.latAnime == null) {
                     matched.latAnime = summary
                 }
                 if (tKey.isNotBlank()) titleIndex.putIfAbsent(tKey, matched)
@@ -469,8 +470,8 @@ object GlobalSearchMatcher {
                 return
             }
             val created = MutableMergeEntry(
-                jkAnime = if (summary.provider == AnimeProvider.JKANIME) summary else null,
-                latAnime = if (summary.provider == AnimeProvider.LATANIME) summary else null,
+                jkAnime = if (!isDubBucket || summary.hasSub) summary else null,
+                latAnime = if (isDubBucket || summary.hasDub) summary else null,
                 order = entries.size
             )
             entries.add(created)
@@ -481,8 +482,8 @@ object GlobalSearchMatcher {
 
         val maxSize = maxOf(jkItems.size, validLat.size)
         for (i in 0 until maxSize) {
-            if (i < jkItems.size) addEntry(jkItems[i])
-            if (i < validLat.size) addEntry(validLat[i])
+            if (i < jkItems.size) addEntry(jkItems[i], isDubBucket = false)
+            if (i < validLat.size) addEntry(validLat[i], isDubBucket = true)
         }
 
         return entries.map { entry ->
@@ -519,10 +520,11 @@ object GlobalSearchMatcher {
 
     private fun findFuzzyMatch(
         incoming: AnimeSummary,
+        isDubBucket: Boolean,
         entries: List<MutableMergeEntry>
     ): MutableMergeEntry? {
         return entries.firstOrNull { entry ->
-            val opposite = if (incoming.provider == AnimeProvider.JKANIME) {
+            val opposite = if (!isDubBucket) {
                 if (entry.jkAnime != null) null else entry.latAnime
             } else {
                 if (entry.latAnime != null) null else entry.jkAnime

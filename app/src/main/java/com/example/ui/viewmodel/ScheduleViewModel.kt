@@ -57,7 +57,7 @@ class ScheduleViewModel(private val repository: JkAnimeRepository) : ViewModel()
 
     fun loadSchedule(
         isRefresh: Boolean = true,
-        provider: AnimeProvider = AnimeProvider.JKANIME
+        provider: AnimeProvider = AnimeProvider.ANIMEGRATIS
     ) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {

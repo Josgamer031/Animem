@@ -329,11 +329,7 @@ fun HomeScreen(
     var activeHeroCoverUrl by remember { mutableStateOf<String?>(null) }
     val heroPalette = rememberCoverPalette(
         imageUrl = activeHeroCoverUrl,
-        fallbackAccent = if (selectedProvider == AnimeProvider.LATANIME) {
-            MaterialTheme.colorScheme.secondary
-        } else {
-            MaterialTheme.colorScheme.primary
-        }
+        fallbackAccent = MaterialTheme.colorScheme.primary
     )
     val isHeaderScrolled by remember {
         derivedStateOf {
@@ -703,13 +699,27 @@ private fun HomeFeedContent(
         feed.airing.distinctBy { "${it.provider.id}_${it.slug}" }
     }
     val distinctMovies = remember(supplementary.movies) {
-        supplementary.movies.distinctBy { "${it.provider.id}_${it.slug}" }
+        supplementary.movies
+            .filterNot { com.example.data.JkAnimeParser.isSectionPlaceholderItem(it.title, it.slug) }
+            .distinctBy { "${it.provider.id}_${it.slug}" }
     }
     val distinctOvas = remember(supplementary.ovas) {
-        supplementary.ovas.distinctBy { "${it.provider.id}_${it.slug}" }
+        supplementary.ovas
+            .filterNot { com.example.data.JkAnimeParser.isSectionPlaceholderItem(it.title, it.slug) }
+            .distinctBy { "${it.provider.id}_${it.slug}" }
     }
-    val distinctCompleted = remember(supplementary.completed) {
-        supplementary.completed.distinctBy { "${it.provider.id}_${it.slug}" }
+    val distinctCompleted = remember(supplementary.completed, distinctAiring, distinctTodaySchedule) {
+        val activeSlugs = buildSet {
+            distinctAiring.forEach { add(it.slug.lowercase()) }
+            distinctTodaySchedule.forEach { add(it.slug.lowercase()) }
+        }
+        supplementary.completed
+            .filterNot { item ->
+                com.example.data.JkAnimeParser.isSectionPlaceholderItem(item.title, item.slug) ||
+                    com.example.data.JkAnimeParser.isUpcomingOrAiring(item) ||
+                    (item.slug.lowercase() in activeSlugs && !com.example.data.JkAnimeParser.isExplicitlyCompleted(item))
+            }
+            .distinctBy { "${it.provider.id}_${it.slug}" }
     }
     val distinctRecent = remember(feed.recentAdded) {
         feed.recentAdded.distinctBy { "${it.provider.id}_${it.slug}" }
@@ -852,8 +862,8 @@ private fun HomeFeedContent(
                                     subtitle = fav.status.ifBlank { fav.totalEpisodesText },
                                     sharedElementKey = if (sharedKey in favoriteKeys) sharedKey else null,
                                     onClick = { onOpenAnime(fav.animeSlug, fav.providerId) },
-                                    hasDub = favProvider == AnimeProvider.LATANIME || hasPair,
-                                    hasSub = favProvider == AnimeProvider.JKANIME || hasPair,
+                                    hasDub = fav.providerId == "latanime" || fav.animeSlug.contains("latino", ignoreCase = true) || hasPair,
+                                    hasSub = true,
                                     modifier = Modifier.width(posterWidth),
                                     testTag = "home_fav_card_${fav.animeSlug}"
                                 )
@@ -944,7 +954,7 @@ private fun HomeFeedContent(
                             StaggeredReveal(index = index, maxStaggerItems = 5) {
                                 LatestEpisodeCard(
                                     animeTitle = ep.animeTitle,
-                                    episodeLabel = "${ep.episodeLabel} · ${ep.provider.audioTypeLabel()}",
+                                    episodeLabel = ep.episodeLabel,
                                     coverUrl = ep.coverUrl,
                                     onPlayClick = {
                                         onPlayEpisode(
@@ -1313,7 +1323,8 @@ private fun FeaturedHeroCarousel(
     onOpenAnime: (slug: String, providerId: String) -> Unit
 ) {
     val uniqueItems = remember(items) {
-        items.distinctBy { "${it.provider.id}_${it.slug}" }
+        com.example.data.JkAnimeParser.deduplicateDistinctAnimes(items)
+            .distinctBy { "${it.provider.id}_${it.slug}" }
     }
     if (uniqueItems.isEmpty()) return
 
@@ -1519,7 +1530,7 @@ private fun FeaturedHeroCarousel(
                     }
 
                     Text(
-                        text = anime.title,
+                        text = com.example.data.JkAnimeParser.cleanTitleSuffix(anime.title),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
@@ -1537,13 +1548,6 @@ private fun FeaturedHeroCarousel(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    com.example.ui.components.AudioAvailabilityBadges(
-                        hasDub = anime.hasDub,
-                        hasSub = anime.hasSub,
-                        onDarkSurface = true
-                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -3697,11 +3701,7 @@ private fun ContinueWatchingCard(
                     )
                 }
                 Surface(
-                    color = if (entryProvider == AnimeProvider.LATANIME) {
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.92f)
-                    } else {
-                        Color(0xBA07090F)
-                    },
+                    color = Color(0xBA07090F),
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
                     modifier = Modifier
@@ -3712,11 +3712,7 @@ private fun ContinueWatchingCard(
                         text = entryProvider.audioTypeLabel(),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (entryProvider == AnimeProvider.LATANIME) {
-                            MaterialTheme.colorScheme.onSecondary
-                        } else {
-                            Color.White
-                        },
+                        color = Color.White,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }

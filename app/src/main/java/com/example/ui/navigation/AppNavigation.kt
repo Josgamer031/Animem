@@ -43,14 +43,12 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -127,7 +125,6 @@ import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LaunchProfileGateScreen
-import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.viewmodel.AnimeDetailViewModel
@@ -162,12 +159,9 @@ object HistoryRoute
 object CommunityRoute
 
 @Serializable
-object NewsRoute
-
-@Serializable
 data class AnimeDetailRoute(
     val slug: String,
-    val providerId: String = AnimeProvider.JKANIME.id
+    val providerId: String = AnimeProvider.ANIMEGRATIS.id
 )
 
 @Serializable
@@ -176,8 +170,9 @@ data class PlayerRoute(
     val episodeNumber: Int,
     val animeTitle: String = "",
     val coverUrl: String = "",
-    val providerId: String = AnimeProvider.JKANIME.id,
-    val episodeUrl: String = ""
+    val providerId: String = AnimeProvider.ANIMEGRATIS.id,
+    val episodeUrl: String = "",
+    val audioMode: String = ""
 )
 
 private data class TopLevelDestination(
@@ -209,13 +204,6 @@ private val TOP_DESTINATIONS = listOf(
         selectedIcon = Icons.Rounded.CalendarMonth,
         unselectedIcon = Icons.Outlined.CalendarMonth,
         testTag = "nav_schedule"
-    ),
-    TopLevelDestination(
-        route = NewsRoute,
-        labelRes = R.string.nav_news,
-        selectedIcon = Icons.Rounded.Newspaper,
-        unselectedIcon = Icons.Outlined.Newspaper,
-        testTag = "nav_news"
     ),
     TopLevelDestination(
         route = CommunityRoute,
@@ -479,17 +467,17 @@ private fun KitsuneMainShell(
         dest.hasRoute<HomeRoute>() ||
             dest.hasRoute<ExploreRoute>() ||
             dest.hasRoute<ScheduleRoute>() ||
-            dest.hasRoute<NewsRoute>() ||
             dest.hasRoute<CommunityRoute>() ||
             dest.hasRoute<HistoryRoute>()
     } ?: true
+
+    var pendingCommunityTab by rememberSaveable { mutableStateOf("") }
 
     fun navigateTopLevel(target: Any) {
         val alreadyHere = when (target) {
             is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
             is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
             is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
-            is NewsRoute -> currentDest?.hasRoute<NewsRoute>() == true
             is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
             is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
             else -> false
@@ -616,7 +604,6 @@ private fun KitsuneMainShell(
                                             is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
                                             is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
                                             is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
-                                            is NewsRoute -> currentDest?.hasRoute<NewsRoute>() == true
                                             is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
                                             is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
                                             else -> false
@@ -720,7 +707,6 @@ private fun KitsuneMainShell(
                                             is HomeRoute -> currentDest?.hasRoute<HomeRoute>() == true
                                             is ExploreRoute -> currentDest?.hasRoute<ExploreRoute>() == true
                                             is ScheduleRoute -> currentDest?.hasRoute<ScheduleRoute>() == true
-                                            is NewsRoute -> currentDest?.hasRoute<NewsRoute>() == true
                                             is CommunityRoute -> currentDest?.hasRoute<CommunityRoute>() == true
                                             is HistoryRoute -> currentDest?.hasRoute<HistoryRoute>() == true
                                             else -> false
@@ -829,7 +815,10 @@ private fun KitsuneMainShell(
                                             onOpenSearch = { navigateTopLevel(ExploreRoute) },
                                             onOpenExplore = { navigateTopLevel(ExploreRoute) },
                                             onOpenSchedule = { navigateTopLevel(ScheduleRoute) },
-                                            onOpenNews = { navigateTopLevel(NewsRoute) },
+                                            onOpenNews = {
+                                                pendingCommunityTab = "news"
+                                                navigateTopLevel(CommunityRoute)
+                                            },
                                             onOpenGenre = { genreSlug ->
                                                 vm.openGenreInExplore(genreSlug)
                                                 navigateTopLevel(ExploreRoute)
@@ -876,28 +865,20 @@ private fun KitsuneMainShell(
                                     }
                                 }
 
-                                composable<NewsRoute> {
-                                    CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                        val vm: NewsViewModel = viewModel(
-                                            factory = JkAnimeViewModelFactory(repository)
-                                        )
-                                        NewsScreen(
-                                            viewModel = vm,
-                                            onSearchAnimeInCatalog = { query ->
-                                                repository.requestExploreSearch(query)
-                                                navigateTopLevel(ExploreRoute)
-                                            },
-                                            onUnlockCloudflare = openCloudflareUnlock,
-                                            modifier = Modifier.statusBarsPadding()
-                                        )
-                                    }
-                                }
-
                                 composable<CommunityRoute> {
                                     CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                         val vm: CommunityViewModel = viewModel(
                                             factory = JkAnimeViewModelFactory(repository)
                                         )
+                                        val newsVm: NewsViewModel = viewModel(
+                                            factory = JkAnimeViewModelFactory(repository)
+                                        )
+                                        val requestedTab = pendingCommunityTab
+                                        LaunchedEffect(requestedTab) {
+                                            if (requestedTab.isNotBlank()) {
+                                                pendingCommunityTab = ""
+                                            }
+                                        }
                                         CommunityScreen(
                                             viewModel = vm,
                                             onOpenAnimeDetail = { slug, providerId ->
@@ -915,6 +896,13 @@ private fun KitsuneMainShell(
                                                     )
                                                 )
                                             },
+                                            newsViewModel = newsVm,
+                                            onSearchAnimeInCatalog = { query ->
+                                                repository.requestExploreSearch(query)
+                                                navigateTopLevel(ExploreRoute)
+                                            },
+                                            onUnlockCloudflare = openCloudflareUnlock,
+                                            initialTab = requestedTab,
                                             okHttpClient = repository.httpClient.okHttpClient,
                                             modifier = Modifier.statusBarsPadding()
                                         )
@@ -979,7 +967,7 @@ private fun KitsuneMainShell(
                                         AnimeDetailScreen(
                                             viewModel = vm,
                                             onBack = { navController.popBackStack() },
-                                            onPlayEpisode = { slug, ep, title, cover, providerId, epUrl ->
+                                            onPlayEpisode = { slug, ep, title, cover, providerId, epUrl, audioMode ->
                                                 navController.navigate(
                                                     PlayerRoute(
                                                         slug = slug,
@@ -987,7 +975,8 @@ private fun KitsuneMainShell(
                                                         animeTitle = title,
                                                         coverUrl = cover,
                                                         providerId = providerId,
-                                                        episodeUrl = epUrl
+                                                        episodeUrl = epUrl,
+                                                        audioMode = audioMode
                                                     )
                                                 )
                                             },
@@ -1026,7 +1015,7 @@ private fun KitsuneMainShell(
                                 ) { entry ->
                                     val route: PlayerRoute = entry.toRoute()
                                     val vm: PlayerViewModel = viewModel(
-                                        key = "player_${route.providerId}_${route.slug}_${route.episodeNumber}",
+                                        key = "player_${route.providerId}_${route.slug}_${route.episodeNumber}_${route.audioMode}",
                                         factory = JkAnimeViewModelFactory(
                                             repository = repository,
                                             slug = route.slug,
@@ -1034,7 +1023,8 @@ private fun KitsuneMainShell(
                                             animeTitle = route.animeTitle,
                                             coverUrl = route.coverUrl,
                                             providerId = route.providerId,
-                                            episodeUrl = route.episodeUrl
+                                            episodeUrl = route.episodeUrl,
+                                            initialAudio = route.audioMode
                                         )
                                     )
                                     PlayerScreen(
@@ -1093,7 +1083,7 @@ private fun KitsuneMainShell(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Verificando acceso a jkanime.net",
+                                        text = "Verificando acceso a animegratis.net",
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                 }

@@ -249,7 +249,7 @@ fun ProviderMenuButton(
 ) {
     val haptics = LocalHapticFeedback.current
     var expanded by remember { mutableStateOf(false) }
-    val isLatino = selectedProvider == AnimeProvider.LATANIME
+    val isLatino = false
     val indicatorColor = if (isLatino) {
         MaterialTheme.colorScheme.secondary
     } else {
@@ -333,17 +333,9 @@ fun ProviderMenuButton(
 
             AnimeProvider.entries.forEach { provider ->
                 val selected = provider == selectedProvider
-                val latino = provider == AnimeProvider.LATANIME
-                val accent = if (latino) {
-                    MaterialTheme.colorScheme.secondary
-                } else {
-                    MaterialTheme.colorScheme.primary
-                }
-                val subtitle = if (latino) {
-                    stringResource(R.string.provider_latanime_desc)
-                } else {
-                    stringResource(R.string.provider_jkanime_desc)
-                }
+                val latino = false
+                val accent = MaterialTheme.colorScheme.primary
+                val subtitle = "Subtitulado y Doblado Latino · animegratis.net"
 
                 DropdownMenuItem(
                     text = {
@@ -460,12 +452,11 @@ fun AnimeAudioModeSwitcher(
     val haptics = LocalHapticFeedback.current
     val options = remember {
         listOf(
-            Triple(AnimeProvider.LATANIME, R.string.audio_badge_dubbed, Icons.Rounded.Translate),
-            Triple(AnimeProvider.JKANIME, R.string.audio_badge_subbed, Icons.Rounded.Subtitles)
+            Triple(AnimeProvider.ANIMEGRATIS, R.string.audio_badge_subbed, Icons.Rounded.Subtitles)
         )
     }
-    val selectedIndex = options.indexOfFirst { it.first == selectedProvider }.coerceAtLeast(0)
-    val isDubbed = selectedProvider == AnimeProvider.LATANIME
+    val selectedIndex = 0
+    val isDubbed = false
 
     val indicatorColor by animateColorAsState(
         targetValue = if (isDubbed) {
@@ -531,7 +522,7 @@ fun AnimeAudioModeSwitcher(
             Row(modifier = Modifier.fillMaxSize()) {
                 options.forEach { (provider, labelRes, icon) ->
                     val selected = provider == selectedProvider
-                    val dubbed = provider == AnimeProvider.LATANIME
+                    val dubbed = false
                     val contentColor by animateColorAsState(
                         targetValue = when {
                             selected && dubbed -> MaterialTheme.colorScheme.onSecondary

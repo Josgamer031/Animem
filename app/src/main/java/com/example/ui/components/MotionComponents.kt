@@ -143,7 +143,7 @@ fun AnimatedProviderSwitcher(
     val haptics = LocalHapticFeedback.current
     val providers = AnimeProvider.entries
     val selectedIndex = providers.indexOf(selectedProvider).coerceAtLeast(0)
-    val isLatino = selectedProvider == AnimeProvider.LATANIME
+    val isLatino = false
 
     val indicatorColor by animateColorAsState(
         targetValue = if (isLatino) {
@@ -198,7 +198,7 @@ fun AnimatedProviderSwitcher(
             Row(modifier = Modifier.fillMaxSize()) {
                 providers.forEach { provider ->
                     val selected = provider == selectedProvider
-                    val latino = provider == AnimeProvider.LATANIME
+                    val latino = false
                     val contentColor by animateColorAsState(
                         targetValue = when {
                             selected && latino -> MaterialTheme.colorScheme.onSecondary

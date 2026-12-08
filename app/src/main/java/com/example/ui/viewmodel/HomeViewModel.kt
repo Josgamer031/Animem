@@ -88,10 +88,10 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
     private var supplementaryJob: Job? = null
 
     fun getScrollPosition(provider: AnimeProvider): Pair<Int, Int> =
-        scrollPositionsByProvider[AnimeProvider.JKANIME] ?: (0 to 0)
+        scrollPositionsByProvider[AnimeProvider.ANIMEGRATIS] ?: (0 to 0)
 
     fun saveScrollPosition(provider: AnimeProvider, index: Int, offset: Int) {
-        scrollPositionsByProvider[AnimeProvider.JKANIME] = index to offset
+        scrollPositionsByProvider[AnimeProvider.ANIMEGRATIS] = index to offset
     }
 
     init {
@@ -113,6 +113,12 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
             status = status,
             type = type
         )
+    }
+
+    fun setPreferredAudio(audio: String) {
+        viewModelScope.launch {
+            repository.setPreferredAudio(audio)
+        }
     }
 
     fun setAutoPlayNext(enabled: Boolean) {
@@ -228,7 +234,7 @@ class HomeViewModel(private val repository: JkAnimeRepository) : ViewModel() {
 
     fun loadHome(
         isRefresh: Boolean = true,
-        provider: AnimeProvider = AnimeProvider.JKANIME
+        provider: AnimeProvider = AnimeProvider.ANIMEGRATIS
     ) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {

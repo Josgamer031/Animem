@@ -832,7 +832,7 @@ object WrappedPosterExporter {
                 val ellipsized = TextUtils.ellipsize(anime.animeTitle, titlePaint, maxTitleW, TextUtils.TruncateAt.END).toString()
                 canvas.drawText(ellipsized, coverRect.right + 26f, rowRect.centerY() - 6f, titlePaint)
 
-                val audioTag = if (anime.providerId == AnimeProvider.LATANIME.id) "Latino" else "Sub"
+                val audioTag = if (anime.providerId == "latanime" || anime.animeSlug.contains("latino", ignoreCase = true)) "Latino" else "Sub"
                 val subLine = "${anime.episodesWatched} eps · ${formatWatchDuration(anime.watchTimeMs)} · $audioTag"
                 val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = withAlpha(0xFFFFFFFF.toInt(), 185)
@@ -1133,7 +1133,7 @@ object WrappedPosterExporter {
         val titleTrunc = TextUtils.ellipsize(top.animeTitle, titlePaint, WIDTH - pad * 2, TextUtils.TruncateAt.END).toString()
         canvas.drawText(titleTrunc, centerX, 1510f, titlePaint)
 
-        val audioLabel = if (top.providerId == AnimeProvider.LATANIME.id) "Doblado Latino" else "Subtitulado"
+        val audioLabel = if (top.providerId == "latanime" || top.animeSlug.contains("latino", ignoreCase = true)) "Doblado Latino" else "Subtitulado"
         val pillText = "${top.episodesWatched} episodios · ${formatWatchDuration(top.watchTimeMs)} · $audioLabel"
         val pillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFFFFFFF.toInt()
@@ -1237,7 +1237,7 @@ object WrappedPosterExporter {
             canvas.drawRoundRect(barRect, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(0xFFFFFFFF.toInt(), 36) })
             canvas.drawRoundRect(RectF(textLeft, barRect.top, textLeft + barRect.width() * ratio, barRect.bottom), 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent })
 
-            val audioTag = if (anime.providerId == AnimeProvider.LATANIME.id) "Latino" else "Sub"
+            val audioTag = if (anime.providerId == "latanime" || anime.animeSlug.contains("latino", ignoreCase = true)) "Latino" else "Sub"
             val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = withAlpha(0xFFFFFFFF.toInt(), 195)
                 textSize = 27f

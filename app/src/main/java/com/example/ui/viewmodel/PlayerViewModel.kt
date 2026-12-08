@@ -35,7 +35,8 @@ data class PlayerUiState(
     val slug: String,
     val episodeNumber: Int,
     val episodeUrl: String = "",
-    val provider: AnimeProvider = AnimeProvider.JKANIME,
+    val provider: AnimeProvider = AnimeProvider.ANIMEGRATIS,
+    val selectedAudio: String = "all",
     val animeTitle: String,
     val coverUrl: String,
     val hasNextEpisode: Boolean = false,
@@ -57,7 +58,47 @@ data class PlayerUiState(
     val counterpartProvider: AnimeProvider? = null,
     val counterpartSlug: String = "",
     val isSwitchingAudio: Boolean = false
-)
+) {
+    val availableAudioTypes: List<String>
+        get() {
+            val found = servers
+                .map { it.audioType.trim().lowercase() }
+                .filter { it == "sub" || it == "dub" || it == "castellano" }
+                .toSet()
+            return listOf("sub", "dub", "castellano").filter { it in found }
+        }
+
+    fun activeAudioCode(): String {
+        val activeServer = servers.firstOrNull {
+            (it.decodedEmbedUrl.ifBlank { "${it.name}_${it.rawUrl}" }) == selectedServerUrl
+        } ?: servers.getOrNull(selectedServerIndex)
+        val srvAudio = activeServer?.audioType?.trim()?.lowercase().orEmpty()
+        if (srvAudio == "sub" || srvAudio == "dub" || srvAudio == "castellano") return srvAudio
+        val sel = selectedAudio.trim().lowercase()
+        if (sel == "sub" || sel == "dub" || sel == "castellano") return sel
+        return availableAudioTypes.firstOrNull() ?: "all"
+    }
+
+    fun activeAudioLabel(): String = when (activeAudioCode()) {
+        "dub" -> if ("castellano" in availableAudioTypes) "Latino" else "Doblado"
+        "castellano" -> "Castellano"
+        "sub" -> "Subtitulado"
+        else -> "Sub / Dob"
+    }
+
+    fun nextAudioLabel(): String {
+        val types = availableAudioTypes
+        if (types.size < 2) return ""
+        val currentIdx = types.indexOf(activeAudioCode())
+        val next = types[(currentIdx + 1).mod(types.size)]
+        return when (next) {
+            "dub" -> if ("castellano" in types) "Latino" else "Doblado"
+            "castellano" -> "Castellano"
+            "sub" -> "Subtitulado"
+            else -> next
+        }
+    }
+}
 
 class PlayerViewModel(
     private val repository: JkAnimeRepository,
@@ -65,8 +106,9 @@ class PlayerViewModel(
     initialEpisodeNumber: Int,
     initialTitle: String,
     initialCoverUrl: String,
-    initialProvider: AnimeProvider = AnimeProvider.JKANIME,
-    initialEpisodeUrl: String = ""
+    initialProvider: AnimeProvider = AnimeProvider.ANIMEGRATIS,
+    initialEpisodeUrl: String = "",
+    initialAudio: String = ""
 ) : ViewModel() {
 
     private var usedFallbackSlugTitle: Boolean = initialTitle.isBlank()
@@ -77,6 +119,8 @@ class PlayerViewModel(
             episodeNumber = initialEpisodeNumber,
             episodeUrl = initialEpisodeUrl,
             provider = initialProvider,
+            selectedAudio = initialAudio.trim().lowercase()
+                .takeIf { it == "sub" || it == "dub" || it == "castellano" } ?: "all",
             animeTitle = initialTitle.ifBlank {
                 initialSlug.replace('-', ' ').replaceFirstChar { it.uppercase() }
             },
@@ -188,10 +232,8 @@ class PlayerViewModel(
         viewModelScope.launch {
             val altDetail = repository.getAnimeDetail(altSlug, altProvider).getOrNull()
             val matchedUrl = altDetail?.episodes?.firstOrNull { it.number == epNum }?.url.orEmpty()
-            val targetEpUrl = when {
-                matchedUrl.isNotBlank() -> matchedUrl
-                altProvider == AnimeProvider.JKANIME -> "${AnimeProvider.JKANIME.baseUrl}/$altSlug/$epNum/"
-                else -> ""
+            val targetEpUrl = matchedUrl.ifBlank {
+                "${AnimeProvider.ANIMEGRATIS.baseUrl}/anime/$altSlug/episodio-$epNum"
             }
             if (targetEpUrl.isBlank()) {
                 _uiState.update { it.copy(isSwitchingAudio = false) }
@@ -253,7 +295,7 @@ class PlayerViewModel(
 
                 publishEpisodes()
 
-                if (detail.animeId.isNotBlank() && provider == AnimeProvider.JKANIME) {
+                if (detail.animeId.isNotBlank() && detail.pageRanges.size > 1) {
                     val knownMaxPage = detail.pageRanges.maxOfOrNull { it.page } ?: 1
                     if (knownMaxPage > 1) {
                         val pages = (2..knownMaxPage.coerceAtMost(25)).toList()
@@ -424,11 +466,20 @@ class PlayerViewModel(
                             val k = serverKey(server)
                             k to if (k == firstKey) ServerPlaybackSupport.CHECKING else ServerPlaybackSupport.AVAILABLE
                         }
+                        val firstAudio = prepared.first().audioType.trim().lowercase()
                         _uiState.update {
+                            val hasRequestedAudio = it.selectedAudio == "all" ||
+                                prepared.any { s -> s.audioType.equals(it.selectedAudio, ignoreCase = true) }
+                            val effectiveAudio = when {
+                                hasRequestedAudio -> it.selectedAudio
+                                firstAudio in setOf("sub", "dub", "castellano") -> firstAudio
+                                else -> "all"
+                            }
                             it.copy(
                                 episodeUrl = info.resolvedEpisodeUrl.ifBlank { it.episodeUrl },
                                 hasNextEpisode = hasNext,
                                 isLoadingServers = false,
+                                selectedAudio = effectiveAudio,
                                 servers = prepared,
                                 serverSupportMap = initialSupport,
                                 selectedServerUrl = firstKey,
@@ -480,10 +531,14 @@ class PlayerViewModel(
         _uiState.update { state ->
             if (state.episodeNumber != episodeNumber) return@update state
             val updatedMap = state.serverSupportMap + (key to support)
-            // Keep only non-UNAVAILABLE servers visible (hide web-only / unplayable servers)
-            val filteredServers = allCandidateServers.filter {
-                updatedMap[serverKey(it)] != ServerPlaybackSupport.UNAVAILABLE
-            }
+            // Keep only non-UNAVAILABLE servers visible while preserving selected audio sort order
+            val filteredServers = prepareServersForProvider(
+                allCandidateServers.filter {
+                    updatedMap[serverKey(it)] != ServerPlaybackSupport.UNAVAILABLE
+                },
+                state.provider,
+                state.selectedAudio
+            )
             val newSelectedIdx = filteredServers
                 .indexOfFirst { serverKey(it) == state.selectedServerUrl }
                 .coerceAtLeast(0)
@@ -499,9 +554,19 @@ class PlayerViewModel(
         val state = _uiState.value
         val server = state.servers.getOrNull(index) ?: return
         val key = serverKey(server)
+        val serverAudio = server.audioType.trim().lowercase()
+        val syncedAudio = if (serverAudio in setOf("sub", "dub", "castellano") &&
+            state.selectedAudio != "all" &&
+            !state.selectedAudio.equals(serverAudio, ignoreCase = true)
+        ) {
+            serverAudio
+        } else {
+            state.selectedAudio
+        }
         repository.savePreferredServerName(state.provider, server.name)
         _uiState.update {
             it.copy(
+                selectedAudio = syncedAudio,
                 selectedServerUrl = key,
                 selectedServerIndex = index,
                 errorMessage = null
@@ -543,7 +608,16 @@ class PlayerViewModel(
         }
 
         val updatedState = _uiState.value
-        val nextServer = updatedState.servers.firstOrNull { serverKey(it) !in failedServers }
+        val activeLang = updatedState.activeAudioCode()
+        val sameLangNext = if (activeLang == "sub" || activeLang == "dub" || activeLang == "castellano") {
+            updatedState.servers.firstOrNull {
+                serverKey(it) !in failedServers && it.audioType.equals(activeLang, ignoreCase = true)
+            }
+        } else {
+            null
+        }
+        val nextServer = sameLangNext
+            ?: updatedState.servers.firstOrNull { serverKey(it) !in failedServers }
         if (nextServer != null) {
             val nextIdx = updatedState.servers.indexOf(nextServer)
             selectServer(nextIdx)
@@ -633,12 +707,31 @@ class PlayerViewModel(
                 failedServers.add(key)
                 updateServerSupport(state.episodeNumber, key, ServerPlaybackSupport.UNAVAILABLE)
                 val latest = _uiState.value
-                val nextServer = latest.servers.firstOrNull { serverKey(it) !in failedServers }
+                val activeLang = latest.activeAudioCode()
+                val sameLangNext = if (activeLang == "sub" || activeLang == "dub" || activeLang == "castellano") {
+                    latest.servers.firstOrNull {
+                        serverKey(it) !in failedServers && it.audioType.equals(activeLang, ignoreCase = true)
+                    }
+                } else {
+                    null
+                }
+                val nextServer = sameLangNext
+                    ?: latest.servers.firstOrNull { serverKey(it) !in failedServers }
                 if (nextServer != null) {
                     val nextKey = serverKey(nextServer)
                     val nextIdx = latest.servers.indexOf(nextServer)
+                    val nextAudio = nextServer.audioType.trim().lowercase()
+                    val syncedAudio = if (sameLangNext == null &&
+                        nextAudio in setOf("sub", "dub", "castellano") &&
+                        latest.selectedAudio != "all"
+                    ) {
+                        nextAudio
+                    } else {
+                        latest.selectedAudio
+                    }
                     _uiState.update {
                         it.copy(
+                            selectedAudio = syncedAudio,
                             selectedServerUrl = nextKey,
                             selectedServerIndex = nextIdx
                         )
@@ -751,50 +844,149 @@ class PlayerViewModel(
         }
     }
 
-    private fun prepareServersForProvider(
-        servers: List<VideoServer>,
-        provider: AnimeProvider
-    ): List<VideoServer> {
-        val priority = if (provider == AnimeProvider.JKANIME) {
-            listOf(
-                "desu",
-                "um2.php",
-                "um.php",
-                "streamwish",
-                "ok.ru",
-                "okru",
-                "filemoon",
-                "voe",
-                "vidhide",
-                "mp4upload",
-                "mixdrop",
-                "dood",
-                "streamtape"
-            )
-        } else {
-            listOf(
-                "streamwish",
-                "ok.ru",
-                "okru",
-                "filemoon",
-                "voe",
-                "vidhide",
-                "mp4upload",
-                "mixdrop",
-                "dood",
-                "streamtape"
-            )
-        }
-        val preferred = repository.getPreferredServerName(provider)
-        return servers.sortedBy { server ->
-            val lower = "${server.name} ${server.decodedEmbedUrl}".lowercase()
-            if (preferred != null && (server.name.trim().lowercase() == preferred || lower.contains(preferred))) {
-                -1
-            } else {
-                val idx = priority.indexOfFirst { lower.contains(it) }
-                if (idx >= 0) idx else priority.size
+    fun setSelectedAudio(
+        audio: String,
+        persistPreference: Boolean = false,
+        resumePosMs: Long? = null
+    ) {
+        val normalized = audio.trim().lowercase()
+            .takeIf { it == "sub" || it == "dub" || it == "castellano" || it == "all" }
+            ?: "all"
+        val currentState = _uiState.value
+        if (normalized != "all") {
+            val matchingAll = allCandidateServers.filter { it.audioType.equals(normalized, ignoreCase = true) }
+            if (matchingAll.isEmpty()) {
+                return
+            }
+            // If all servers in the explicitly chosen language previously failed, allow retrying them
+            val matchingActive = currentState.servers.filter { it.audioType.equals(normalized, ignoreCase = true) }
+            if (matchingActive.isEmpty()) {
+                matchingAll.forEach { s ->
+                    val k = serverKey(s)
+                    failedServers.remove(k)
+                    sniffAttemptedServers.remove(k)
+                }
+                _uiState.update { st ->
+                    val resetMap = st.serverSupportMap.toMutableMap()
+                    matchingAll.forEach { resetMap[serverKey(it)] = ServerPlaybackSupport.AVAILABLE }
+                    st.copy(serverSupportMap = resetMap)
+                }
             }
         }
+
+        allCandidateServers = prepareServersForProvider(allCandidateServers, currentState.provider, normalized)
+        _uiState.update { state ->
+            val visiblePool = allCandidateServers.filter {
+                state.serverSupportMap[serverKey(it)] != ServerPlaybackSupport.UNAVAILABLE
+            }.ifEmpty { allCandidateServers }
+            val resorted = prepareServersForProvider(visiblePool, state.provider, normalized)
+            val newSelectedIdx = resorted.indexOfFirst { serverKey(it) == state.selectedServerUrl }
+                .takeIf { it >= 0 } ?: 0
+            state.copy(
+                selectedAudio = normalized,
+                servers = resorted,
+                selectedServerIndex = newSelectedIdx,
+                resumePositionMs = if (resumePosMs != null && resumePosMs > 0L) resumePosMs else state.resumePositionMs
+            )
+        }
+        if (persistPreference && (normalized == "sub" || normalized == "dub")) {
+            viewModelScope.launch {
+                repository.setPreferredAudio(normalized)
+            }
+        }
+        val state = _uiState.value
+        val firstMatch = state.servers.firstOrNull { server ->
+            normalized == "all" || server.audioType.equals(normalized, ignoreCase = true)
+        }
+        if (firstMatch != null) {
+            val idx = state.servers.indexOf(firstMatch).coerceAtLeast(0)
+            if (serverKey(firstMatch) != state.selectedServerUrl || state.resolvedVideo == null) {
+                selectServer(idx)
+            } else if (idx != state.selectedServerIndex) {
+                _uiState.update { it.copy(selectedServerIndex = idx) }
+            }
+        }
+    }
+
+    fun switchToNextAudio(
+        currentPositionMs: Long = 0L,
+        onUnavailable: () -> Unit = {}
+    ) {
+        val state = _uiState.value
+        val available = state.availableAudioTypes
+        if (available.size < 2) {
+            onUnavailable()
+            return
+        }
+        val currentIdx = available.indexOf(state.activeAudioCode())
+        val next = available[(currentIdx + 1).mod(available.size)]
+        setSelectedAudio(
+            audio = next,
+            persistPreference = (next == "sub" || next == "dub"),
+            resumePosMs = currentPositionMs.takeIf { it > 0L }
+        )
+    }
+
+    private fun prepareServersForProvider(
+        servers: List<VideoServer>,
+        provider: AnimeProvider,
+        audioOverride: String? = null
+    ): List<VideoServer> {
+        val priority = listOf(
+            "streamwish",
+            "vidhide",
+            "filemoon",
+            "voe",
+            "ok.ru",
+            "okru",
+            "mp4upload",
+            "mixdrop",
+            "dood",
+            "streamtape",
+            "yourupload",
+            "mega"
+        )
+        val activeAudio = (audioOverride ?: _uiState.value.selectedAudio).let { current ->
+            if (current == "sub" || current == "dub" || current == "castellano") {
+                current
+            } else {
+                val pref = userPreferences.value.preferredAudio.lowercase()
+                if (pref == "sub" || pref == "dub") pref else "all"
+            }
+        }
+        val preferred = repository.getPreferredServerName(provider)
+        return servers.sortedWith(
+            compareBy<VideoServer> { server ->
+                when (activeAudio) {
+                    "dub" -> when (server.audioType.lowercase()) {
+                        "dub" -> 0
+                        "" -> 1
+                        "castellano" -> 2
+                        else -> 3
+                    }
+                    "castellano" -> when (server.audioType.lowercase()) {
+                        "castellano" -> 0
+                        "" -> 1
+                        "dub" -> 2
+                        else -> 3
+                    }
+                    "sub" -> when (server.audioType.lowercase()) {
+                        "sub" -> 0
+                        "" -> 1
+                        else -> 2
+                    }
+                    else -> 0
+                }
+            }.thenBy { server ->
+                val lower = "${server.name} ${server.decodedEmbedUrl}".lowercase()
+                if (preferred != null && (server.name.trim().lowercase() == preferred || lower.contains(preferred))) {
+                    -1
+                } else {
+                    val idx = priority.indexOfFirst { lower.contains(it) }
+                    if (idx >= 0) idx else priority.size
+                }
+            }
+        )
     }
 
     suspend fun publishShort(

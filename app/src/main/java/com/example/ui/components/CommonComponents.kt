@@ -191,21 +191,29 @@ fun AnimePosterCard(
             )
             .testTag(testTag),
         shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        tonalElevation = 2.dp,
-        shadowElevation = 4.dp
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.68f)
+                .aspectRatio(0.67f)
                 .border(
-                    width = 0.8.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.18f),
-                            Color.White.copy(alpha = 0.04f)
-                        )
+                    width = if (pressed) 1.4.dp else 0.9.dp,
+                    brush = Brush.linearGradient(
+                        colors = if (pressed) {
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.75f)
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.24f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                Color.White.copy(alpha = 0.04f)
+                            )
+                        }
                     ),
                     shape = cardShape
                 )
@@ -225,46 +233,70 @@ fun AnimePosterCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            // Cinematic vignette scrim for high-contrast poster typography
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color(0x2407090F),
-                                0.35f to Color.Transparent,
-                                0.65f to Color(0x8807090F),
-                                0.88f to Color(0xE007090F),
-                                1.0f to Color(0xFA07090F)
+                                0.0f to Color(0x3005070D),
+                                0.28f to Color.Transparent,
+                                0.56f to Color(0x4D05070D),
+                                0.80f to Color(0xD605070D),
+                                1.0f to Color(0xFC05070D)
                             )
                         )
                     )
             )
 
-            // Only show top badge when it adds info distinct from the bottom Doblado/Subtitulado pills
-            val redundantAudioBadge = (hasDub == true || hasSub == true) &&
-                (badge.equals("Doblado", ignoreCase = true) ||
-                    badge.equals("Subtitulado", ignoreCase = true) ||
-                    badge.equals("Latino", ignoreCase = true) ||
-                    badge.equals("Sub", ignoreCase = true))
-            if (badge.isNotBlank() && !redundantAudioBadge) {
+            // Hide audio labels on poster cards (audio availability is shown inside Anime Detail)
+            val isAudioBadge = badge.equals("Doblado", ignoreCase = true) ||
+                badge.equals("Subtitulado", ignoreCase = true) ||
+                badge.equals("Latino", ignoreCase = true) ||
+                badge.equals("Castellano", ignoreCase = true) ||
+                badge.equals("Sub / Dob", ignoreCase = true) ||
+                badge.equals("Sub · Lat", ignoreCase = true) ||
+                badge.equals("Sub", ignoreCase = true)
+            if (badge.isNotBlank() && !isAudioBadge) {
+                val badgeAccent = when {
+                    badge.contains("pel", ignoreCase = true) || badge.contains("movie", ignoreCase = true) ->
+                        MaterialTheme.colorScheme.primary
+                    badge.contains("ova", ignoreCase = true) || badge.contains("especial", ignoreCase = true) ->
+                        MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.secondary
+                }
                 Surface(
-                    color = Color(0xBA0B0E17),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
+                    color = Color(0xD6070A12),
+                    shape = CutCornerShape(topStart = 2.dp, topEnd = 9.dp, bottomEnd = 9.dp, bottomStart = 2.dp),
+                    border = BorderStroke(0.75.dp, badgeAccent.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                 ) {
-                    Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.94f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(badgeAccent)
+                        )
+                        Text(
+                            text = badge.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
+                                letterSpacing = 0.45.sp
+                            ),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White.copy(alpha = 0.96f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -276,30 +308,43 @@ fun AnimePosterCard(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        lineHeight = 18.sp
+                    ),
+                    fontWeight = FontWeight.ExtraBold,
                     color = Color.White,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (subtitle.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (hasDub == true || hasSub == true) {
-                    Spacer(modifier = Modifier.height(5.dp))
-                    AudioAvailabilityBadges(
-                        hasDub = hasDub == true,
-                        hasSub = hasSub == true,
-                        onDarkSurface = true
-                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(10.dp)
+                                .height(2.5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primary,
+                                            MaterialTheme.colorScheme.secondary
+                                        )
+                                    )
+                                )
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -327,35 +372,51 @@ fun LatestEpisodeCard(
         label = "latest_ep_press_scale"
     )
 
+    val cardShape = RoundedCornerShape(14.dp)
+    val rimBrush = Brush.linearGradient(
+        colors = if (pressed) {
+            listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.95f),
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
+            )
+        } else {
+            listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)
+            )
+        }
+    )
+
     Surface(
         modifier = modifier
-            .tvFocusHighlight(shape = MaterialTheme.shapes.medium)
+            .tvFocusHighlight(shape = cardShape)
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clip(MaterialTheme.shapes.medium)
+            .clip(cardShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
                 onClick = onPlayClick
             )
             .testTag(testTag),
-        shape = MaterialTheme.shapes.medium,
+        shape = cardShape,
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 4.dp
     ) {
         Column(
             modifier = Modifier.border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                shape = MaterialTheme.shapes.medium
+                width = if (pressed) 1.5.dp else 1.dp,
+                brush = rimBrush,
+                shape = cardShape
             )
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 10f)
+                    .aspectRatio(16f / 9.5f)
             ) {
                 if (coverUrl.isNotBlank()) {
                     AsyncImage(
@@ -377,70 +438,115 @@ fun LatestEpisodeCard(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0x14090B12), Color(0xC2090B12))
+                                0.0f to Color(0x4A07090F),
+                                0.48f to Color(0x1407090F),
+                                1.0f to Color(0xDC07090F)
                             )
                         )
                 )
 
                 Surface(
-                    color = MaterialTheme.colorScheme.secondary,
-                    shape = CutCornerShape(topStart = 2.dp, topEnd = 8.dp, bottomEnd = 8.dp, bottomStart = 2.dp),
-                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.3f)),
+                    color = Color(0xD90A0D16),
+                    shape = CutCornerShape(topStart = 2.dp, topEnd = 9.dp, bottomEnd = 2.dp, bottomStart = 6.dp),
+                    border = BorderStroke(
+                        width = 0.8.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                    ),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                 ) {
-                    Text(
-                        text = episodeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSecondary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                        Text(
+                            text = episodeLabel.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            letterSpacing = androidx.compose.ui.unit.TextUnit(
+                                0.6f,
+                                androidx.compose.ui.unit.TextUnitType.Sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(44.dp)
+                        .size(52.dp)
                         .clip(CircleShape)
-                        .background(Color(0xCC0B0D14))
-                        .border(
-                            width = 1.5.dp,
-                            brush = Brush.linearGradient(
+                        .background(
+                            Brush.radialGradient(
                                 listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.secondary
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+                                    Color.Transparent
                                 )
-                            ),
-                            shape = CircleShape
+                            )
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(R.string.hero_watch_now),
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xD407090F))
+                            .border(
+                                width = 1.5.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary,
+                                        MaterialTheme.colorScheme.secondary
+                                    )
+                                ),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.hero_watch_now),
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
                     .clickable(onClick = onDetailClick)
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = animeTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = animeTitle,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -470,16 +576,16 @@ fun SectionHeader(
             val secondaryAccent = MaterialTheme.colorScheme.secondary
             Box(
                 modifier = Modifier
-                    .width(4.dp)
-                    .height(20.dp)
-                    .clip(CircleShape)
+                    .width(5.dp)
+                    .height(22.dp)
+                    .clip(CutCornerShape(topEnd = 3.dp, bottomStart = 3.dp))
                     .background(Brush.verticalGradient(listOf(primaryAccent, secondaryAccent)))
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.headlineSmall.copy(letterSpacing = (-0.3).sp),
+                fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -487,40 +593,50 @@ fun SectionHeader(
             if (accentLabel.isNotBlank()) {
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                    shape = CircleShape,
+                    color = primaryAccent.copy(alpha = 0.16f),
+                    shape = CutCornerShape(topStart = 2.dp, topEnd = 7.dp, bottomEnd = 7.dp, bottomStart = 2.dp),
                     border = BorderStroke(
-                        0.7.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
+                        0.8.dp,
+                        primaryAccent.copy(alpha = 0.45f)
                     )
                 ) {
                     Text(
-                        text = accentLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        text = accentLabel.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            letterSpacing = 0.4.sp
+                        ),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = primaryAccent,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
             }
         }
         if (onActionClick != null && actionLabel.isNotBlank()) {
-            TextButton(
+            Surface(
                 onClick = onActionClick,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                shape = CircleShape,
+                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f))
             ) {
-                Text(
-                    text = actionLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(18.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(start = 11.dp, top = 5.dp, end = 6.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }

@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -207,7 +208,7 @@ fun ExploreScreen(
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Anime Atmospheric Search Header
-            val isDubbedProvider = state.filter.provider == AnimeProvider.LATANIME
+            val isDubbedProvider = state.audioFilter == GlobalAudioFilter.DUBBED
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -948,11 +949,21 @@ private fun GlobalSearchAnimeCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.70f)
+                .aspectRatio(0.67f)
                 .kitsuneSharedPoster(sharedKey)
-                .clip(MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(
+                    width = 0.9.dp,
+                    brush = Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.24f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            Color.White.copy(alpha = 0.04f)
+                        )
+                    ),
+                    shape = RoundedCornerShape(16.dp)
+                )
         ) {
             AsyncImage(
                 model = item.coverUrl,
@@ -962,46 +973,102 @@ private fun GlobalSearchAnimeCard(
             )
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(68.dp)
-                    .align(Alignment.BottomCenter)
+                    .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color(0xD90A0C12))
+                            colorStops = arrayOf(
+                                0.0f to Color(0x2E05070D),
+                                0.35f to Color.Transparent,
+                                0.72f to Color(0x9905070D),
+                                1.0f to Color(0xEE05070D)
+                            )
                         )
                     )
             )
-            if (badgeText.isNotBlank()) {
+            val isAudioOnlyBadge = badgeText.equals("Doblado", ignoreCase = true) ||
+                badgeText.equals("Subtitulado", ignoreCase = true) ||
+                badgeText.equals("Latino", ignoreCase = true) ||
+                badgeText.equals("Castellano", ignoreCase = true) ||
+                badgeText.equals("Sub / Dob", ignoreCase = true) ||
+                badgeText.equals("Sub · Lat", ignoreCase = true) ||
+                badgeText.equals("Sub", ignoreCase = true)
+            if (badgeText.isNotBlank() && !isAudioOnlyBadge) {
+                val badgeAccent = when {
+                    badgeText.contains("pel", ignoreCase = true) || badgeText.contains("movie", ignoreCase = true) ->
+                        MaterialTheme.colorScheme.primary
+                    badgeText.contains("ova", ignoreCase = true) ->
+                        MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.secondary
+                }
                 Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
-                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xD6070A12),
+                    shape = androidx.compose.foundation.shape.CutCornerShape(
+                        topStart = 2.dp,
+                        topEnd = 9.dp,
+                        bottomEnd = 9.dp,
+                        bottomStart = 2.dp
+                    ),
+                    border = BorderStroke(0.75.dp, badgeAccent.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                 ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(badgeAccent)
+                        )
+                        Text(
+                            text = badgeText.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
+                                letterSpacing = 0.45.sp
+                            ),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
             if (item.episodeBadge.isNotBlank()) {
-                Text(
-                    text = item.episodeBadge,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                )
+                        .padding(horizontal = 9.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(10.dp)
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary,
+                                        MaterialTheme.colorScheme.secondary
+                                    )
+                                )
+                            )
+                    )
+                    Text(
+                        text = item.episodeBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -1009,78 +1076,12 @@ private fun GlobalSearchAnimeCard(
 
         Text(
             text = item.title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleSmall.copy(lineHeight = 17.sp),
+            fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Availability Badges explicitly shown below the card title
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (item.hasDub) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.testTag("badge_dub_${item.id}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Translate,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.audio_badge_dubbed),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.secondary,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-            if (item.hasSub) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.testTag("badge_sub_${item.id}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Subtitles,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.audio_badge_subbed),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

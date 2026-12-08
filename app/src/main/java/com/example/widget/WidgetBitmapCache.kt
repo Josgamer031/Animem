@@ -113,11 +113,7 @@ object WidgetBitmapCache {
             try {
                 val outFile = cacheFile(context, url, w, h)
                 if (outFile.exists() && outFile.length() > 0L) continue
-                val referer = if (url.contains("latanime", ignoreCase = true)) {
-                    "https://latanime.org/"
-                } else {
-                    "https://jkanime.net/"
-                }
+                val referer = "https://animegratis.net/"
                 val req = Request.Builder()
                     .url(url)
                     .header("User-Agent", JkAnimeHttpClient.USER_AGENT)
